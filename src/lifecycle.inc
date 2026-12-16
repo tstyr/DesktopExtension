@@ -1,0 +1,419 @@
+void App::updateWidgets() {
+    const ULONGLONG now=ticks();
+    static ULONGLONG retry{};
+    if(now<retry)return;
+    WidgetState state{cfg.clockWidget,cfg.statsWidget,cfg.weatherWidget,cfg.widgetTransparent,cfg.widgetCorner,cfg.widgetOpacity,
+        forecast.current.empty()?L"未取得":forecast.current,L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram)};
+    if(!widgets.update(screen.rcMonitor,dpi,state)){
+        retry=now+10000;
+        log(L"Widget desktop attachment unavailable");
+    }
+}
+void App::serviceChanged(WPARAM reason) {
+    if(reason==4&&weather){
+        forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
+        if(tool&&toolType==Tool::settings&&page==8&&GetFocus()!=cityEdit)buildTool();
+        return;
+    }
+    if(!services)return;
+    auto next=services->snapshot();
+    const bool controlsChanged=next.media.playing!=snapshot.media.playing||next.media.title!=snapshot.media.title||
+        next.media.toggle!=snapshot.media.toggle||next.media.previous!=snapshot.media.previous||next.media.next!=snapshot.media.next||
+        next.media.seek!=snapshot.media.seek;
+    snapshot=std::move(next);
+    if(reason==3&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
+        newest=snapshot.notices.front();
+        DWORD length=5;SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&length,0);
+        noticeUntil=ticks()+static_cast<ULONGLONG>(std::max(5UL,length))*1000;
+        setPanel(Panel::fresh);
+    }
+    if((panel==Panel::media&&reason==1&&controlsChanged)||(panel==Panel::notice&&reason!=1)){
+        // A media update must preserve a seek operation while the native slider owns capture.
+        if(!GetCapture())panelWidgets();
+    }
+    measureBar();InvalidateRect(bar,nullptr,FALSE);
+}
+void App::timer(UINT_PTR id) {
+    switch(id) {
+    case animationTimer:animate();break;
+    case tickTimer:{
+        if(guard){
+            recovery.heartbeat();
+            if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
+        }
+        if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
+        if(cfg.clockWidget||cfg.statsWidget||cfg.weatherWidget) updateWidgets();
+        auto currentClock=clockText();
+        const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
+        if(secondaryVisible||clock!=currentClock||panel==Panel::monitor)measureBar();
+        if(panel==Panel::monitor)InvalidateRect(bar,nullptr,FALSE);
+        policy();
+        if(panel==Panel::fresh&&ticks()>=noticeUntil){
+            POINT cursor{};RECT r{};GetCursorPos(&cursor);GetWindowRect(bar,&r);
+            if(!PtInRect(&r,cursor))setPanel(Panel::closed);
+        }
+        static unsigned counter{};
+        if(++counter%5==0){
+            reconnect();refreshWindows();
+            if(services)services->checkPermission();
+            if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
+        }
+        break;
+    }
+    case refreshTimer:KillTimer(bar,refreshTimer);refreshWindows();break;
+    case edgeTimer:{
+        POINT mouse{};GetCursorPos(&mouse);
+        const auto now=ticks();
+        const bool inside=dockShown&&PtInRect(&dockRect,mouse);
+        if(inside)insideAt=now;
+        const int edge=(shellHidden?screen.rcMonitor.bottom:screen.rcWork.bottom);
+        const bool atEdge=mouse.y>=edge-p(3)&&mouse.y<edge&&mouse.x>=dockRect.left&&mouse.x<dockRect.right;
+        if(atEdge&&dockOverlap&&!cfg.dockAlways&&!full){
+            if(!edgeSince)edgeSince=now;
+            if(now-edgeSince>=120&&!dockForced){dockForced=true;insideAt=now;refreshDockVisibility();}
+        }else edgeSince=0;
+        if(dockForced&&!atEdge&&!inside&&!dockMenuOpen&&now-insideAt>=400){dockForced=false;refreshDockVisibility();}
+        int next=-1;
+        if(inside){
+            POINT local=mouse;ScreenToClient(dock,&local);
+            auto child=ChildWindowFromPointEx(dock,local,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
+            if(child&&child!=dock)next=GetDlgCtrlID(child)-dockId;
+        }
+        if(next!=hover){
+            if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
+            hover=next;
+            if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
+            if(hover<0)closePreview();
+            else if(hover==0)closePreview();
+            else dockPreview(hover);
+        }
+        if(panel!=Panel::closed&&panel!=Panel::fresh&&now>dismissAfter&&GetForegroundWindow()!=bar&&GetForegroundWindow()!=tool&&!GetCapture())
+            setPanel(Panel::closed);
+        break;
+    }
+    case saveTimer:
+        KillTimer(bar,saveTimer);
+        if(!safe&&!exercise){ if(cfg.save()) dirtyConfig=false; else log(L"Settings save failed"); }
+        break;
+    case frameTimer:if(wallpaper)wallpaper->render();break;
+    case searchTimer:{
+        KillTimer(bar,searchTimer);
+        if(!tool||!find)break;
+        if(toolType!=Tool::settings){fillResults();break;}
+        auto query=windowText(find);
+        if(query.empty())break;
+        for(size_t i=0;i<pages.size();++i)if(std::wstring_view(pages[i]).find(query)!=std::wstring_view::npos){
+            page=static_cast<int>(i);buildTool();break;
+        }
+        break;
+    }
+    case exerciseTimer:
+        ++scenarioStep;
+        if(scenarioStep==1){setPanel(Panel::wallpaper);log(L"Exercise selected wallpaper");}
+        if(scenarioStep==2){setPanel(Panel::control);log(L"Exercise interrupted capsule expansion");}
+        if(scenarioStep==3)setPanel(Panel::closed);
+        if(scenarioStep==5){setPanel(Panel::monitor);log(L"Exercise selected live metrics");}
+        if(scenarioStep==10){setPanel(Panel::closed);KillTimer(bar,exerciseTimer);}
+        break;
+    }
+}
+void App::init() {
+    auto popup=(inspection?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW)|WS_EX_TOPMOST|WS_EX_NOACTIVATE;
+    bar=window(barClass,L"DesktopExtension トップバー",WS_POPUP|WS_CLIPCHILDREN,popup);
+    dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
+    reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
+    if(!bar||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    display();
+    clock=clockText();
+    for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
+    if(cfg.pins.empty()){
+        wchar_t windows[MAX_PATH]{};
+        if(GetWindowsDirectoryW(windows,MAX_PATH)) {
+            cfg.pins.push_back((fs::path(windows)/L"explorer.exe").wstring());
+            cfg.pins.push_back((fs::path(windows)/L"system32"/L"notepad.exe").wstring());
+        }
+    }
+    material();
+    measureBar();
+    ShowWindow(bar,SW_SHOWNOACTIVATE);
+    UpdateWindow(bar);
+    tracker.start(bar);
+    refreshWindows();
+    if(dockShown)UpdateWindow(dock);
+    log(L"Bar and Dock input ready after "+std::to_wstring(ticks()-started)+L" ms");
+    taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
+    explorer=shellFingerprint();
+    if(!RegisterHotKey(bar,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F12))log(L"Recovery hotkey unavailable; use command or settings");
+    if(!RegisterHotKey(bar,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))log(L"Launcher hotkey unavailable; use bar");
+    WTSRegisterSessionNotification(bar,NOTIFY_FOR_THIS_SESSION);
+    displayNotice=RegisterPowerSettingNotification(bar,&screenPower,DEVICE_NOTIFY_WINDOW_HANDLE);
+    if(cfg.hideTaskbar)taskbar(true);
+    wallpaper=std::make_unique<Wallpaper>(bar);
+    if(!safe){
+        if(!testVideo.empty())startVideo(testVideo);
+        else if(!cfg.video.empty())startVideo(cfg.video);
+        services=std::make_unique<Services>(bar);
+        services->start(cfg.notificationAccess||notificationProbe);
+        snapshot=services->snapshot();
+        weather=std::make_unique<Weather>(bar);
+        if(cfg.weatherBar||cfg.weatherWidget)weather->update(cfg.city);
+    }
+    SetTimer(bar,tickTimer,1000,nullptr);
+    if(exercise)SetTimer(bar,exerciseTimer,150,nullptr);
+    if(showSettings)showTool(Tool::settings);
+}
+void App::shutdown() {
+    if(exiting)return;
+    exiting=true;
+    if(index){std::lock_guard lock(index->mutex);index->owner=nullptr;}
+    KillTimer(bar,frameTimer);
+    if(displayNotice)UnregisterPowerSettingNotification(displayNotice);
+    WTSUnRegisterSessionNotification(bar);
+    UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
+    services.reset();weather.reset();widgets.clear();wallpaper.reset();
+    tracker.stop();closePreview();
+    unreserve();restoreTaskbar();
+    recovery.stop();
+    KillTimer(bar,saveTimer);
+    if(!safe&&!exercise&&dirtyConfig)cfg.save();
+    if(tool)DestroyWindow(tool);
+    if(preview)DestroyWindow(preview);
+    if(dock)DestroyWindow(dock);
+    if(reservedWindow)DestroyWindow(reservedWindow);
+    if(baseBrush)DeleteObject(baseBrush);
+    if(cardBrush)DeleteObject(cardBrush);
+    for(auto handle:{font,bold,heading,smallFont}) if(handle)DeleteObject(handle);
+    for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
+}
+LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
+    if(msg==WM_NCCREATE){
+        auto ptr=reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams;
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(ptr));
+    }
+    auto self=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
+    return self?self->handle(hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
+}
+LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
+    if(taskbarCreated&&msg==taskbarCreated){if(hwnd==bar)reconnect();return 0;}
+    switch(msg){
+    case WM_ERASEBKGND:return 1;
+    case WM_PAINT:{
+        PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
+        if(hwnd==bar)drawBar(dc,rect);
+        if(hwnd==dock)drawDock(dc,rect);
+        if(hwnd==tool)drawTool(dc,rect);
+        if(hwnd==preview){
+            fill(dc,rect,palette().card);
+            drawText(dc,previewTitle,{p(7),rect.bottom-p(26),rect.right-p(7),rect.bottom-p(3)},smallFont,palette().text,
+                DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+        }
+        EndPaint(hwnd,&drawing);return 0;
+    }
+    case WM_DRAWITEM:
+        if(l){drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l),hwnd);return TRUE;}
+        break;
+    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
+        auto dc=reinterpret_cast<HDC>(w);
+        bool field=msg!=WM_CTLCOLORSTATIC;
+        SetTextColor(dc,palette().text);SetBkColor(dc,field?palette().card:palette().base);
+        return reinterpret_cast<LRESULT>(field?cardBrush:baseBrush);
+    }
+    case WM_MOUSEACTIVATE:
+        if(hwnd==preview||hwnd==dock||hwnd==bar)return MA_NOACTIVATE;
+        break;
+    case WM_NCHITTEST:
+        if(hwnd==preview)return HTTRANSPARENT;
+        break;
+    case WM_CONTEXTMENU:
+        if(hwnd==bar||hwnd==dock){
+            if(hwnd==bar){
+                const auto menu=CreatePopupMenu();
+                AppendMenuW(menu,MF_STRING,1,L"設定");
+                AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
+                AppendMenuW(menu,MF_STRING,3,L"終了");
+                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(bar);
+                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+                DestroyMenu(menu);
+                if(choice==1)showTool(Tool::settings);
+                if(choice==2)taskbar(false);
+                if(choice==3)PostMessageW(bar,WM_CLOSE,0,0);
+            }else contextDock(std::max(0,GetDlgCtrlID(reinterpret_cast<HWND>(w))-dockId));
+            return 0;
+        }
+        break;
+    case WM_COMMAND:{
+        int id=LOWORD(w),event=HIWORD(w);
+        if(hwnd==bar&&id>0&&id<=9){mainCommand(id);return 0;}
+        if(hwnd==bar&&id>=detail&&id<detail+80){panelCommand(id-detail,event);return 0;}
+        if(hwnd==dock&&id>=dockId){selectDock(id-dockId);return 0;}
+        if(hwnd==tool&&id>=nav&&id<nav+static_cast<int>(pages.size())){page=id-nav;buildTool();return 0;}
+        if(hwnd==tool&&id>=setting){settingsCommand(id-setting,event);return 0;}
+        break;
+    }
+    case WM_NOTIFY:
+        if(hwnd==tool&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
+            (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
+            openResult();return 0;
+        }
+        break;
+    case WM_HSCROLL:
+        if(hwnd==bar&&l){
+            auto ctrl=reinterpret_cast<HWND>(l);
+            const int id=GetDlgCtrlID(ctrl);
+            if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
+                auto value=SendMessageW(ctrl,TBM_GETPOS,0,0);
+                if(id==detail+31){float level=static_cast<float>(value)/100;bool mute{};defaultVolume(level,mute,&level);}
+                if(id==detail+30&&services&&snapshot.media.seek)
+                    services->transport(4,snapshot.media.start+snapshot.media.length*value/1000);
+            }
+            return 0;
+        }
+        break;
+    case WM_TIMER:if(hwnd==bar)timer(w);return 0;
+    case WM_HOTKEY:if(w==1)taskbar(false);else if(w==2)showTool(Tool::search);return 0;
+    case WM_TRACK:
+        if(!exiting){SetTimer(bar,refreshTimer,100,nullptr);policy();}
+        return 0;
+    case WM_SERVICE:if(!exiting)serviceChanged(w);return 0;
+    case WM_VIDEO:
+        if(!exiting&&wallpaper&&wallpaper->matches(reinterpret_cast<HWND>(w))){
+            wallpaper->event(LOWORD(l),0);status=wallpaper->status();policy();
+            if(!wallpaper->active())KillTimer(bar,frameTimer);
+            InvalidateRect(bar,nullptr,FALSE);
+        }
+        return 0;
+    case WM_DISPLAYCHANGE:case WM_DPICHANGED:
+        if(hwnd==bar&&!exiting){display();refreshWindows();}
+        return 0;
+    case WM_SETTINGCHANGE:case WM_THEMECHANGED:
+        if(hwnd==bar&&!exiting){material();reserve();layoutDock();}
+        return 0;
+    case WM_WTSSESSION_CHANGE:
+        if(w==WTS_SESSION_LOCK)locked=true;
+        if(w==WTS_SESSION_UNLOCK)locked=false;
+        policy();return 0;
+    case WM_POWERBROADCAST:
+        if(w==PBT_APMSUSPEND)sleeping=true;
+        if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){sleeping=false;reconnect();}
+        if(w==PBT_POWERSETTINGCHANGE&&l){
+            auto data=reinterpret_cast<POWERBROADCAST_SETTING*>(l);
+            if(IsEqualGUID(data->PowerSetting,screenPower)&&data->DataLength>=sizeof(DWORD))screenOff=*reinterpret_cast<DWORD*>(data->Data)==0;
+        }
+        policy();return TRUE;
+    case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;
+    case appsReady:if(tool&&toolType!=Tool::settings)fillResults();return 0;
+    case restoreMessage:if(hwnd==bar)taskbar(false);return 0;
+    case WM_QUERYENDSESSION:
+        if(hwnd==bar)restoreTaskbar();
+        return TRUE;
+    case WM_CLOSE:
+        if(hwnd==bar){shutdown();DestroyWindow(hwnd);PostQuitMessage(0);return 0;}
+        if(hwnd==tool){DestroyWindow(hwnd);return 0;}
+        break;
+    case WM_DESTROY:
+        if(hwnd==tool){
+            tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
+            if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd,msg,w,l);
+}
+int App::run() {
+    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass}){
+        WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
+        c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        if(!RegisterClassW(&c))return 2;
+    }
+    init();
+    MSG msg{};
+    while(GetMessageW(&msg,nullptr,0,0)>0){
+        if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
+            const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
+            if(msg.wParam==VK_ESCAPE){
+                if(inTool)DestroyWindow(tool);else if(panel!=Panel::closed)setPanel(Panel::closed);
+                continue;
+            }
+            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&msg.wParam==VK_DOWN&&toolList){
+                SetFocus(toolList);continue;
+            }
+            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&msg.wParam==VK_RETURN) {
+                HIMC context=ImmGetContext(find);
+                const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
+                if(context)ImmReleaseContext(find,context);
+                if(!composing){openResult();continue;}
+            }
+        }
+        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))&&IsDialogMessageW(tool,&msg))continue;
+        if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
+        TranslateMessage(&msg);DispatchMessageW(&msg);
+    }
+    shutdown();
+    return static_cast<int>(msg.wParam);
+}
+}
+}
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+    using namespace dx;
+    int argc{};
+    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    std::vector<std::wstring> args;
+    for(int i=1;i<argc;++i)args.emplace_back(argv[i]);
+    if(argv)LocalFree(argv);
+    if(args.size()==3&&args[0]==L"--guard"){
+        try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
+    }
+    if(args.size()==1&&args[0]==L"--restore-windows"){
+        auto existing=FindWindowW(barClass,nullptr);
+        if(existing)PostMessageW(existing,restoreMessage,0,0);
+        return restoreTaskbar()?0:3;
+    }
+    if(args.size()==1&&args[0]==L"--exit"){
+        auto existing=FindWindowW(barClass,nullptr);
+        return !existing||PostMessageW(existing,WM_CLOSE,0,0)?0:3;
+    }
+    try{
+        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        if(args.size()==1&&args[0]==L"--diagnose-notifications"){
+            winrt::uninit_apartment();winrt::init_apartment();
+            return Services::probeNotifications();
+        }
+        if(args.size()==1&&args[0]==L"--diagnose"){
+            DesktopHost::inspect();log(taskbarVisible()?L"Taskbar visible":L"Taskbar hidden");
+            float volume{};bool mute{};
+            log(L"Core Audio read "+errorHex(defaultVolume(volume,mute)));
+            return 0;
+        }
+        HANDLE single=CreateMutexW(nullptr,TRUE,L"Local\\DesktopExtension.ShellHost");
+        if(!single||GetLastError()==ERROR_ALREADY_EXISTS){if(single)CloseHandle(single);return 4;}
+        if(!restoreTaskbar()){CloseHandle(single);log(L"Recovery journal unavailable; startup halted");return 3;}
+        INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
+        InitCommonControlsEx(&controls);
+        Gdiplus::GdiplusStartupInput gdiplus{};ULONG_PTR token{};
+        Gdiplus::GdiplusStartup(&token,&gdiplus,nullptr);
+        App app;
+        for(size_t i=0;i<args.size();++i){
+            if(args[i]==L"--safe-mode")app.safe=true;
+            else if(args[i]==L"--keep-taskbar")app.noTaskbar=true;
+            else if(args[i]==L"--settings")app.showSettings=true;
+            else if(args[i]==L"--inspect-surfaces")app.inspection=true;
+            else if(args[i]==L"--soft-material")app.softMaterial=true;
+            else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
+            else if(args[i]==L"--weather"&&i+1<args.size())app.testCity=args[++i];
+            else if(args[i]==L"--exercise-capsule")app.exercise=true;
+            else if(args[i]==L"--video"&&i+1<args.size())app.testVideo=args[++i];
+            else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
+        }
+        app.cfg=Config::load(app.safe);
+        if(app.softMaterial)app.cfg.glass=false;
+        if(!app.testCity.empty()){app.cfg.city=app.testCity;app.cfg.weatherBar=true;}
+        int result=app.run();
+        if(token)Gdiplus::GdiplusShutdown(token);
+        CloseHandle(single);
+        winrt::uninit_apartment();
+        return result;
+    }catch(const winrt::hresult_error& error){log(L"Fatal startup error "+errorHex(error.code()));}
+    catch(...){log(L"Fatal startup error");}
+    restoreTaskbar();
+    return 1;
+}

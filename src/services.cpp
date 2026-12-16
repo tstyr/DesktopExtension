@@ -1,0 +1,556 @@
+#include "services.h"
+#include <appmodel.h>
+#include <fstream>
+#include <mutex>
+#include <sstream>
+#include <propkey.h>
+#include <shobjidl.h>
+#include <winrt/base.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Storage.Streams.h>
+#include <winrt/Windows.UI.Notifications.h>
+#include <winrt/Windows.UI.Notifications.Management.h>
+
+namespace dx {
+using namespace winrt;
+using namespace winrt::Windows::Data::Json;
+using namespace winrt::Windows::Media::Control;
+using namespace winrt::Windows::UI::Notifications;
+using namespace winrt::Windows::UI::Notifications::Management;
+namespace {
+JsonArray strings(const std::vector<std::wstring>& input) {
+    JsonArray result;
+    for (auto& value : input) result.Append(JsonValue::CreateStringValue(value));
+    return result;
+}
+std::vector<std::wstring> readStrings(const JsonObject& json, const wchar_t* key, size_t max) {
+    std::vector<std::wstring> result;
+    if (!json.HasKey(key)) return result;
+    for (auto value : json.GetNamedArray(key)) {
+        auto text = value.GetString();
+        if (!text.empty() && text.size() < 32768) result.emplace_back(text);
+        if (result.size() == max) break;
+    }
+    return result;
+}
+Config interpret(const JsonObject& json) {
+    const auto version = json.GetNamedNumber(L"schemaVersion", 0);
+    if (version != 0 && version != 1) throw hresult_invalid_argument();
+    Config c;
+    c.notificationAccess = json.GetNamedBoolean(L"notificationAccess", c.notificationAccess);
+    c.glass = json.GetNamedBoolean(L"glass", c.glass);
+    c.light = json.GetNamedBoolean(L"light", c.light);
+    c.dockAlways = json.GetNamedBoolean(L"dockAlways", c.dockAlways);
+    c.hideTaskbar = json.GetNamedBoolean(L"hideTaskbar", c.hideTaskbar);
+    c.saver = json.GetNamedBoolean(L"powerSaver", c.saver);
+    c.reserveTop = json.GetNamedBoolean(L"reserveTop", c.reserveTop);
+    c.reduceMotion = json.GetNamedBoolean(L"reduceMotion", c.reduceMotion);
+    c.weatherBar = json.GetNamedBoolean(L"weatherBar", c.weatherBar);
+    c.clockWidget = json.GetNamedBoolean(L"clockWidget", c.clockWidget);
+    c.statsWidget = json.GetNamedBoolean(L"statsWidget", c.statsWidget);
+    c.weatherWidget = json.GetNamedBoolean(L"weatherWidget", c.weatherWidget);
+    c.widgetTransparent = json.GetNamedBoolean(L"widgetTransparent", c.widgetTransparent);
+    c.widgetCorner = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetCorner", c.widgetCorner), 0.0, 3.0));
+    c.widgetOpacity = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetOpacity", c.widgetOpacity), 35.0, 100.0));
+    c.showMetrics = json.GetNamedBoolean(L"showMetrics", c.showMetrics);
+    c.showMedia = json.GetNamedBoolean(L"showMedia", c.showMedia);
+    c.showNotifications = json.GetNamedBoolean(L"showNotifications", c.showNotifications);
+    c.game = json.GetNamedString(L"pauseExecutable", L"");
+    c.keepPlaying = json.GetNamedString(L"continueExecutable", L"");
+    c.video = json.GetNamedString(L"video", L"");
+    c.image = json.GetNamedString(L"image", L"");
+    c.city = json.GetNamedString(L"city", L"");
+    c.gallery = readStrings(json, L"gallery", 80);
+    c.pins = readStrings(json, L"pins", 24);
+    if (json.HasKey(L"modules")) {
+        c.modules.clear();
+        for (auto value : json.GetNamedArray(L"modules")) {
+            double num = value.GetNumber();
+            if (num < 1 || num > 9 || std::floor(num) != num) continue;
+            int item = static_cast<int>(num);
+            if (std::find(c.modules.begin(), c.modules.end(), item) == c.modules.end()) c.modules.push_back(item);
+        }
+    }
+    return c;
+}
+std::string serialize(const Config& c) {
+    JsonObject json;
+    auto flag = [&](const wchar_t* key, bool setting) { json.SetNamedValue(key, JsonValue::CreateBooleanValue(setting)); };
+    auto text = [&](const wchar_t* key, const std::wstring& setting) { json.SetNamedValue(key, JsonValue::CreateStringValue(setting)); };
+    json.SetNamedValue(L"schemaVersion", JsonValue::CreateNumberValue(1));
+    flag(L"notificationAccess", c.notificationAccess);
+    flag(L"glass", c.glass); flag(L"light", c.light); flag(L"dockAlways", c.dockAlways);
+    flag(L"hideTaskbar", c.hideTaskbar); flag(L"powerSaver", c.saver); flag(L"reserveTop", c.reserveTop);
+    flag(L"weatherBar", c.weatherBar); flag(L"clockWidget", c.clockWidget);
+    flag(L"statsWidget", c.statsWidget); flag(L"weatherWidget", c.weatherWidget);
+    flag(L"widgetTransparent", c.widgetTransparent);
+    json.SetNamedValue(L"widgetCorner", JsonValue::CreateNumberValue(c.widgetCorner));
+    json.SetNamedValue(L"widgetOpacity", JsonValue::CreateNumberValue(c.widgetOpacity));
+    flag(L"reduceMotion", c.reduceMotion); flag(L"showMetrics", c.showMetrics); flag(L"showMedia", c.showMedia);
+    flag(L"showNotifications", c.showNotifications);
+    text(L"pauseExecutable", c.game); text(L"continueExecutable", c.keepPlaying);
+    text(L"video", c.video); text(L"image", c.image); text(L"city", c.city);
+    json.SetNamedValue(L"gallery", strings(c.gallery)); json.SetNamedValue(L"pins", strings(c.pins));
+    JsonArray modules;
+    for (auto item : c.modules) modules.Append(JsonValue::CreateNumberValue(item));
+    json.SetNamedValue(L"modules", modules);
+    return to_string(json.Stringify()) + "\n";
+}
+bool packageIdentity() {
+    UINT32 size{};
+    return GetCurrentPackageFullName(&size, nullptr) == ERROR_INSUFFICIENT_BUFFER;
+}
+}
+bool Config::importFrom(const fs::path& path, Config& config) {
+    std::error_code error;
+    const auto size = fs::file_size(path, error);
+    if (error || size == 0 || size > 4 * 1024 * 1024) return false;
+    try {
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) return false;
+        std::string value(static_cast<size_t>(size), '\0');
+        if (!stream.read(value.data(), static_cast<std::streamsize>(size))) return false;
+        if (value.starts_with("\xEF\xBB\xBF")) value.erase(0, 3);
+        config = interpret(JsonObject::Parse(to_hstring(value)));
+        return true;
+    } catch (...) { return false; }
+}
+Config Config::load(bool safe) {
+    Config config;
+    if (safe || dataPath().empty()) {
+        config.hideTaskbar = false; config.reserveTop = false; config.glass = false;
+        return config;
+    }
+    auto path = dataPath() / L"settings.json";
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, config)) {
+        log(L"Invalid configuration; attempting backup");
+        auto backup = path; backup += L".bak";
+        if (!importFrom(backup, config)) {
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
+        // Preserve the unreadable file without replacing the valid backup.
+        auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
+        if (MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH))
+            config.save();
+    }
+    return config;
+}
+bool Config::save() const { return !dataPath().empty() && exportTo(dataPath() / L"settings.json"); }
+bool Config::exportTo(const fs::path& path) const {
+    try { return atomicWrite(path, serialize(*this), true); } catch (...) { return false; }
+}
+
+struct Services::State {
+    explicit State(HWND target) : owner(target) { values.identity = packageIdentity(); }
+    mutable std::mutex lock;
+    HWND owner{};
+    ServiceSnapshot values;
+    GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
+    GlobalSystemMediaTransportControlsSession session{nullptr};
+    event_token current{}, media{}, playback{}, timeline{}, notification{};
+    UserNotificationListener listener{nullptr};
+    unsigned long long mediaGeneration{}, noticeGeneration{};
+    ULONGLONG pollAfter{};
+    bool synced{}, syncing{}, noticeDirty{}, accessRunning{};
+    void changed(WPARAM reason) const { if (owner) PostMessageW(owner, WM_SERVICE, reason, 0); }
+};
+namespace {
+using S = Services::State;
+fire_and_forget mediaSnapshot(std::shared_ptr<S> state) {
+    GlobalSystemMediaTransportControlsSession session = nullptr;
+    unsigned long long generation{};
+    {
+        std::lock_guard guard(state->lock);
+        session = state->session;
+        generation = ++state->mediaGeneration;
+    }
+    NowPlaying result;
+    try {
+        if (session) {
+            result.app = session.SourceAppUserModelId();
+            auto info = session.GetPlaybackInfo();
+            auto controls = info.Controls();
+            result.playing = info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            result.toggle = controls.IsPlayPauseToggleEnabled() || controls.IsPlayEnabled() || controls.IsPauseEnabled();
+            result.next = controls.IsNextEnabled(); result.previous = controls.IsPreviousEnabled();
+            result.seek = controls.IsPlaybackPositionEnabled();
+            auto time = session.GetTimelineProperties();
+            result.start = time.StartTime().count();
+            result.position = std::max(0LL, time.Position().count() - result.start);
+            result.length = std::max(0LL, time.EndTime().count() - result.start);
+            auto properties = co_await session.TryGetMediaPropertiesAsync();
+            result.title = properties.Title(); result.artist = properties.Artist();
+            auto thumbnail = properties.Thumbnail();
+            if (thumbnail) {
+                try {
+                    auto image = co_await thumbnail.OpenReadAsync();
+                    if (image.Size() <= 4 * 1024 * 1024) {
+                        winrt::Windows::Storage::Streams::DataReader reader(image);
+                        const auto loaded = co_await reader.LoadAsync(static_cast<uint32_t>(image.Size()));
+                        result.artwork.resize(loaded);
+                        reader.ReadBytes(result.artwork);
+                    }
+                } catch (...) {}
+            }
+        }
+    } catch (...) {}
+    std::lock_guard guard(state->lock);
+    if (generation == state->mediaGeneration && state->owner) {
+        state->values.media = std::move(result); state->changed(1);
+    }
+}
+void unbind(S& state) {
+    if (!state.session) return;
+    try {
+        state.session.MediaPropertiesChanged(state.media);
+        state.session.PlaybackInfoChanged(state.playback);
+        state.session.TimelinePropertiesChanged(state.timeline);
+    } catch (...) {}
+    state.session = nullptr;
+}
+void refreshSession(const std::shared_ptr<S>& state) {
+    try {
+        std::lock_guard guard(state->lock);
+        if (!state->manager || !state->owner) return;
+        unbind(*state);
+        state->session = state->manager.GetCurrentSession();
+        if (state->session) {
+            std::weak_ptr<S> weak = state;
+            auto refresh = [weak](auto&&, auto&&) { if (auto active = weak.lock()) mediaSnapshot(active); };
+            state->media = state->session.MediaPropertiesChanged(refresh);
+            state->playback = state->session.PlaybackInfoChanged(refresh);
+            state->timeline = state->session.TimelinePropertiesChanged(refresh);
+        }
+    } catch (...) {}
+    mediaSnapshot(state);
+}
+fire_and_forget initMedia(std::shared_ptr<S> state) {
+    try {
+        auto manager = co_await GlobalSystemMediaTransportControlsSessionManager::RequestAsync();
+        {
+            std::lock_guard guard(state->lock);
+            if (!state->owner) co_return;
+            state->manager = manager;
+            std::weak_ptr<S> weak = state;
+            state->current = manager.CurrentSessionChanged([weak](auto&&, auto&&) {
+                if (auto active = weak.lock()) refreshSession(active);
+            });
+            state->values.mediaReady = true;
+        }
+        log(L"GSMTC session manager available");
+        refreshSession(state);
+    } catch (const hresult_error& e) { log(L"GSMTC unavailable " + errorHex(e.code())); }
+}
+fire_and_forget syncNotices(std::shared_ptr<S> state) {
+    UserNotificationListener listener = nullptr;
+    unsigned long long generation{};
+    {
+        std::lock_guard guard(state->lock);
+        if (!state->owner || !state->listener || !state->values.notificationEnabled) co_return;
+        if (state->syncing) { state->noticeDirty = true; co_return; }
+        state->syncing = true; listener = state->listener; generation = state->noticeGeneration;
+    }
+    auto access = UserNotificationListenerAccessStatus::Unspecified;
+    std::vector<Notice> list;
+    bool success = false;
+    try {
+        access = listener.GetAccessStatus();
+        if (access == UserNotificationListenerAccessStatus::Allowed) {
+            auto snapshot = co_await listener.GetNotificationsAsync(NotificationKinds::Toast);
+            for (const auto& notification : snapshot) {
+                try {
+                    auto binding = notification.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
+                    if (!binding) continue;
+                    auto words = binding.GetTextElements();
+                    Notice notice{notification.Id(), notification.CreationTime().time_since_epoch().count(),
+                        std::wstring(notification.AppInfo().DisplayInfo().DisplayName()), {}, {}};
+                    for (uint32_t i = 0; i < words.Size(); ++i) {
+                        auto text = words.GetAt(i).Text();
+                        if (!i) notice.title = text;
+                        else { if (!notice.body.empty()) notice.body += L" "; notice.body += text; }
+                    }
+                    list.push_back(std::move(notice));
+                } catch (...) {}
+            }
+            std::sort(list.begin(), list.end(), [](const Notice& a, const Notice& b) { return a.time > b.time; });
+            if (list.size() > 500) list.resize(500);
+            access = listener.GetAccessStatus();
+            success = access == UserNotificationListenerAccessStatus::Allowed;
+        }
+    } catch (const hresult_error& e) { log(L"Notification sync error " + errorHex(e.code())); }
+    bool retry = false;
+    {
+        std::lock_guard guard(state->lock);
+        state->syncing = false;
+        retry = std::exchange(state->noticeDirty, false);
+        if (generation == state->noticeGeneration && state->owner) {
+            if (success) {
+                for (auto& notice : list) {
+                    auto exists = [&](const Notice& item) { return item.id == notice.id && item.time == notice.time; };
+                    if (std::none_of(state->values.recent.begin(), state->values.recent.end(), exists)) {
+                        state->values.recent.push_back(notice);
+                    }
+                }
+                std::sort(state->values.recent.begin(), state->values.recent.end(), [](const Notice& a, const Notice& b) { return a.time > b.time; });
+                if (state->values.recent.size() > 500) state->values.recent.resize(500);
+                bool pushed = state->synced && !list.empty() && std::none_of(state->values.notices.begin(),
+                    state->values.notices.end(), [&](const Notice& old) { return old.id == list.front().id && old.time == list.front().time; });
+                state->synced = true;
+                state->values.notices = std::move(list);
+                log(L"Notification OS sync allowed; count=" + std::to_wstring(state->values.notices.size()));
+                state->changed(pushed ? 3 : 2);
+            } else {
+                state->synced = false;
+                state->values.notices.clear(); state->values.recent.clear();
+                state->changed(2);
+            }
+            state->values.access = success ? static_cast<int>(access) :
+                (access == UserNotificationListenerAccessStatus::Allowed ? -2 : static_cast<int>(access));
+        }
+    }
+    if (retry) syncNotices(state);
+}
+void bindNotices(const std::shared_ptr<S>& state) {
+    {
+        std::lock_guard guard(state->lock);
+        if (!state->listener || state->notification.value || !state->values.notificationEnabled) return;
+        std::weak_ptr<S> weak = state;
+        try {
+            state->notification = state->listener.NotificationChanged([weak](auto&&, auto&&) {
+                if (auto active = weak.lock()) syncNotices(active);
+            });
+        } catch (const hresult_error& e) { log(L"Notification event subscription " + errorHex(e.code())); }
+    }
+    syncNotices(state);
+}
+fire_and_forget requestAccess(std::shared_ptr<S> state) {
+    try {
+        auto listener = UserNotificationListener::Current();
+        const auto access = co_await listener.RequestAccessAsync();
+        {
+            std::lock_guard guard(state->lock);
+            if (!state->owner || !state->values.notificationEnabled) co_return;
+            state->accessRunning = false;
+            state->listener = listener;
+            state->values.access = static_cast<int>(access);
+            ++state->noticeGeneration;
+            state->changed(2);
+        }
+        log(L"Notification access status=" + std::to_wstring(static_cast<int>(access)));
+        if (access == UserNotificationListenerAccessStatus::Allowed) bindNotices(state);
+        syncNotices(state);
+    } catch (const hresult_error& e) {
+        std::lock_guard guard(state->lock);
+        state->accessRunning = false;
+        state->values.access = -2; state->changed(2);
+        log(L"Notification access request " + errorHex(e.code()));
+    }
+}
+fire_and_forget transportAction(std::shared_ptr<S> state, int command, long long value) {
+    GlobalSystemMediaTransportControlsSession session = nullptr;
+    {
+        std::lock_guard guard(state->lock);
+        session = state->session;
+    }
+    if (!session) co_return;
+    bool success = false;
+    try {
+        if (command == 1) {
+            auto info = session.GetPlaybackInfo();
+            if (info.Controls().IsPlayPauseToggleEnabled()) success = co_await session.TryTogglePlayPauseAsync();
+            else if (info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                success = co_await session.TryPauseAsync();
+            else success = co_await session.TryPlayAsync();
+        }
+        if (command == 2) success = co_await session.TrySkipPreviousAsync();
+        if (command == 3) success = co_await session.TrySkipNextAsync();
+        if (command == 4) success = co_await session.TryChangePlaybackPositionAsync(value);
+    } catch (...) {}
+    if (!success) log(L"GSMTC command failed");
+}
+}
+Services::Services(HWND owner) : state_(std::make_shared<State>(owner)) {}
+Services::~Services() {
+    std::lock_guard guard(state_->lock);
+    state_->owner = nullptr;
+    try {
+        if (state_->manager) state_->manager.CurrentSessionChanged(state_->current);
+        if (state_->listener && state_->notification.value) state_->listener.NotificationChanged(state_->notification);
+    } catch (...) {}
+    unbind(*state_);
+}
+void Services::start(bool notifications) {
+    initMedia(state_);
+    log(state_->values.identity ? L"Package identity present" : L"No package identity");
+    if (!notifications) return;
+    try {
+        auto listener = UserNotificationListener::Current();
+        const auto access = listener.GetAccessStatus();
+        {
+            std::lock_guard lock(state_->lock);
+            state_->listener = listener;
+            state_->values.notificationEnabled = true;
+            state_->values.access = static_cast<int>(access);
+        }
+        log(L"Notification access on startup=" + std::to_wstring(static_cast<int>(access)));
+        if (access == UserNotificationListenerAccessStatus::Allowed) bindNotices(state_);
+    } catch (const hresult_error& e) {
+        std::lock_guard lock(state_->lock);
+        state_->values.notificationEnabled = true;
+        state_->values.access = -2;
+        state_->changed(2);
+        log(L"Notification startup probe " + errorHex(e.code()));
+    }
+}
+void Services::requestNotifications() {
+    {
+        std::lock_guard guard(state_->lock);
+        if (state_->accessRunning) return;
+        state_->accessRunning = true;
+        state_->values.notificationEnabled = true;
+    }
+    try {
+        auto listener = UserNotificationListener::Current();
+        const auto access = listener.GetAccessStatus();
+        if (access == UserNotificationListenerAccessStatus::Allowed || !state_->values.identity) {
+            {
+                std::lock_guard lock(state_->lock);
+                state_->listener = listener;
+                state_->accessRunning = false;
+                state_->values.access = static_cast<int>(access);
+                state_->changed(2);
+            }
+            if (access == UserNotificationListenerAccessStatus::Allowed) bindNotices(state_);
+            return;
+        }
+        requestAccess(state_);
+    } catch (const hresult_error& e) {
+        std::lock_guard lock(state_->lock);
+        state_->accessRunning = false; state_->values.access = -2; state_->changed(2);
+        log(L"Notification connection failed " + errorHex(e.code()));
+    }
+}
+void Services::stopNotifications() {
+    UserNotificationListener listener{nullptr}; event_token event{};
+    {
+        std::lock_guard lock(state_->lock);
+        listener = state_->listener;
+        event = std::exchange(state_->notification, {});
+        state_->listener = nullptr;
+        state_->values.notificationEnabled = false; state_->values.access = -1;
+        state_->values.notices.clear(); state_->values.recent.clear();
+        state_->synced = false; state_->accessRunning = false; state_->pollAfter = 0; ++state_->noticeGeneration;
+        state_->changed(2);
+    }
+    try { if (listener && event.value) listener.NotificationChanged(event); } catch (...) {}
+}
+void Services::checkPermission() {
+    bool refresh = false;
+    {
+        std::lock_guard lock(state_->lock);
+        try {
+            if (!state_->listener || !state_->values.notificationEnabled) return;
+            const auto access = static_cast<int>(state_->listener.GetAccessStatus());
+            const auto now = ticks();
+            const bool polling = !state_->notification.value && now >= state_->pollAfter &&
+                access == static_cast<int>(UserNotificationListenerAccessStatus::Allowed);
+            if (polling) state_->pollAfter = now + 12000;
+            refresh = !state_->syncing && (state_->values.access != access || polling);
+        } catch (...) {}
+    }
+    if (refresh) syncNotices(state_);
+}
+int Services::probeNotifications() {
+    try {
+        auto listener = UserNotificationListener::Current();
+        auto access = listener.GetAccessStatus();
+        log(L"Notification isolated probe access=" + std::to_wstring(static_cast<int>(access)));
+        if (access != UserNotificationListenerAccessStatus::Allowed) return 5;
+        // This standalone command uses an MTA and logs aggregate counts only.
+        auto result = listener.GetNotificationsAsync(NotificationKinds::Toast).get();
+        unsigned withText = 0;
+        for (const auto& item : result) {
+            auto binding = item.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
+            if (binding && binding.GetTextElements().Size()) ++withText;
+        }
+        log(L"Notification isolated OS probe returned " + std::to_wstring(result.Size()) +
+            L" notification(s), text present in " + std::to_wstring(withText));
+        return result.Size() ? 0 : 6;
+    } catch (const hresult_error& e) {
+        log(L"Notification isolated OS probe failed " + errorHex(e.code()));
+        return 7;
+    }
+}
+void Services::removeNotification(unsigned id) {
+    try {
+        UserNotificationListener listener{nullptr};
+        { std::lock_guard guard(state_->lock); listener = state_->listener; }
+        if (listener && listener.GetAccessStatus() == UserNotificationListenerAccessStatus::Allowed)
+            listener.RemoveNotification(id);
+        syncNotices(state_);
+    } catch (const hresult_error& e) { log(L"Remove notification failed " + errorHex(e.code())); }
+}
+void Services::transport(int command, long long value) { transportAction(state_, command, value); }
+ServiceSnapshot Services::snapshot() const { std::lock_guard guard(state_->lock); return state_->values; }
+
+std::vector<AppItem> installedApps() {
+    ComPtr<IShellItem> folder;
+    std::vector<AppItem> result;
+    if (FAILED(SHCreateItemFromParsingName(L"shell:AppsFolder", nullptr, IID_PPV_ARGS(&folder)))) return result;
+    ComPtr<IEnumShellItems> entries;
+    if (FAILED(folder->BindToHandler(nullptr, BHID_EnumItems, IID_PPV_ARGS(&entries)))) return result;
+    for (;;) {
+        ComPtr<IShellItem> item;
+        if (entries->Next(1, &item, nullptr) != S_OK) break;
+        PWSTR title{}, id{};
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY, &title)) &&
+            SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &id)) && *id) {
+            std::wstring target = id;
+            if (!target.starts_with(L"shell:") && !target.starts_with(L"::") && !fs::path(target).is_absolute())
+                target = L"shell:AppsFolder\\" + target;
+            result.push_back({title, std::move(target)});
+        }
+        CoTaskMemFree(title); CoTaskMemFree(id);
+        if (result.size() == 2048) break;
+    }
+    std::sort(result.begin(), result.end(), [](const AppItem& left, const AppItem& right) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE, left.name.c_str(), -1,
+            right.name.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
+    });
+    return result;
+}
+void launchTarget(const std::wstring& target) {
+    const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+    if (result <= 32) log(L"Shell launch failed code=" + std::to_wstring(result));
+}
+HICON targetIcon(const std::wstring& target) {
+    SHFILEINFOW info{};
+    if (target.starts_with(L"shell:") || target.starts_with(L"::")) {
+        PIDLIST_ABSOLUTE item{};
+        if (SUCCEEDED(SHParseDisplayName(target.c_str(), nullptr, &item, 0, nullptr))) {
+            SHGetFileInfoW(reinterpret_cast<LPCWSTR>(item), 0, &info, sizeof(info), SHGFI_PIDL | SHGFI_ICON | SHGFI_LARGEICON);
+            CoTaskMemFree(item);
+        }
+    } else {
+        SHGetFileInfoW(target.c_str(), 0, &info, sizeof(info), SHGFI_ICON | SHGFI_LARGEICON);
+    }
+    return info.hIcon;
+}
+void Metrics::sample() {
+    auto count = [](FILETIME value) { return (static_cast<unsigned long long>(value.dwHighDateTime) << 32) | value.dwLowDateTime; };
+    FILETIME idle{}, kernel{}, user{};
+    if (GetSystemTimes(&idle, &kernel, &user)) {
+        auto currentIdle = count(idle), currentWork = count(kernel) + count(user);
+        if (work_ && currentWork > work_ && currentIdle >= idle_)
+            cpu = static_cast<int>(100 - std::min(100ULL, 100ULL * (currentIdle - idle_) / (currentWork - work_)));
+        idle_ = currentIdle; work_ = currentWork;
+        if (cpu >= 0) { history.push_back(cpu); if (history.size() > 90) history.pop_front(); }
+    }
+    MEMORYSTATUSEX memory{sizeof(memory)};
+    if (GlobalMemoryStatusEx(&memory)) ram = static_cast<int>(memory.dwMemoryLoad);
+}
+}
+

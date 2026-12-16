@@ -1,0 +1,72 @@
+param([ValidateSet('Taskbar','Video')][string]$Case)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+$app = Join-Path $root 'work\vs2022\Release\DesktopExtension.exe'
+$fixture = Join-Path $root 'work\vs2022\Release\WindowScenario.exe'
+$video = Join-Path $root 'work\m0-h264-1080p30.mp4'
+$log = Join-Path $env:LOCALAPPDATA 'DesktopExtension\diagnostics.log'
+$dest = Join-Path $root 'work\smoke'
+New-Item -ItemType Directory -Path $dest -Force | Out-Null
+$existing = Get-Process DesktopExtension -ErrorAction SilentlyContinue
+if ($existing) { throw 'DesktopExtension must be closed before the smoke test.' }
+$run = $null
+$window = $null
+$origin = 0
+if (Test-Path -LiteralPath $log) { $origin = @(Get-Content -LiteralPath $log -Encoding utf8).Count }
+function Invoke-AppCommand([string]$Argument) {
+    (Start-Process -FilePath $app -ArgumentList $Argument -Wait -PassThru -WindowStyle Hidden).ExitCode
+}
+function Assert-Taskbar([bool]$Visible) {
+    $expected = if($Visible){'Taskbar visible'}else{'Taskbar hidden'}
+    if((Invoke-AppCommand '--diagnose') -ne 0){throw 'Diagnostic execution failed'}
+    if(-not (Get-Content -LiteralPath $log -Encoding UTF8 -Tail 2 | Where-Object { $_.EndsWith($expected) })) {
+        throw "Expected $expected"
+    }
+}
+try {
+    if($Case -eq 'Taskbar'){
+        Assert-Taskbar $true
+        $run = Start-Process -FilePath $app -PassThru
+        Start-Sleep -Seconds 3
+        Assert-Taskbar $false
+        if((Invoke-AppCommand '--restore-windows') -ne 0) { throw 'Independent restoration failed' }
+        Start-Sleep -Milliseconds 550
+        Assert-Taskbar $true
+        if((Invoke-AppCommand '--exit') -ne 0){throw 'Normal exit command failed'}
+        if (-not $run.WaitForExit(5000)) {throw 'Normal exit failed'}
+        $run = Start-Process -FilePath $app -PassThru
+        Start-Sleep -Seconds 2
+        Assert-Taskbar $false
+        Stop-Process -Id $run.Id -Force
+        Start-Sleep -Seconds 2
+        Assert-Taskbar $true
+        'PASS: initial hide, restore command, restart, forced owner exit, guard restore'
+    } else {
+        $run = Start-Process -FilePath $app -ArgumentList @('--keep-taskbar','--video',('"' + $video + '"'),'--game-executable','WindowScenario.exe') -PassThru
+        Start-Sleep -Seconds 4
+        $window = Start-Process -FilePath $fixture -ArgumentList 'plain' -PassThru
+        Start-Sleep -Seconds 4
+        $window.CloseMainWindow() | Out-Null; $window.WaitForExit(3500) | Out-Null
+        $window = Start-Process -FilePath $fixture -ArgumentList 'maximized' -PassThru
+        Start-Sleep -Seconds 5
+        $window.CloseMainWindow() | Out-Null; $window.WaitForExit(3500) | Out-Null
+        $before = @(Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin)
+        if(-not ($before -match 'Wallpaper first frame presented')) { throw 'Video did not present' }
+        if($before -match 'Wallpaper paused'){throw 'Video paused before fullscreen'}
+        $window = Start-Process -FilePath $fixture -ArgumentList 'fullscreen' -PassThru
+        Start-Sleep -Seconds 5
+        $after = @(Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin)
+        if(-not ($after -match 'Wallpaper paused')) { throw 'Video did not pause for configured fullscreen app' }
+        $window.CloseMainWindow() | Out-Null; $window.WaitForExit(3500) | Out-Null
+        Start-Sleep -Seconds 4
+        $lines = @(Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin)
+        if(@($lines -match 'Wallpaper playing').Count -lt 2){throw 'Video did not resume'}
+        'PASS: normal and maximized play, explicit fullscreen rule pauses, resume'
+    }
+} finally {
+    if($window -and !$window.HasExited) { $window.CloseMainWindow() | Out-Null }
+    if($run -and !$run.HasExited) { Invoke-AppCommand '--exit' | Out-Null; $run.WaitForExit(5000) | Out-Null }
+    Invoke-AppCommand '--restore-windows' | Out-Null
+    Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin |
+        Set-Content -LiteralPath (Join-Path $dest ($Case + '.log')) -Encoding utf8
+}
