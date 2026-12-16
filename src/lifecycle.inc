@@ -22,7 +22,7 @@ void App::serviceChanged(WPARAM reason) {
         next.media.seek!=snapshot.media.seek;
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
     snapshot=std::move(next);
-    if(reason==1){mediaAt=ticks();if(artChanged)loadArtwork();}
+    if(reason==1){mediaAt=ticks();if(artChanged){loadArtwork();if(panel==Panel::media)syncSurface(bar);}}
     if(reason==3&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
         newest=snapshot.notices.front();
         DWORD length=5;SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&length,0);
@@ -31,16 +31,17 @@ void App::serviceChanged(WPARAM reason) {
     }
     if((panel==Panel::media&&reason==1&&controlsChanged)||(panel==Panel::notice&&reason!=1)){
         // A media update must preserve a seek operation while the native slider owns capture.
-        if(!GetCapture())panelWidgets();
+        if(!GetCapture()){panelWidgets();layoutBar();}
     }
     measureBar();InvalidateRect(bar,nullptr,FALSE);
 }
 void App::timer(UINT_PTR id) {
     switch(id) {
     case animationTimer:animate();break;
+    case tipTimer:showTip();break;
     case toolTimer:animateTool();break;
     case dockTimer:animateDock();break;
-    case mediaTimer:if(panel==Panel::media)InvalidateRect(bar,nullptr,FALSE);break;
+    case mediaTimer:if(panel==Panel::media){InvalidateRect(bar,nullptr,FALSE);if(ticks()-artworkAt<ui::fadeDuration+240)syncSurface(bar);}break;
     case gridIconTimer:loadGridImages();break;
     case tickTimer:{
         if(guard){
@@ -134,13 +135,6 @@ void App::init() {
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
-    tips=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,
-        WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,bar,
-        nullptr,instance(),nullptr);
-    if(tips){
-        SendMessageW(tips,TTM_SETDELAYTIME,TTDT_INITIAL,520);
-        SendMessageW(tips,TTM_SETMAXTIPWIDTH,0,280);
-    }
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     display();
@@ -156,6 +150,7 @@ void App::init() {
     material();
     measureBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);
+    syncSurface(bar);
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
@@ -170,6 +165,7 @@ void App::init() {
     if(cfg.hideTaskbar)taskbar(true);
     wallpaper=std::make_unique<Wallpaper>(bar);
     if(!safe){
+        if(cfg.wallAccent)refreshWallpaperTint();
         if(!testVideo.empty())startVideo(testVideo);
         else if(!cfg.video.empty())startVideo(cfg.video);
         services=std::make_unique<Services>(bar);
@@ -198,6 +194,9 @@ void App::shutdown() {
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
+    clearTip();
+    if(tips){DestroyWindow(tips);tips=nullptr;}
+    tipSurface.reset();barSurface.reset();dockSurface.reset();toolSurface.reset();previewSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
@@ -206,6 +205,7 @@ void App::shutdown() {
     if(reservedWindow)DestroyWindow(reservedWindow);
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
+    if(clearBrush)DeleteObject(clearBrush);
     for(auto handle:{font,bold,heading,smallFont,hero,mono}) if(handle)DeleteObject(handle);
     for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
     ui::releaseResources();
@@ -227,6 +227,10 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar)drawBar(dc,rect);
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
+        if(hwnd==tips){
+            ui::fill(dc,rect,ui::clearInk);
+            ui::label(dc,tipText,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        }
         if(hwnd==preview){
             fill(dc,rect,palette().card);
             drawText(dc,previewTitle,{p(7),rect.bottom-p(26),rect.right-p(7),rect.bottom-p(3)},smallFont,palette().text,
@@ -247,17 +251,22 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             return TRUE;
         }
         break;
-    case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
+    case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=reinterpret_cast<HDC>(w);
-        bool field=msg!=WM_CTLCOLORSTATIC;
-        SetTextColor(dc,palette().text);SetBkColor(dc,field?palette().card:palette().base);
+        bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
+        SetTextColor(dc,palette().text);
+        if((hwnd==bar&&barGlass)||(hwnd==dock&&dockGlass)){
+            SetBkColor(dc,ui::clearInk);
+            return reinterpret_cast<LRESULT>(clearBrush);
+        }
+        SetBkColor(dc,field?palette().card:palette().base);
         return reinterpret_cast<LRESULT>(field?cardBrush:baseBrush);
     }
     case WM_MOUSEACTIVATE:
         if(hwnd==preview||hwnd==dock||hwnd==bar)return MA_NOACTIVATE;
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==tips)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -290,12 +299,6 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     }
     case WM_NOTIFY:
-        if(l&&reinterpret_cast<NMHDR*>(l)->code==TTN_GETDISPINFOW){
-            auto info=reinterpret_cast<NMTTDISPINFOW*>(l);
-            const auto text=windowText(reinterpret_cast<HWND>(info->hdr.idFrom));
-            wcsncpy_s(info->szText,text.c_str(),_TRUNCATE);
-            info->lpszText=info->szText;return 0;
-        }
         if(hwnd==tool&&toolType==Tool::settings&&page==4&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
             (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
             auto selectedItem=ListView_GetNextItem(toolList,-1,LVNI_SELECTED);
@@ -322,6 +325,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         return 0;
         }
     case WM_THUMBNAILS:
+        if(cfg.wallAccent)refreshWallpaperTint();
         if(panel==Panel::wallpaper&&list)InvalidateRect(list,nullptr,FALSE);
         if(tool&&toolType==Tool::settings&&page==4)refreshGalleryIcons();
         return 0;
@@ -329,6 +333,23 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(tool&&toolType==Tool::search)fillResults();
         return 0;
     case WM_HSCROLL:
+        if(hwnd==tool&&l){
+            auto control=reinterpret_cast<HWND>(l);
+            const int id=GetDlgCtrlID(control)-setting;
+            if(id>=60&&id<=62){
+                const int value=static_cast<int>(SendMessageW(control,TBM_GETPOS,0,0));
+                const auto text=std::to_wstring(value)+(id==62?L"%":L" DIP");
+                SetDlgItemTextW(tool,setting+id+10,text.c_str());
+                if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
+                    if(id==60)cfg.corner=value;
+                    if(id==61)cfg.spacing=value;
+                    if(id==62)cfg.surfaceOpacity=value;
+                    dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
+                    measureBar();layoutBar();syncSurface(dock);
+                }
+                return 0;
+            }
+        }
         if(hwnd==bar&&l){
             auto ctrl=reinterpret_cast<HWND>(l);
             const int id=GetDlgCtrlID(ctrl);
@@ -339,7 +360,26 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_TIMER:if(hwnd==bar)timer(w);return 0;
+    case WM_WINDOWPOSCHANGED:
+        if(hwnd==tool&&tool&&!toolClosing)syncSurface(tool);
+        break;
     case WM_HOTKEY:if(w==1)taskbar(false);else if(w==2)showTool(Tool::search);return 0;
+    case ui::WM_SURFACE_HOVER: {
+        const auto next=reinterpret_cast<HWND>(w);
+        if(next!=underHover){
+            if(underHover&&IsWindow(underHover)){
+                RemovePropW(underHover,buttonHover);InvalidateRect(underHover,nullptr,FALSE);
+            }
+            underHover=next;
+            if(next&&IsWindow(next)){
+                SetPropW(next,buttonHover,reinterpret_cast<HANDLE>(1));
+                InvalidateRect(next,nullptr,FALSE);
+                if(hwnd==dock)hoverDock(GetDlgCtrlID(next)-dockId);
+                trackTip(next);
+            }else clearTip();
+        }
+        return 0;
+    }
     case WM_TRACK:
         if(!exiting){SetTimer(bar,refreshTimer,100,nullptr);policy();}
         return 0;
@@ -382,6 +422,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_DESTROY:
         if(hwnd==tool){
+            toolSurface.hide();toolSurface.reset();
             tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
             if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
             galleryButtons.clear();
@@ -393,14 +434,25 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     return DefWindowProcW(hwnd,msg,w,l);
 }
 int App::run() {
-    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass}){
+    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass,tipClass}){
         WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
         c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(instance(),MAKEINTRESOURCEW(101));
         if(!RegisterClassW(&c))return 2;
     }
+    frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
+    if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     init();
     MSG msg{};
-    while(GetMessageW(&msg,nullptr,0,0)>0){
+    for(;;){
+        if(frameClock&&WaitForSingleObject(frameClock,0)==WAIT_OBJECT_0)animate();
+        if(!PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
+            const DWORD count=frameClock?1u:0u;
+            const auto state=MsgWaitForMultipleObjectsEx(count,frameClock?&frameClock:nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
+            if(state==WAIT_FAILED)break;
+            if(count&&state==WAIT_OBJECT_0)animate();
+            continue;
+        }
+        if(msg.message==WM_QUIT)break;
         if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
             if(msg.wParam==VK_ESCAPE){
@@ -433,6 +485,7 @@ int App::run() {
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();
+    if(frameClock){CloseHandle(frameClock);frameClock=nullptr;}
     return static_cast<int>(msg.wParam);
 }
 }

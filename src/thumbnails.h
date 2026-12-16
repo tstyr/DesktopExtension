@@ -11,6 +11,7 @@ public:
     ~Thumbnails();
     void request(const std::wstring& file);
     bool draw(HDC dc,RECT area,const std::wstring& file);
+    COLORREF tint(const std::wstring& file);
 private:
     std::shared_ptr<State> state_;
 };

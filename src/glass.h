@@ -1,0 +1,45 @@
+#pragma once
+#include "common.h"
+
+namespace dx::ui {
+
+// This ink is removed by the native content window. It is never a material color.
+inline constexpr COLORREF clearInk = RGB(17, 29, 25);
+inline constexpr UINT WM_SURFACE_HOVER = WM_APP + 31;
+struct Material {
+    COLORREF tone{}, shade{}, rim{}, tint{};
+    bool light{}, frost{}, opaque{};
+    int opacity{97};
+    bool operator==(const Material&) const = default;
+};
+struct SurfaceShape {
+    int width{}, height{}, radius{};
+    float distance(float x, float y) const;
+    bool contains(int x, int y) const;
+    HRGN region() const;
+};
+class GlassSurface {
+public:
+    GlassSurface() = default;
+    GlassSurface(const GlassSurface&) = delete;
+    GlassSurface& operator=(const GlassSurface&) = delete;
+    ~GlassSurface();
+    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false);
+    void hide();
+    void reset();
+private:
+    bool create();
+    bool allocate(int width, int height);
+    void rasterize(const SurfaceShape& shape, int fringe, const Material& material);
+    void releaseBitmap();
+    HWND window_{};
+    HWND input_{};
+    HDC dc_{};
+    HBITMAP bitmap_{};
+    HGDIOBJ previous_{};
+    DWORD* pixels_{};
+    int width_{}, height_{}, radius_{}, fringe_{};
+    Material material_{};
+};
+void clipSurface(HWND window, int width, int height, int radius);
+}

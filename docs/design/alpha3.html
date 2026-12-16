@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DesktopExtension · alpha.3 visual reference</title>
+<style>
+:root{--ink:#eff6f0;--sub:#b1c5b9;--jade:#b3ecd2;--edge:#beead157;--deep:#142522;--base:#253b33;font:14px "Segoe UI","Yu Gothic UI",sans-serif;color:var(--ink);background:#101714}
+*{box-sizing:border-box}body{margin:0;padding:36px 46px 46px;width:1440px}h1,h2,h3,p,figure{margin:0}h1{font-size:46px;letter-spacing:-1px;font-weight:650}h2{font-size:22px}h3{font-size:14px}p{color:var(--sub);font-size:12px;line-height:1.5}
+header{display:flex;justify-content:space-between;align-items:end;margin-bottom:23px}header b{font:600 12px "Cascadia Mono",monospace;letter-spacing:2px;color:var(--jade)}
+.palette{display:flex;gap:8px;margin-bottom:8px}.palette i{width:40px;height:22px;border:1px solid #ffffff40;border-radius:6px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}figure{border:1px solid #3b5348;border-radius:19px;overflow:hidden;background:#1b2922;min-width:0}.hero{grid-column:span 2}
+figcaption{display:flex;justify-content:space-between;padding:12px 15px;font-weight:650;height:43px}figcaption small{color:#a5c3b0;font:11px "Cascadia Mono",monospace}
+.stage{position:relative;isolation:isolate;display:grid;place-items:center;height:340px;overflow:hidden;background:radial-gradient(ellipse at 77% 0%,#e4c9a0,#8fa58c 35%,#4f7466 64%,#253e3b)}
+.stage:before,.stage:after{content:"";position:absolute;z-index:-2;border-radius:53% 46% 0 0}.stage:before{inset:31% -19% -50% -25%;transform:rotate(-12deg);background:repeating-linear-gradient(155deg,#253f37 0%,#567e6b 8%,#879e80 9%,#486757 10%,#334f43 19%);box-shadow:0 -5px 30px #b9cc9839}.stage:after{inset:67% -10% -50%;transform:rotate(14deg);background:linear-gradient(143deg,#739078,#2e423b 68%);box-shadow:0 -5px 35px #212d20}
+.hero .stage{height:397px}.stage.low{background:radial-gradient(ellipse at 65% 0%,#d3c7a2,#6a8a78 39%,#233f38 81%)}
+.grid figure:nth-child(6) .stage{background:radial-gradient(ellipse at 74% 14%,#e8d8ad,#a6b6a3 49%,#4d7164 88%)}
+.grid figure:nth-child(8) .stage{background:radial-gradient(ellipse at 13% 4%,#b3c8cb,#728a8c 50%,#334e4b 95%)}
+.glass{position:relative;isolation:isolate;background:linear-gradient(160deg,#3f594ee0,#132522f3 59%,#172824ed);border:1px solid var(--edge);border-top-color:#e3f8dfb3;border-radius:27px;
+box-shadow:0 13px 31px #0c1c1866,inset 0 1px #f3ffe61e,inset 0 -1px #97b6932b;backdrop-filter:blur(14px);padding:16px}
+.glass:after{content:"";position:absolute;pointer-events:none;inset:1px;border-radius:inherit;background:linear-gradient(156deg,#d7ffe21b,transparent 42%,transparent 79%,#b7d59a13);z-index:-1}
+.pill{height:42px;display:flex;align-items:center;gap:12px;padding:0 13px;white-space:nowrap;border-radius:23px;font-size:12px}
+.hero .pill{position:absolute;top:21px}.separator{width:1px;height:20px;background:#d9f2da45}
+.ico{width:17px;height:17px;display:inline-block;vertical-align:middle;flex:none;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;color:var(--jade)}
+.dock{position:absolute;bottom:22px;display:flex;gap:11px;border-radius:22px;padding:8px 10px 12px}
+.app{position:relative;display:grid;place-items:center;width:41px;height:41px;background:var(--tone,#54856c);border-radius:12px;box-shadow:inset 0 1px #fff6,0 4px 8px #0c161655}.app .ico{width:24px;height:24px;color:#fff}
+.live:after{content:"";position:absolute;bottom:-7px;width:4px;height:4px;border-radius:50%;background:var(--jade)}
+.art{position:relative;border-radius:15px;overflow:hidden;background:repeating-radial-gradient(ellipse at 5% 99%,transparent 0 6%,#e2dfae57 6.5% 7%,transparent 8% 12%),linear-gradient(140deg,#244335 0 28%,#4b7864 29% 48%,#a4b88a 49% 60%,#e1c189 61% 70%,#527a69 71%);box-shadow:0 4px 11px #07191360,inset 0 0 0 1px #fff4}
+.art.mini{width:25px;height:25px;border-radius:7px}.album{width:108px;height:108px;flex:none}
+.media{width:391px;padding:17px}.eyebrow{display:flex;align-items:center;gap:8px;margin-bottom:13px;color:var(--jade);font-weight:650;font-size:12px}
+.track{display:flex;gap:17px;align-items:center}.track p{margin:4px 0 10px}.buttons{display:flex;gap:8px;align-items:center}
+.round{width:30px;height:30px;display:grid;place-items:center;background:#5c8d735c;border:1px solid #b4ead454;border-radius:50%}
+.round.play{width:37px;height:37px;background:var(--jade);border-color:#d9fbe7}.round.play .ico{color:#173c32}
+.seek,.slider{display:flex;align-items:center;gap:9px;margin-top:12px;font-variant-numeric:tabular-nums;font-size:12px}
+.range{flex:1;position:relative;height:9px;background:#e4f1ec31;border-radius:12px}.range:before{content:"";position:absolute;width:var(--level,62%);height:100%;background:linear-gradient(90deg,#73bfa7,var(--jade));border-radius:inherit}.range:after{content:"";position:absolute;left:var(--level,62%);top:50%;transform:translate(-50%,-50%);width:13px;height:13px;border-radius:50%;background:#eef9e9}
+.panel{width:389px}.panel h2{margin:0 0 10px}
+.pair{display:flex;gap:8px}
+.tile,.note{display:flex;align-items:center;gap:9px;border-radius:15px;padding:9px 10px;background:linear-gradient(141deg,#60836a80,#233f37a6);border:1px solid #c4f1d237}
+.tile{flex:1}.tile p,.note p{font-size:11px}.tile .round{width:34px;height:34px}
+.row{padding:8px 9px;border-radius:11px;background:#bad9c220;display:flex;align-items:center;justify-content:space-between;margin-top:6px;font-size:12px}.row .ico{margin-right:6px}
+.slider{background:#d9f5e018;border-radius:12px;padding:8px 10px;margin-top:8px}
+.note{margin-top:7px}.note .app{width:28px;height:28px;border-radius:8px}.note .app .ico{width:17px;height:17px}.note small{margin-left:auto;color:var(--sub)}
+.launcher,.apps{width:423px;background:#192922f3}.field{display:flex;gap:10px;align-items:center;border-radius:12px;padding:10px;border:1px solid #a0ccb54a;background:#c8e7d323;margin-bottom:8px}
+.result{display:flex;align-items:center;gap:10px;border-radius:10px;padding:8px 9px;font-size:13px}.result.on{background:#8dbaa463;box-shadow:inset 0 0 0 1px #a9dec0a6}.result small{margin-left:auto;color:var(--sub)}
+.foot{border-top:1px solid #94bb9e48;margin-top:8px;padding-top:8px;color:var(--sub);font-size:10px}
+.appgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;text-align:center;padding-top:4px}.appgrid .app{margin:auto}.appgrid p{margin-top:3px}
+.settings{width:477px;padding:0;display:grid;grid-template-columns:117px 1fr;background:#172823f8;border-radius:22px;overflow:hidden}.side{padding:12px 8px;background:#243a30;border-right:1px solid #64857462}.side h3{padding:2px 7px 12px}.nav{display:flex;align-items:center;gap:7px;padding:8px 6px;border-radius:8px;font-size:11px}.nav.on{background:#83bdaa4f}.nav .ico{width:14px;height:14px}.pane{padding:14px}.pane>p{margin:2px 0 10px}
+.sample{border:1px solid #8cc8ae70;border-radius:11px;padding:8px 9px;flex:1;background:#49735b53;font-size:12px}.sample.on{border-color:var(--jade)}.sample i{display:block;width:75%;height:11px;margin-bottom:7px;border-radius:10px;background:linear-gradient(110deg,#c0e8d4a0,#345e4a97)}
+.switch{width:28px;height:15px;border-radius:20px;background:#9edbbf;position:relative}.switch:after{content:"";position:absolute;right:2px;top:2px;width:11px;height:11px;border-radius:50%;background:#f1fff7}
+.wall{width:412px}.thumbgrid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.thumb{padding:5px;border:1px solid #bbdfc055;border-radius:10px;font-size:11px}.thumb.on{border-color:var(--jade)}.thumb i{display:block;height:51px;border-radius:7px;margin-bottom:4px;background:linear-gradient(148deg,#88a89d 25%,#bed0a5 46%,#526572 52%,#34394d 83%)}.thumb:nth-child(2) i{filter:hue-rotate(65deg)}.thumb:nth-child(3) i{filter:hue-rotate(-45deg)}.thumb:nth-child(4) i{filter:hue-rotate(140deg)}
+.widgets{display:flex;gap:10px}.widget{width:147px;min-height:134px;border-radius:20px;padding:13px}.widget .number{font-size:33px;letter-spacing:-.5px;margin-top:8px}.graph{width:100%;height:27px;stroke:var(--jade);fill:none;margin-top:6px}
+</style>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg" id="symbols"></svg>
+<header><div><b>DESKTOPEXTENSION · ALPHA.3</b><h1>薄明のガラス</h1></div><div><div class="palette"><i style="background:#132522"></i><i style="background:#3f594e"></i><i style="background:#b3ecd2"></i><i style="background:#ebc889"></i></div><p>深緑の層。淡い稜線。操作にだけ光を置く。</p></div></header>
+<main id="board" class="grid"></main>
+<script>
+const glyphs={search:'M14 14l6 6M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0',controls:'M4 7h4m5 0h7M4 17h8m5 0h3m-5 0a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 0 0-5 0',bell:'M5 17h14l-2-3v-4a5 5 0 0 0-10 0v4zm5 3h4',cloud:'M6 18a4 4 0 0 1 0-8h2a5 5 0 0 1 10 1 3.5 3.5 0 0 1 0 7z',grid:'M4 4h7v7H4zm9 0h7v7h-7zm0 9h7v7h-7zm-9 0h7v7H4z',folder:'M4 18V6h6l2 2h8v10z',music:'M9 17V6l10-2v11m-10 3a3 2 0 1 1-6 0 3 2 0 0 1 6 0m10-2a3 2 0 1 1-6 0 3 2 0 0 1 6 0',play:'m9 5 11 7-11 7z',prev:'M5 5v14m13-13L8 12l10 6z',next:'M19 5v14M6 6l10 6-10 6z',wifi:'M3 8a15 15 0 0 1 18 0M6 12a10 10 0 0 1 12 0m-9 4a5 5 0 0 1 6 0m-3 3h.1',bt:'m6 6 12 12-6 4V2l6 4L6 18',sound:'M4 9h4l4-4v14l-4-4H4zM16 9a4 4 0 0 1 0 6m3-8a7 7 0 0 1 0 10',sun:'M12 3v2m0 14v2M3 12h2m14 0h2M6 6l1 1m10 10 1 1m0-12-1 1M7 17l-1 1m10-5a4 4 0 1 1-8 0 4 4 0 0 1 8 0',screen:'M3 4h18v13H3zm9 13v4m-5 0h10',chart:'M3 19h18M5 14l4-4 4 3 6-8',right:'m9 5 7 7-7 7'};
+document.getElementById('symbols').innerHTML=Object.entries(glyphs).map(([n,d])=>'<symbol viewBox="0 0 24 24" id="'+n+'"><path d="'+d+'"/></symbol>').join('');
+const I=n=>'<svg class="ico"><use href="#'+n+'"/></svg>', R=(n,c='')=>'<i class="round '+c+'">'+I(n)+'</i>';
+const app=[['grid','#4e7269','アプリ'],['folder','#ad8250','ファイル'],['music','#49887c','音楽'],['screen','#607e9b','端末'],['chart','#976f54','監視'],['sun','#9d8a62','天気'],['bell','#6a7691','通知'],['controls','#558267','設定']];
+const A=(a,c='')=>'<div class="app '+c+'" style="--tone:'+a[1]+'">'+I(a[0])+'</div>';
+const bar=(music=false)=>'<div class="glass pill">'+I('search')+I('grid')+'<i class="separator"></i>'+(music?'<div class="art mini"></div><b>潮の余白</b><i class="separator"></i>':'')+I('cloud')+'16° <b>20:42</b>'+I('bell')+I('controls')+'</div>';
+const row=(n,a,b=I('right'))=>'<div class="row"><span>'+(n?I(n):'')+a+'</span>'+b+'</div>';
+const tile=(n,a,b)=>'<div class="tile">'+R(n)+'<div><h3>'+a+'</h3><p>'+b+'</p></div></div>';
+const range=(n,a,b)=>'<div class="slider">'+I(n)+a+'<i class="range" style="--level:'+b+'"></i>'+b+'</div>';
+const note=(i,a,b,t)=>'<div class="note">'+A(app[i])+'<div><h3>'+a+'</h3><p>'+b+'</p></div><small>'+t+'</small></div>';
+const result=(n,a,b,c='')=>'<div class="result '+c+'">'+I(n)+a+'<small>'+b+'</small></div>';
+const nav=(n,a,c='')=>'<div class="nav '+c+'">'+I(n)+a+'</div>';
+const sections=[
+['デスクトップと Dock','01 / Desktop',bar()+'<div class="glass dock">'+app.map((a,i)=>A(a,i>0&&i<5?'live':'')).join('')+'</div>','hero'],
+['再生中のカプセル','02 / Now playing',bar(true)],
+['メディア','03 / Media','<div class="glass media"><div class="eyebrow">'+I('music')+'再生中</div><div class="track"><div class="art album"></div><div><h2>潮の余白</h2><p>凪のアトリエ</p><div class="buttons">'+R('prev')+R('play','play')+R('next')+'</div></div></div><div class="seek">1:24<i class="range" style="--level:38%"></i>3:48</div></div>'],
+['コントロールセンター','04 / Controls','<div class="glass panel"><h2>コントロール</h2><div class="pair">'+tile('wifi','Wi-Fi','接続済み')+tile('bt','Bluetooth','オン')+'</div>'+range('sound','音量','60%')+range('sun','明るさ','76%')+row('sound','オーディオ出力')+row('controls','アプリ別音量')+'</div>'],
+['通知センター','05 / Notifications','<div class="glass panel"><h2>通知</h2>'+note(6,'ダウンロードが完了しました','ファイル','20:41')+note(7,'表示設定を保存しました','システム','20:26')+row('','履歴を見る')+'</div>'],
+['フローティング検索','06 / Search','<div class="glass launcher"><div class="field">'+I('search')+'設定</div>'+result('controls','サウンドの設定','設定','on')+result('screen','ディスプレイの設定','設定')+result('folder','設定のバックアップ','ファイル')+result('wifi','ネットワーク設定','設定')+'<div class="foot">↑ ↓ 選択　　Enter 開く　　Esc 閉じる</div></div>'],
+['アプリ一覧','07 / Apps','<div class="glass apps"><h2>アプリ一覧</h2><div class="field">'+I('search')+'アプリを検索</div><div class="appgrid">'+app.map(a=>'<div>'+A(a)+'<p>'+a[2]+'</p></div>').join('')+'</div></div>'],
+['サイドバー設定','08 / Settings','<div class="glass settings"><div class="side"><h3>設定</h3>'+nav('controls','一般')+nav('sun','外観','on')+nav('screen','トップバー')+nav('grid','Dock')+nav('folder','壁紙')+nav('bell','通知')+'</div><div class="pane"><h2>外観</h2><p>素材、配色、動きの表示方法を選択。</p><div class="pair"><div class="sample on"><i></i>ガラス</div><div class="sample"><i></i>フロスト</div></div>'+row('','壁紙の色と連動','<i class="switch"></i>')+row('','アクセント','ミント')+row('','動きを抑制','オフ')+'</div></div>'],
+['壁紙ギャラリー','09 / Wallpaper','<div class="glass wall"><h2>壁紙</h2><div class="thumbgrid">'+['霧の稜線','冬の海','夕暮れ','暁の砂丘'].map((n,i)=>'<div class="thumb '+(i?'':'on')+'"><i></i>'+n+'</div>').join('')+'</div>'+row('','お気に入り')+'</div>'],
+['デスクトップウィジェット','10 / Widgets','<div class="widgets"><div class="glass widget"><h3>12月16日 · 水</h3><div class="number">20:42</div><p>21　22　23　24　25</p></div><div class="glass widget"><h3>'+I('cloud')+' 東京</h3><div class="number">16°</div><p>晴れ時々くもり</p></div><div class="glass widget"><h3>システム</h3><div class="number">24%</div><svg class="graph" viewBox="0 0 100 24"><path d="M1 19l10-3 11 3 12-8 13 4 13-9 11 6 12-5 11 2 5-5"/></svg></div></div>']
+];
+document.querySelector('#board').innerHTML=sections.map((x,i)=>'<figure class="'+(x[3]||'')+'"><div class="stage '+(i%2?'low':'')+'">'+x[2]+'</div><figcaption>'+x[0]+'<small>'+x[1]+'</small></figcaption></figure>').join('');
+</script>
+</html>

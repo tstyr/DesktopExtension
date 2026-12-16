@@ -5,13 +5,13 @@ void App::panelWidgets() {
         auto handle=button(bar,title,detail+id,x,y,w,h);panelChildren.push_back(handle);return handle;
     };
     const auto selection=[&](int id,int x,int y,int w,int h,const wchar_t* title) {
-        list=child(bar,L"LISTBOX",title,detail+id,x,y,w,h,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
+        list=child(bar,L"LISTBOX",title,detail+id,x,y,w,h,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS,false);
         SetWindowSubclass(list,scrollSkin,0,0);
         panelChildren.push_back(list);
         SendMessageW(list,LB_SETITEMHEIGHT,0,p(listItemHeight(detail+id)));
     };
     const auto range=[&](int id,const wchar_t* title,int x,int y,int w,int maximum,int value) {
-        auto handle=child(bar,TRACKBAR_CLASSW,title,detail+id,x,y,w,31,WS_TABSTOP|TBS_NOTICKS);
+        auto handle=child(bar,TRACKBAR_CLASSW,title,detail+id,x,y,w,31,WS_TABSTOP|TBS_NOTICKS,false);
         SetWindowSubclass(handle,sliderSkin,0,reinterpret_cast<DWORD_PTR>(this));
         SendMessageW(handle,TBM_SETRANGE,FALSE,MAKELPARAM(0,maximum));SendMessageW(handle,TBM_SETPOS,TRUE,value);
         panelChildren.push_back(handle);
@@ -22,14 +22,14 @@ void App::panelWidgets() {
     switch(panel){
     case Panel::media:{
         const auto& media=snapshot.media;
-        EnableWindow(add(L"前の曲",1,128,157,54,41),media.previous);
-        EnableWindow(add(media.playing?L"一時停止":L"再生",2,189,153,58,47),media.toggle);
-        EnableWindow(add(L"次の曲",3,255,157,54,41),media.next);
+        EnableWindow(add(L"前の曲",1,154,131,39,38),media.previous);
+        EnableWindow(add(media.playing?L"一時停止":L"再生",2,200,127,47,47),media.toggle);
+        EnableWindow(add(L"次の曲",3,254,131,39,38),media.next);
         if(media.seek&&media.length>0){
             auto progress=std::clamp(media.position*1000/media.length,0LL,1000LL);
-            range(30,L"再生位置",67,203,311,1000,static_cast<int>(progress));
+            range(30,L"再生位置",69,194,307,1000,static_cast<int>(progress));
         }
-        if(snapshot.mediaSources.size()>1)add(L"セッション",22,341,159,83,34);
+        if(snapshot.mediaSources.size()>1)add(L"セッション",22,330,135,94,31);
         break;
     }
     case Panel::notice:{
@@ -42,12 +42,12 @@ void App::panelWidgets() {
         }
         visibleNotices=history?std::vector<Notice>(snapshot.recent.begin(),snapshot.recent.end()):snapshot.notices;
         std::stable_sort(visibleNotices.begin(),visibleNotices.end(),[](const auto& a,const auto& b){return a.app<b.app;});
-        selection(40,18,107,423,226,L"通知の一覧");
+        selection(40,18,105,423,214,L"通知の一覧");
         for(const auto& notice:visibleNotices){row(notice.app+L" "+notice.title);noticeIds.push_back(notice.id);}
         if(!noticeIds.empty())SendMessageW(list,LB_SETCURSEL,0,0);
-        add(history?L"現在の通知":L"履歴",6,21,348,102);
-        EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,348,138),!visibleNotices.empty());
-        EnableWindow(add(history?L"履歴を消去":L"表示分を閉じる",24,278,348,147),!visibleNotices.empty());
+        add(history?L"現在の通知":L"履歴",6,21,329,102);
+        EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,329,138),!visibleNotices.empty());
+        EnableWindow(add(history?L"履歴を消去":L"表示分を閉じる",24,278,329,147),!visibleNotices.empty());
         break;
     }
     case Panel::control:{
@@ -56,14 +56,14 @@ void App::panelWidgets() {
         if(home){
             float volume{};bool mute{};
             const bool audioAvailable=SUCCEEDED(defaultVolume(volume,mute));
-            add(L"Wi-Fi",10,21,93,191,72);add(L"Bluetooth",11,220,93,188,72);
-            auto level=range(31,L"システム音量",21,208,318,100,static_cast<int>(volume*100));
+            add(L"Wi-Fi",10,18,83,192,62);add(L"Bluetooth",11,219,83,192,62);
+            auto level=range(31,L"システム音量",104,155,221,100,static_cast<int>(volume*100));
             EnableWindow(level,audioAvailable);
-            EnableWindow(add(mute?L"消音解除":L"ミュート",8,348,208,57,30),audioAvailable);
-            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",120,246,279,100,radio.brightness);
-            else add(L"ディスプレイ設定",12,238,242,167,40);
-            add(L"オーディオ出力",9,21,295,185,53);add(L"アプリ別音量",17,220,295,185,53);
-            add(L"設定",13,318,377,87,32);
+            EnableWindow(add(mute?L"消音解除":L"ミュート",8,369,155,36,33),audioAvailable);
+            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",104,199,221,100,radio.brightness);
+            else add(L"Windows 設定",12,247,198,157,32);
+            add(L"オーディオ出力",9,18,245,393,40);add(L"アプリ別音量",17,18,291,393,40);
+            add(L"設定",13,373,45,35,32);
         }else if(controlPage==ControlPage::output){
             selection(42,20,100,387,171,L"出力デバイス");
             auto names=outputDevices();size_t first=0;
@@ -164,10 +164,10 @@ void App::panelCommand(int id,int event) {
 }
 void App::drawBar(HDC dc,RECT area) {
     const auto& c=palette();
-    ui::fill(dc,area,barGlass?RGB(0,0,0):c.base);
-    ui::card(dc,area,p(height(area)<=p(ui::capsuleHeight)?20:ui::panelRadius),CLR_INVALID,c.line);
+    ui::fill(dc,area,barGlass?ui::clearInk:c.base);
+    if(!barGlass)ui::card(dc,area,currentBarRadius(),CLR_INVALID,c.line);
     if(panel==Panel::closed||height(area)<p(57))return;
-    if(panel!=Panel::fresh)ui::fill(dc,{p(19),p(42),area.right-p(19),p(43)},c.line);
+    if(panel!=Panel::fresh)ui::fill(dc,{p(21),p(41),area.right-p(21),p(42)},c.line);
     drawPanelContent(dc,area);
     if(panel==Panel::monitor){
         surfaceText(dc,L"システム監視",{p(22),p(54),area.right-p(20),p(81)},heading,c.text);

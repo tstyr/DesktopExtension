@@ -79,4 +79,34 @@ bool Thumbnails::draw(HDC dc,RECT area,const std::wstring& path){
     SetStretchBltMode(dc,mode);SelectObject(source,old);DeleteDC(source);
     return ok;
 }
+COLORREF Thumbnails::tint(const std::wstring& path) {
+    if (path.empty()) return CLR_INVALID;
+    constexpr int side = 15;
+    auto dc = CreateCompatibleDC(nullptr);
+    if (!dc) return CLR_INVALID;
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=side;info.bmiHeader.biHeight=-side;info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+    void* bits{};
+    const auto bitmap=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    if(!bitmap||!bits){if(bitmap)DeleteObject(bitmap);DeleteDC(dc);return CLR_INVALID;}
+    auto selected=SelectObject(dc,bitmap);
+    COLORREF color=CLR_INVALID;
+    if(draw(dc,{0,0,side,side},path)){
+        GdiFlush();
+        const auto pixels=static_cast<const DWORD*>(bits);
+        unsigned r=0,g=0,b=0,weight=0;
+        for(int i=0;i<side*side;++i){
+            const auto red=(pixels[i]>>16)&255,green=(pixels[i]>>8)&255,blue=pixels[i]&255;
+            const auto saturation=std::max({red,green,blue})-std::min({red,green,blue});
+            const auto vote=5+saturation/12;
+            r+=red*vote;g+=green*vote;b+=blue*vote;weight+=vote;
+        }
+        if(weight)color=RGB(r/weight,g/weight,b/weight);
+    }
+    SelectObject(dc,selected);DeleteObject(bitmap);DeleteDC(dc);
+    if(color==CLR_INVALID)request(path);
+    return color;
+}
 }

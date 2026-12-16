@@ -1,6 +1,8 @@
-# DesktopExtension v0.1.0-alpha.2
+# DesktopExtension v0.1.0-alpha.3
 
 Windows 11 x64 向けのネイティブ・デスクトップ拡張です。ベクターアイコンの可変カプセル、重なり検出付き Dock、フレームレスの検索・アプリ一覧、日本語のサイドバー設定を備えます。[要求・検証台帳](docs/requirements.md)
+
+トップバーと Dock の輪郭は、半透明の素材と連続した角丸で描画します。「外観」でガラスとソフト半透明、ライトとダーク、壁紙との色連動を選べます。ガラスは色・縁・影・透過の合成です。 [デザイン原画](docs/design/README.md) · [描画方式](docs/alpha3-rendering.md)
 
 ## 起動
 
@@ -42,13 +44,13 @@ cmake --build --preset debug で Debug を生成できます。tests/Smoke.ps1 �
 
 ## パッケージと署名
 
-配布成果物はポータブル ZIP です。packaging/Build-Msix.ps1 で開発用 MSIX を生成できます。このマシンでは alpha.1 の未署名アプリ登録が 0x80073D2B で拒否されました。alpha.2 の署名済み MSIX の登録と削除は未検証です。
+alpha.3 の配布成果物はポータブル ZIP と単体の x64 Release 版です。packaging/Build-Msix.ps1 は開発用 MSIX の生成に使用できます。このマシンでは alpha.1 の未署名アプリ登録が 0x80073D2B で拒否されました。署名済み MSIX の登録と削除は未検証です。
 
 実用配布用の MSIX を作る場合は、配布環境で信頼される署名証明書の Subject を -Publisher に指定して再生成し、SDK の SignTool で SHA-256 署名します。そのパッケージを Add-AppxPackage で検証してください。署名済み版でのインストール・削除試験は未実施です。 [Microsoft の未署名 MSIX ガイド](https://learn.microsoft.com/windows/msix/package/unsigned-package)
 
 ## 記録
 
-- [初期仕様 v1.0](docs/specification.md) · [alpha.2 仕様](docs/alpha2-specification.md) · [要求・検証台帳](docs/requirements.md)
-- [変更履歴](CHANGELOG.md) · [alpha.2 実機検証](docs/alpha2-validation.md) · [UI 比較](docs/ui-comparison.md)
+- [初期仕様 v1.0](docs/specification.md) · [alpha.2 仕様](docs/alpha2-specification.md) · [alpha.3 仕様](docs/alpha3-specification.md) · [要求・検証台帳](docs/requirements.md)
+- [変更履歴](CHANGELOG.md) · [alpha.3 実機検証](docs/alpha3-validation.md) · [alpha.3 性能比較](docs/alpha3-performance.md)
 - [環境](docs/environment.md) · [設計](docs/design.md) · [M0 API 検証](docs/m0.md)
 - [alpha.1 受け入れ試験](docs/validation.md) · [alpha.2 性能比較](docs/alpha2-performance.md) · [復旧](docs/recovery.md) · [既知の制約](docs/known-issues.md) · [ライセンス](docs/licenses.md)

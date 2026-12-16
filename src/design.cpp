@@ -1,13 +1,23 @@
 #include "design.h"
 #include <d2d1.h>
+#include <dwrite.h>
 #include <gdiplus.h>
 #include <initializer_list>
+#include <list>
 
 namespace dx::ui {
 namespace {
 using XY=std::pair<float,float>;
 ComPtr<ID2D1Factory> factory;
 ComPtr<ID2D1DCRenderTarget> target;
+ComPtr<IDWriteFactory> typography;
+struct TextLayout {
+    std::wstring text, face;
+    int size{}, weight{}, width{}, height{};
+    UINT flags{};
+    ComPtr<IDWriteTextLayout> layout;
+};
+std::list<TextLayout> layouts;
 Gdiplus::Color color(COLORREF value) {return {GetRValue(value),GetGValue(value),GetBValue(value)};}
 void path(Gdiplus::GraphicsPath& result,RECT r,float radius) {
     const float left=static_cast<float>(r.left),top=static_cast<float>(r.top);
@@ -26,6 +36,40 @@ bool prepare(HDC dc,const RECT& rect) {
     }
     return SUCCEEDED(target->BindDC(dc,&rect));
 }
+IDWriteTextLayout* textLayout(std::wstring_view input, const LOGFONTW& font, RECT bounds, UINT flags) {
+    const int size=std::max(1,static_cast<int>(std::abs(font.lfHeight))), w=width(bounds),h=height(bounds);
+    const UINT options=flags&(DT_CENTER|DT_RIGHT|DT_VCENTER|DT_BOTTOM|DT_END_ELLIPSIS);
+    auto found=std::find_if(layouts.begin(),layouts.end(),[&](const auto& row) {
+        return row.size==size&&row.weight==font.lfWeight&&row.width==w&&row.height==h&&
+            row.flags==options&&row.face==font.lfFaceName&&row.text==input;
+    });
+    if(found!=layouts.end()){
+        layouts.splice(layouts.begin(),layouts,found);
+        return layouts.front().layout.Get();
+    }
+    if(!typography&&FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,__uuidof(IDWriteFactory),
+        reinterpret_cast<IUnknown**>(typography.GetAddressOf()))))return nullptr;
+    ComPtr<IDWriteTextFormat> format;
+    const auto weight=static_cast<DWRITE_FONT_WEIGHT>(std::clamp<LONG>(font.lfWeight,100,950));
+    if(FAILED(typography->CreateTextFormat(font.lfFaceName,nullptr,weight,DWRITE_FONT_STYLE_NORMAL,
+        DWRITE_FONT_STRETCH_NORMAL,static_cast<float>(size),L"ja-JP",&format)))return nullptr;
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    format->SetTextAlignment(options&DT_CENTER?DWRITE_TEXT_ALIGNMENT_CENTER:options&DT_RIGHT?
+        DWRITE_TEXT_ALIGNMENT_TRAILING:DWRITE_TEXT_ALIGNMENT_LEADING);
+    format->SetParagraphAlignment(options&DT_VCENTER?DWRITE_PARAGRAPH_ALIGNMENT_CENTER:options&DT_BOTTOM?
+        DWRITE_PARAGRAPH_ALIGNMENT_FAR:DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+    if(options&DT_END_ELLIPSIS){
+        const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER,0,0};
+        ComPtr<IDWriteInlineObject> sign;
+        if(SUCCEEDED(typography->CreateEllipsisTrimmingSign(format.Get(),&sign)))format->SetTrimming(&trim,sign.Get());
+    }
+    ComPtr<IDWriteTextLayout> layout;
+    if(FAILED(typography->CreateTextLayout(input.data(),static_cast<UINT32>(input.size()),format.Get(),
+        static_cast<float>(w),static_cast<float>(h),&layout)))return nullptr;
+    if(layouts.size()>=112)layouts.pop_back();
+    layouts.push_front({std::wstring(input),font.lfFaceName,size,static_cast<int>(font.lfWeight),w,h,options,std::move(layout)});
+    return layouts.front().layout.Get();
+}
 }
 COLORREF mix(COLORREF a,COLORREF b,double amount) {
     const auto ch=[&](BYTE x,BYTE y){return static_cast<BYTE>(std::lround(x+(y-x)*std::clamp(amount,0.0,1.0)));};
@@ -43,6 +87,23 @@ void card(HDC dc,RECT area,int radius,COLORREF background,COLORREF stroke) {
     if(stroke!=CLR_INVALID){Gdiplus::Pen pen(color(stroke),1.0f);graphics.DrawPath(&pen,&geometry);}
 }
 void label(HDC dc,std::wstring_view value,RECT area,HFONT font,COLORREF color,UINT flags) {
+    if(value.empty()||width(area)<=0||height(area)<=0)return;
+    LOGFONTW description{};
+    if((flags&DT_SINGLELINE)&&GetObjectW(font,sizeof(description),&description)==sizeof(description)){
+        auto layout=textLayout(value,description,area,flags);
+        if(layout&&prepare(dc,area)){
+            ComPtr<ID2D1SolidColorBrush> brush;
+            if(SUCCEEDED(target->CreateSolidColorBrush(D2D1::ColorF(GetRValue(color)/255.f,
+                GetGValue(color)/255.f,GetBValue(color)/255.f),&brush))){
+                target->BeginDraw();
+                target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                target->DrawTextLayout(D2D1::Point2F(0,0),layout,brush.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+                const auto status=target->EndDraw();
+                if(status==D2DERR_RECREATE_TARGET)target.Reset();
+                if(SUCCEEDED(status))return;
+            }
+        }
+    }
     auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
     DrawTextW(dc,value.data(),static_cast<int>(value.size()),&area,flags|DT_NOPREFIX);
     SelectObject(dc,old);
@@ -83,7 +144,7 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     case Glyph::wifi:wave(8,9);wave(12,6.2f);wave(16,3.2f);dot(12,19,1.25f);break;
     case Glyph::bluetooth:poly({{5.5f,6},{18.5f,17},{12,22},{12,2},{18.5f,7},{5.5f,18}});break;
     case Glyph::sound:poly({{3,9},{7,9},{12,5},{12,19},{7,15},{3,15},{3,9}});poly({{15,9},{16.5f,12},{15,15}});poly({{18,7},{20.5f,12},{18,17}});break;
-    case Glyph::brightness:ell(12,12,4.1f,4.1f);for(float a=0;a<6.27f;a+=0.7854f)line({12+6.5f*cosf(a),12+6.5f*sinf(a)},{12+9.4f*cosf(a),12+9.4f*sinf(a)});break;
+    case Glyph::brightness:ell(12,12,4.1f,4.1f);for(float a=0;a<6.27f;a+=0.7854f)line({12.f+6.5f*cosf(a),12.f+6.5f*sinf(a)},{12.f+9.4f*cosf(a),12.f+9.4f*sinf(a)});break;
     case Glyph::chevron:poly({{9,5},{16,12},{9,19}});break;
     case Glyph::back:poly({{14,5},{7,12},{14,19}});break;
     case Glyph::play:poly({{8,5},{19,12},{8,19},{8,5}});break;
@@ -125,5 +186,5 @@ double ease(double progress) {
     const double inverse=1.0-std::clamp(progress,0.0,1.0);
     return 1.0-inverse*inverse*inverse;
 }
-void releaseResources(){target.Reset();factory.Reset();}
+void releaseResources(){layouts.clear();typography.Reset();target.Reset();factory.Reset();}
 }

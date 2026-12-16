@@ -1,5 +1,6 @@
 #include "widget.h"
 #include "desktop.h"
+#include "design.h"
 
 namespace dx {
 namespace {
@@ -62,9 +63,11 @@ LRESULT CALLBACK WidgetHost::proc(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
 void WidgetHost::paint(HWND hwnd) {
     PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);
     RECT client{};GetClientRect(hwnd,&client);
-    auto fill=CreateSolidBrush(state_.transparent?RGB(0,0,0):RGB(23,30,45));
+    const auto& theme=ui::night;
+    auto fill=CreateSolidBrush(state_.transparent?RGB(0,0,0):theme.base);
     FillRect(dc,&client,fill);DeleteObject(fill);
     auto p=[&](int n){return dip(n,dpi_);};
+    if (!state_.transparent) ui::card(dc,client,p(19),theme.base,theme.line);
     auto text=[&](const std::wstring& content,int x,int y,int w,int h,int size,bool light){
         auto font=CreateFontW(-p(size),0,0,0,size>16?FW_SEMIBOLD:FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Segoe UI");
@@ -72,10 +75,10 @@ void WidgetHost::paint(HWND hwnd) {
         RECT r{p(x),p(y),p(x+w),p(y+h)};
         SetBkMode(dc,TRANSPARENT);
         if(state_.transparent){
-            RECT shadow=r;OffsetRect(&shadow,1,1);SetTextColor(dc,RGB(25,31,47));
+            RECT shadow=r;OffsetRect(&shadow,1,1);SetTextColor(dc,theme.base);
             DrawTextW(dc,content.c_str(),-1,&shadow,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         }
-        SetTextColor(dc,light?RGB(247,249,255):RGB(164,188,229));
+        SetTextColor(dc,light?theme.text:theme.quiet);
         DrawTextW(dc,content.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         SelectObject(dc,old);DeleteObject(font);
     };

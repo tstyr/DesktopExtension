@@ -11,6 +11,7 @@ std::wstring mediaLength(long long position) {
 }
 LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
     auto& app=*reinterpret_cast<App*>(context);
+    if(msg==WM_ERASEBKGND)return 1;
     if(GetParent(hwnd)==app.dock) {
         if(msg==WM_LBUTTONDOWN){app.dragDock=GetDlgCtrlID(hwnd)-dockId;GetCursorPos(&app.dragOrigin);app.dragActive=false;}
         if(msg==WM_MOUSEMOVE&&app.dragDock>0&&(w&MK_LBUTTON)){
@@ -38,17 +39,17 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
         if(GetParent(hwnd)==app.dock)app.hoverDock(GetDlgCtrlID(hwnd)-dockId);
+        if(GetParent(hwnd)==app.bar||GetParent(hwnd)==app.dock)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE){
         RemovePropW(hwnd,buttonHover);
         InvalidateRect(hwnd,nullptr,FALSE);
         if(GetParent(hwnd)==app.dock)app.hoverDock(-1);
+        app.clearTip(hwnd);
     }
+    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.clearTip(hwnd);
     if(msg==WM_NCDESTROY){
-        if(app.tips&&IsWindow(app.tips)){
-            TOOLINFOW tip{sizeof(tip)};tip.hwnd=app.bar;tip.uId=reinterpret_cast<UINT_PTR>(hwnd);
-            SendMessageW(app.tips,TTM_DELTOOLW,0,reinterpret_cast<LPARAM>(&tip));
-        }
+        app.clearTip(hwnd);
         RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
     }
     return DefSubclassProc(hwnd,msg,w,l);
@@ -59,10 +60,12 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
         const auto& c=app.palette();
-        ui::fill(dc,area,app.barGlass?RGB(0,0,0):c.base);
-        const int pad=app.p(10),line=app.p(8),middle=height(area)/2;
-        const auto max=std::max<LRESULT>(1,SendMessageW(hwnd,TBM_GETRANGEMAX,0,0));
-        const int value=static_cast<int>(100*SendMessageW(hwnd,TBM_GETPOS,0,0)/max);
+        const auto parent=GetParent(hwnd);
+        const bool controlRow=parent==app.bar&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
+        ui::fill(dc,area,controlRow?ui::mix(c.base,c.card,.36):parent==app.bar&&app.barGlass?ui::clearInk:parent==app.tool?c.card:c.base);
+        const int pad=app.p(10),line=app.p(11),middle=height(area)/2;
+        const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
+        const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
         RECT track{pad,middle-line/2,area.right-pad,middle+line/2+1};
         ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
         if(GetFocus()==hwnd)ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
@@ -90,12 +93,44 @@ LRESULT CALLBACK App::scrollSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     if(msg==LB_ADDSTRING||msg==LB_RESETCONTENT||msg==WM_SIZE)ShowScrollBar(hwnd,SB_VERT,FALSE);
     return result;
 }
-void App::tooltip(HWND item) {
-    if(!tips||!item)return;
-    TOOLINFOW tip{sizeof(tip)};
-    tip.uFlags=TTF_SUBCLASS|TTF_IDISHWND;tip.hwnd=bar;tip.uId=reinterpret_cast<UINT_PTR>(item);
-    tip.lpszText=LPSTR_TEXTCALLBACKW;
-    SendMessageW(tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tip));
+void App::trackTip(HWND item) {
+    if(item==tipAnchor||full||dockMenuOpen)return;
+    clearTip();tipAnchor=item;SetTimer(bar,tipTimer,480,nullptr);
+}
+void App::clearTip(HWND item) {
+    if(item&&item!=tipAnchor)return;
+    tipAnchor=nullptr;
+    if(bar)KillTimer(bar,tipTimer);
+    if(tips)ShowWindow(tips,SW_HIDE);
+    tipSurface.hide();
+}
+void App::showTip() {
+    if(bar)KillTimer(bar,tipTimer);
+    if(!tipAnchor||!IsWindow(tipAnchor)||!IsWindowVisible(tipAnchor)||full||GetCapture())return;
+    RECT anchor{};GetWindowRect(tipAnchor,&anchor);
+    POINT mouse{};GetCursorPos(&mouse);
+    if(!PtInRect(&anchor,mouse))return;
+    tipText=windowText(tipAnchor);
+    if(tipText.empty())return;
+    if(!tips){
+        tips=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
+        if(!tips)return;
+        SetLayeredWindowAttributes(tips,ui::clearInk,0,LWA_COLORKEY);
+    }
+    auto dc=GetDC(bar);
+    SIZE estimate{};
+    if(dc){
+        auto old=SelectObject(dc,smallFont);
+        GetTextExtentPoint32W(dc,tipText.c_str(),static_cast<int>(tipText.size()),&estimate);
+        SelectObject(dc,old);ReleaseDC(bar,dc);
+    }
+    const auto w=std::clamp(static_cast<int>(estimate.cx)+p(24),p(56),p(290)),h=p(29);
+    const int foundX=(anchor.left+anchor.right-w)/2;
+    const int x=std::clamp(foundX,static_cast<int>(screen.rcMonitor.left)+p(9),static_cast<int>(screen.rcMonitor.right)-w-p(9));
+    const int y=GetParent(tipAnchor)==dock?anchor.top-h-p(13):anchor.bottom+p(8);
+    SetWindowPos(tips,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    crop(tips,w,h,p(11));tipSurface.sync(tips,p(11),p(7),materialFor(true));
+    InvalidateRect(tips,nullptr,FALSE);
 }
 void App::requestRadios() {
     if(!async)return;
@@ -122,7 +157,7 @@ void App::drawList(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool selected=(item.itemState&ODS_SELECTED)!=0;
     const auto id=static_cast<int>(item.CtlID);
     const bool search=id==setting+91,notification=id==detail+40,wall=id==detail+41||id==setting+93;
-    ui::fill(item.hDC,r,parent==bar?(barGlass?RGB(0,0,0):c.base):c.base);
+    ui::fill(item.hDC,r,parent==bar?(barGlass?ui::clearInk:c.base):c.base);
     if(item.itemID==static_cast<UINT>(-1))return;
     std::wstring name,secondary;
     ui::Glyph glyph=ui::Glyph::folder;
@@ -229,16 +264,18 @@ void App::drawPanelContent(HDC dc,RECT area) {
     };
     if(panel==Panel::control){
         if(controlPage==ControlPage::overview){
-            section(Glyph::controls,L"コントロールセンター");
-            text(L"音量",54,179,120,28,bold,c.text);
-            ui::icon(dc,Glyph::sound,symbolAt(p(23),p(182),p(20)),c.accent);
+            section(Glyph::controls,L"コントロール");
+            ui::card(dc,{p(20),p(150),p(408),p(191)},p(14),ui::mix(c.base,c.card,.36),c.line);
+            ui::card(dc,{p(20),p(193),p(408),p(235)},p(14),ui::mix(c.base,c.card,.36),c.line);
+            text(L"音量",52,154,68,31,bold,c.text);
+            ui::icon(dc,Glyph::sound,symbolAt(p(26),p(162),p(16)),c.accent);
             int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
-            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"利用不可",326,180,70,27,mono,c.quiet);
-            ui::icon(dc,Glyph::brightness,symbolAt(p(23),p(249),p(20)),c.accent);
-            text(L"明るさ",53,240,150,35,bold,c.text);
+            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",328,155,40,29,smallFont,c.quiet);
+            ui::icon(dc,Glyph::brightness,symbolAt(p(26),p(206),p(16)),c.accent);
+            text(L"明るさ",52,199,96,29,bold,c.text);
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,symbolAt(p(23),p(382),p(21)),c.quiet);
-                text(radio.battery,52,375,190,36,font,c.quiet);
+                ui::icon(dc,Glyph::battery,symbolAt(p(23),p(337),p(16)),c.quiet);
+                text(radio.battery,48,332,190,28,font,c.quiet);
             }
         }else{
             const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":
@@ -255,19 +292,21 @@ void App::drawPanelContent(HDC dc,RECT area) {
     }
     if(panel==Panel::media){
         const auto& m=snapshot.media;
-        ui::card(dc,{p(19),p(55),p(114),p(150)},p(15),c.card,c.line);
-        if(!m.artwork.empty())drawArtwork(dc,{p(19),p(55),p(114),p(150)});
-        else ui::icon(dc,Glyph::music,symbolAt(p(49),p(85),p(35)),c.accent);
-        text(m.title.empty()?L"再生中のメディアがありません":m.title,133,66,298,37,heading,c.text);
-        text(m.artist.empty()?(m.title.empty()?L"アプリで音楽または動画を再生":m.app):m.artist,134,106,298,27,font,c.quiet);
+        const RECT artArea{p(21),p(58),p(140),p(177)};
+        ui::card(dc,artArea,p(18),c.card,c.line);
+        if(!m.artwork.empty())drawArtwork(dc,artArea);
+        else ui::icon(dc,Glyph::music,symbolAt(p(59),p(99),p(39)),c.accent);
+        text(L"再生中",154,53,212,23,smallFont,c.accent);
+        text(m.title.empty()?L"再生中のメディアがありません":m.title,154,76,269,31,heading,c.text);
+        text(m.artist.empty()?(m.title.empty()?L"アプリで音楽または動画を再生":m.app):m.artist,154,106,269,22,font,c.quiet);
         const auto elapsed=m.playing&&mediaAt&&ticks()>mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
         const auto position=m.length>0?std::min(m.length,m.position+elapsed):0LL;
-        text(m.length>0?mediaLength(position):L"—",21,207,48,24,mono,c.quiet);
-        text(m.length>0?mediaLength(m.length):L"—",382,207,55,24,mono,c.quiet);
+        text(m.length>0?mediaLength(position):L"—",21,196,48,24,mono,c.quiet);
+        text(m.length>0?mediaLength(m.length):L"—",382,196,55,24,mono,c.quiet);
         if(m.seek&&m.length>0&&slider&&!GetCapture()){
             SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(1000*position/m.length));
         }else if(!slider){
-            ui::progress(dc,{p(72),p(216),p(371),p(223)},0,c,false);
+            ui::progress(dc,{p(72),p(206),p(371),p(215)},0,c,false);
         }
     }
     if(panel==Panel::notice){
@@ -308,5 +347,5 @@ void App::openRoute(unsigned route) {
     default:return;
     }
     if(panel!=next)setPanel(next);
-    if(route==10){audio=audioStreams();controlPage=ControlPage::mixer;panelWidgets();measureBar();}
+    if(route==10){audio=audioStreams();controlPage=ControlPage::mixer;panelWidgets();measureBar();layoutBar();}
 }

@@ -54,6 +54,7 @@ void App::layoutDock() {
     crop(dock,w,h,p(22));
     for(int i=0;i<static_cast<int>(dockChildren.size());++i)
         SetWindowPos(dockChildren[i],nullptr,p(10)+i*slot,p(3),slot,h-p(7),SWP_NOACTIVATE|SWP_NOZORDER);
+    syncSurface(dock);
     InvalidateRect(dock,nullptr,FALSE);
 }
 void App::refreshDockVisibility() {
@@ -67,13 +68,14 @@ void App::refreshDockVisibility() {
         if(show){
             if(!IsWindowVisible(dock))dockOffset=p(65);
             ShowWindow(dock,SW_SHOWNOACTIVATE);
+            layoutDock();
         } else {hover=-1;closePreview();}
         BOOL animation=TRUE;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animation,0);
         dockFrom=dockOffset;dockTo=show?0.0:static_cast<double>(p(68));dockStart=ticks();
         if(cfg.reduceMotion||!animation||full){
             dockOffset=dockTo;dockStart=0;
-            if(!show)ShowWindow(dock,SW_HIDE);else layoutDock();
+            if(!show){ShowWindow(dock,SW_HIDE);dockSurface.hide();}else layoutDock();
         }else SetTimer(bar,dockTimer,10,nullptr);
         log(show?L"Dock shown":L"Dock hidden");
     }
@@ -123,6 +125,7 @@ void App::contextDock(int at) {
 void App::closePreview() {
     if(thumbnail){DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;}
     if(preview)ShowWindow(preview,SW_HIDE);
+    previewSurface.hide();
 }
 void App::dockPreview(int at) {
     closePreview();
@@ -147,11 +150,11 @@ void App::dockPreview(int at) {
     POINT cursor{};GetCursorPos(&cursor);
     int x=std::clamp(static_cast<int>(cursor.x)-w/2,static_cast<int>(screen.rcMonitor.left),static_cast<int>(screen.rcMonitor.right)-w);
     SetWindowPos(preview,HWND_TOPMOST,x,dockRect.top-h-p(5),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    crop(preview,w,h,p(12));InvalidateRect(preview,nullptr,FALSE);
+    crop(preview,w,h,p(13));syncSurface(preview);InvalidateRect(preview,nullptr,FALSE);
 }
 void App::drawDock(HDC dc,RECT rect) {
-    fill(dc,rect,dockGlass?RGB(0,0,0):palette().base);
-    rounded(dc,rect,p(22),palette().line,true);
+    fill(dc,rect,dockGlass?ui::clearInk:palette().base);
+    if(!dockGlass)rounded(dc,rect,p(24),palette().line,true);
 }
 void App::hoverDock(int at) {
     if(sourceHover==at)return;
@@ -168,10 +171,11 @@ void App::animateDock() {
         dockOffset=dockFrom+(dockTo-dockFrom)*ui::ease(static_cast<double>(age)/ui::dockDuration);
         if(age>=ui::dockDuration){
             dockStart=0;
-            if(!dockShown)ShowWindow(dock,SW_HIDE);
+            if(!dockShown){ShowWindow(dock,SW_HIDE);dockSurface.hide();}
         }
         if(dockShown||dockStart)SetWindowPos(dock,nullptr,dockRect.left,dockRect.top+static_cast<int>(dockOffset),
             0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        syncSurface(dock);
     }
     if(magnifyStart){
         const auto age=now-magnifyStart;
@@ -201,7 +205,8 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool focused=(item.itemState&ODS_FOCUS)!=0;
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
-    const auto background=(onBar&&barGlass)||(onDock&&dockGlass)?RGB(0,0,0):isNav?c.sidebar:c.base;
+    const bool controlRow=onBar&&panel==Panel::control&&controlPage==ControlPage::overview&&(id==detail+8||id==detail+12);
+    const auto background=controlRow?ui::mix(c.base,c.card,.36):(onBar&&barGlass)||(onDock&&dockGlass)?ui::clearInk:isNav?c.sidebar:c.base;
     const auto caption=windowText(item.hwndItem);
     ui::fill(dc,r,background);
     const auto centered=[&](Glyph glyph,int size,COLORREF color){
@@ -231,7 +236,10 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         return;
     }
     if(onBar&&id>=1&&id<=9){
-        if(isHover||pressed||focused)ui::card(dc,cardBox,p(12),pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
+        if(pressed||focused||isHover)
+            ui::card(dc,cardBox,p(12),pressed||focused?c.hover:c.raised,focused?c.focus:CLR_INVALID);
+        else if(id==3&&!snapshot.media.title.empty())
+            ui::card(dc,cardBox,p(12),ui::mix(c.base,c.raised,.44),ui::mix(c.raised,c.line,.42));
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
             if(id==3&&!snapshot.media.artwork.empty())drawArtwork(dc,symbolAt(p(7),p(6),p(22)));
@@ -268,6 +276,26 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         surfaceText(dc,caption,{p(8),p(76),r.right-p(7),r.bottom-p(5)},smallFont,c.text);
         return;
     }
+    if(onTool&&page==1&&(id==setting+6||id==setting+7)){
+        const bool chosen=cfg.glass==(id==setting+6);
+        ui::card(dc,cardBox,p(15),isHover?c.hover:c.card,chosen?c.focus:c.line);
+        const int y=p(13);
+        ui::card(dc,{p(13),y,p(105),y+p(21)},p(11),id==setting+6?ui::mix(c.raised,c.accent,.39):c.raised,c.line);
+        if(chosen)ui::icon(dc,Glyph::check,symbolAt(r.right-p(31),p(13),p(17)),c.accent);
+        surfaceText(dc,caption,{p(15),p(40),r.right-p(10),p(68)},bold,tint);
+        return;
+    }
+    if(onTool&&page==1&&(id==setting+10||id==setting+58)){
+        const bool enabled=id==setting+10?cfg.reduceMotion:cfg.wallAccent;
+        ui::card(dc,cardBox,p(12),isHover?c.hover:c.card,focused?c.focus:c.line);
+        const std::wstring_view name=id==setting+10?L"動きを抑制":L"壁紙と連動";
+        surfaceText(dc,name,{p(13),0,r.right-p(56),r.bottom},font,tint);
+        const int y=(height(r)-p(18))/2,x=r.right-p(49);
+        ui::card(dc,{x,y,x+p(35),y+p(18)},p(9),enabled?c.accent:c.track);
+        const int knob=x+p(enabled?19:3);
+        ui::card(dc,{knob,y+p(3),knob+p(12),y+p(15)},p(6),enabled?c.base:c.text);
+        return;
+    }
     if(onTool&&id==setting+98){
         if(isHover||pressed)ui::card(dc,cardBox,p(8),c.hover);
         centered(Glyph::close,p(17),tint);return;
@@ -285,26 +313,30 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             const bool network=choice==10;
             const auto detailText=network?radio.wifi:radio.bluetooth;
             const bool active=detailText==L"接続済み"||detailText==L"オン";
-            ui::card(dc,cardBox,p(14),isHover||pressed?c.hover:c.card,c.line);
-            ui::card(dc,{p(11),p(17),p(48),p(54)},p(12),active?ui::mix(c.card,c.accent,.20):c.raised);
-            ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(19),p(25),p(21)),active?c.accent:c.quiet);
-            surfaceText(dc,caption,{p(60),p(12),r.right-p(12),p(39)},bold,tint);
-            surfaceText(dc,detailText,{p(60),p(39),r.right-p(12),p(61)},smallFont,c.quiet);
+            ui::card(dc,cardBox,p(17),isHover||pressed?c.hover:active?ui::mix(c.card,c.accent,.13):c.card,active?ui::mix(c.line,c.accent,.35):c.line);
+            ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.card,c.accent,.22):c.raised);
+            ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
+            surfaceText(dc,caption,{p(62),p(9),r.right-p(12),p(33)},bold,tint);
+            surfaceText(dc,detailText,{p(62),p(34),r.right-p(12),p(55)},smallFont,c.quiet);
             return;
         }
         if(panel==Panel::media&&choice<=3){
-            ui::card(dc,cardBox,p(15),choice==2&&!disabled?c.accent:isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+            ui::card(dc,cardBox,p(choice==2?24:20),choice==2&&!disabled?ui::mix(c.accent,c.text,.10):isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
             centered(choice==1?Glyph::previous:choice==3?Glyph::next:snapshot.media.playing?Glyph::pause:Glyph::play,p(22),
                 choice==2&&!disabled?c.base:tint);return;
+        }
+        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==8||choice==13)){
+            ui::card(dc,cardBox,p(18),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+            centered(choice==8?Glyph::sound:Glyph::settings,p(17),tint);return;
         }
         if(choice==25){
             ui::card(dc,cardBox,p(10),isHover?c.hover:c.card,c.line);centered(Glyph::back,p(19),tint);return;
         }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==17)){
             ui::card(dc,cardBox,p(13),isHover?c.hover:c.card,c.line);
-            ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(13),p(16),p(19)),c.accent);
+            ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(13),p(10),p(19)),c.accent);
             surfaceText(dc,caption,{p(41),0,r.right-p(26),r.bottom},bold,tint);
-            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(17),p(17)),c.quiet);return;
+            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(11),p(17)),c.quiet);return;
         }
     }
     ui::card(dc,cardBox,p(10),isHover||pressed||selected?c.hover:c.card,focused?c.focus:c.line);

@@ -261,21 +261,34 @@ void App::buildSettings() {
         add(L"機能と外観を初期化",setting+5,222,290,187);
         break;
     case 1:{
-        label(L"マテリアル",222,127,410,28);
-        add(cfg.glass?L"●   ガラス":L"ガラス",setting+6,222,157,172);
-        add(cfg.glass?L"ソフト半透明":L"●   ソフト半透明",setting+7,405,157,172);
-        label(L"配色",222,217,410,28);
-        add(cfg.light?L"●   ライト":L"ライト",setting+8,222,246,172);
-        add(cfg.light?L"ダーク":L"●   ダーク",setting+9,405,246,172);
-        add(cfg.reduceMotion?L"動きの抑制を解除":L"動きを抑制",setting+10,222,313,172);
-        label(L"外観の調整",222,373,460,28);
-        add((L"スケール  "+std::to_wstring(cfg.uiScale)+L"%").c_str(),setting+47,222,408,145);
-        add((L"角丸  "+std::to_wstring(cfg.corner)).c_str(),setting+48,377,408,126);
-        add((L"余白  "+std::to_wstring(cfg.spacing)).c_str(),setting+49,513,408,127);
-        add((L"半透明  "+std::to_wstring(cfg.surfaceOpacity)+L"%").c_str(),setting+50,222,453,145);
-        const std::array<const wchar_t*,4> colors{L"ラベンダー",L"ミント",L"アンバー",L"スレート"};
-        add(colors[cfg.tint],setting+51,377,453,126);
-        add(cfg.face.c_str(),setting+52,222,499,244);
+        label(L"素材",222,105,400,23);
+        const auto materialButton=[&](const wchar_t* value,int id,int x){
+            auto handle=button(tool,value,setting+id,x,130,228,76);
+            toolChildren.push_back(handle);
+        };
+        materialButton(L"ガラス",6,222);materialButton(L"ソフト半透明",7,461);
+        label(L"配色",222,219,400,23);
+        add(cfg.light?L"✓  ライト":L"ライト",setting+8,222,245,228);
+        add(cfg.light?L"ダーク":L"✓  ダーク",setting+9,461,245,228);
+        auto link=button(tool,cfg.wallAccent?L"壁紙の色と連動を解除":L"壁紙の色と連動",setting+58,222,294,467,40);
+        auto motionButton=button(tool,cfg.reduceMotion?L"動きを抑制を解除":L"動きを抑制",setting+10,222,341,467,40);
+        toolChildren.push_back(link);toolChildren.push_back(motionButton);
+        label(L"外観の調整",222,397,400,23);
+        const auto sliderRow=[&](const wchar_t* name,int id,int y,int low,int high,int current,const wchar_t* unit){
+            label(name,234,y+9,119,27);
+            auto control=child(tool,TRACKBAR_CLASSW,name,setting+id,355,y+4,258,28,WS_TABSTOP|TBS_NOTICKS);
+            toolChildren.push_back(control);SetWindowSubclass(control,sliderSkin,0,reinterpret_cast<DWORD_PTR>(this));
+            SendMessageW(control,TBM_SETRANGE,TRUE,MAKELPARAM(low,high));SendMessageW(control,TBM_SETPOS,TRUE,current);
+            auto display=std::to_wstring(current)+unit;
+            toolChildren.push_back(child(tool,L"STATIC",display.c_str(),setting+id+10,626,y+8,57,26,SS_LEFT));
+        };
+        sliderRow(L"角丸",60,426,16,32,cfg.corner,L" DIP");
+        sliderRow(L"余白",61,469,6,16,cfg.spacing,L" DIP");
+        sliderRow(L"半透明",62,512,75,100,cfg.surfaceOpacity,L"%");
+        add((L"倍率  "+std::to_wstring(cfg.uiScale)+L"%").c_str(),setting+47,222,561,135);
+        const std::array<const wchar_t*,4> colors{L"ミント",L"青磁",L"アンバー",L"アイリス"};
+        add(colors[cfg.tint],setting+51,367,561,128);
+        add(cfg.face.c_str(),setting+52,505,561,184);
         break;
     }
     case 2:
@@ -362,7 +375,7 @@ void App::buildSettings() {
         label(L"緊急復旧    Ctrl + Alt + Shift + F12",222,345,461,48);
         break;
     case 13:
-        label(L"DesktopExtension  v0.1.0-alpha.2\r\nWindows 11 x64",222,129,461,75);
+        label(L"DesktopExtension  v0.1.0-alpha.3\r\nWindows 11 x64",222,129,461,75);
         break;
     }
 }
@@ -479,6 +492,10 @@ void App::settingsCommand(int id,int event) {
         if(!std::erase(cfg.favorites,path))cfg.favorites.push_back(std::move(path));
         changed=true;break;
     }
+    case 58:
+        cfg.wallAccent=!cfg.wallAccent;
+        if(cfg.wallAccent)refreshWallpaperTint();
+        material();changed=true;break;
     case 56:
         if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
             applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]));
@@ -559,8 +576,18 @@ void App::drawTool(HDC dc,RECT rect) {
     ui::card(dc,{p(14),p(52),p(179),p(88)},p(9),c.card,c.line);
     ui::icon(dc,Glyph::search,symbolAt(p(23),p(62),p(15)),c.quiet);
     ui::icon(dc,pageGlyphs[page],symbolAt(p(222),p(29),p(29)),c.accent);
-    surfaceText(dc,pages[page],{p(264),p(15),rect.right-p(61),p(69)},hero,c.text);
-    ui::fill(dc,{p(222),p(82),rect.right-p(29),p(83)},c.line);
+    surfaceText(dc,pages[page],{p(264),p(15),rect.right-p(61),p(62)},hero,c.text);
+    const std::array<const wchar_t*,14> descriptions{
+        L"設定を保存、復元、初期化します。",L"表面の素材と表示の密度を調整します。",L"カプセルに表示する情報を整理します。",
+        L"表示方法とピン留めを管理します。",L"静止画・動画と再生ルールを選びます。",L"時計、天気、監視をデスクトップに配置します。",
+        L"再生中の情報をカプセルで表示します。",L"アクセス許可と履歴を管理します。",L"予報を表示する場所を選びます。",
+        L"システムの使用状況を表示します。",L"キーボードでの操作を確認します。",L"描画と再生の設定を確認します。",
+        L"標準タスクバーの表示と復旧手順です。",L"このビルドの情報を表示します。"};
+    surfaceText(dc,descriptions[page],{p(224),p(62),rect.right-p(33),p(86)},smallFont,c.quiet);
+    if(page==1){
+        for(int y:{426,469,512})ui::card(dc,{p(222),p(y),p(690),p(y+39)},p(12),c.card,c.line);
+    }
+    ui::fill(dc,{p(222),p(92),rect.right-p(29),p(93)},c.line);
     if(page==4&&galleryDisplayed.empty()){
         ui::card(dc,{p(222),p(202),p(662),p(419)},p(15),c.card,c.line);
         ui::icon(dc,Glyph::wallpaper,symbolAt(p(425),p(258),p(32)),c.accent);
