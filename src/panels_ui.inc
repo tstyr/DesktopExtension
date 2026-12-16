@@ -1,0 +1,213 @@
+void App::panelWidgets() {
+    for(auto ctrl:panelChildren)DestroyWindow(ctrl);
+    panelChildren.clear();list=nullptr;slider=nullptr;
+    const auto add=[&](const wchar_t* title,int id,int x,int y,int w,int h=34) {
+        auto handle=button(bar,title,detail+id,x,y,w,h);panelChildren.push_back(handle);return handle;
+    };
+    const auto selection=[&](int id,int x,int y,int w,int h,const wchar_t* title) {
+        list=child(bar,L"LISTBOX",title,detail+id,x,y,w,h,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
+        SetWindowSubclass(list,scrollSkin,0,0);
+        panelChildren.push_back(list);
+        SendMessageW(list,LB_SETITEMHEIGHT,0,p(listItemHeight(detail+id)));
+    };
+    const auto range=[&](int id,const wchar_t* title,int x,int y,int w,int maximum,int value) {
+        auto handle=child(bar,TRACKBAR_CLASSW,title,detail+id,x,y,w,31,WS_TABSTOP|TBS_NOTICKS);
+        SetWindowSubclass(handle,sliderSkin,0,reinterpret_cast<DWORD_PTR>(this));
+        SendMessageW(handle,TBM_SETRANGE,FALSE,MAKELPARAM(0,maximum));SendMessageW(handle,TBM_SETPOS,TRUE,value);
+        panelChildren.push_back(handle);
+        if(id!=33)slider=handle;
+        return handle;
+    };
+    const auto row=[&](const std::wstring& value){SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));};
+    switch(panel){
+    case Panel::media:{
+        const auto& media=snapshot.media;
+        EnableWindow(add(L"前の曲",1,128,157,54,41),media.previous);
+        EnableWindow(add(media.playing?L"一時停止":L"再生",2,189,153,58,47),media.toggle);
+        EnableWindow(add(L"次の曲",3,255,157,54,41),media.next);
+        if(media.seek&&media.length>0){
+            auto progress=std::clamp(media.position*1000/media.length,0LL,1000LL);
+            range(30,L"再生位置",67,203,311,1000,static_cast<int>(progress));
+        }
+        if(snapshot.mediaSources.size()>1)add(L"セッション",22,341,159,83,34);
+        break;
+    }
+    case Panel::notice:{
+        visibleNotices.clear(); noticeIds.clear();
+        if(!snapshot.notificationEnabled||snapshot.access!=1){
+            add(snapshot.notificationEnabled?L"再接続":L"通知連携を有効にする",4,22,166,221);
+            add(L"Windows の通知設定",5,22,214,177);
+            add(L"通知アクセスの設定",18,208,214,177);
+            break;
+        }
+        visibleNotices=history?std::vector<Notice>(snapshot.recent.begin(),snapshot.recent.end()):snapshot.notices;
+        std::stable_sort(visibleNotices.begin(),visibleNotices.end(),[](const auto& a,const auto& b){return a.app<b.app;});
+        selection(40,18,107,423,226,L"通知の一覧");
+        for(const auto& notice:visibleNotices){row(notice.app+L" "+notice.title);noticeIds.push_back(notice.id);}
+        if(!noticeIds.empty())SendMessageW(list,LB_SETCURSEL,0,0);
+        add(history?L"現在の通知":L"履歴",6,21,348,102);
+        EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,348,138),!visibleNotices.empty());
+        EnableWindow(add(history?L"履歴を消去":L"表示分を閉じる",24,278,348,147),!visibleNotices.empty());
+        break;
+    }
+    case Panel::control:{
+        auto home=controlPage==ControlPage::overview;
+        if(!home)add(L"戻る",25,21,51,37,32);
+        if(home){
+            float volume{};bool mute{};
+            const bool audioAvailable=SUCCEEDED(defaultVolume(volume,mute));
+            add(L"Wi-Fi",10,21,93,191,72);add(L"Bluetooth",11,220,93,188,72);
+            auto level=range(31,L"システム音量",21,208,318,100,static_cast<int>(volume*100));
+            EnableWindow(level,audioAvailable);
+            EnableWindow(add(mute?L"消音解除":L"ミュート",8,348,208,57,30),audioAvailable);
+            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",120,246,279,100,radio.brightness);
+            else add(L"ディスプレイ設定",12,238,242,167,40);
+            add(L"オーディオ出力",9,21,295,185,53);add(L"アプリ別音量",17,220,295,185,53);
+            add(L"設定",13,318,377,87,32);
+        }else if(controlPage==ControlPage::output){
+            selection(42,20,100,387,171,L"出力デバイス");
+            auto names=outputDevices();size_t first=0;
+            while(first<names.size()){
+                auto end=names.find(L"\r\n",first);
+                row(names.substr(first,end-first));
+                if(end==std::wstring::npos)break;
+                first=end+2;
+            }
+            add(L"Windows サウンド設定を開く",19,21,293,232);
+        }else if(controlPage==ControlPage::mixer){
+            selection(43,20,99,387,145,L"アプリ別オーディオ セッション");
+            for(const auto& stream:audio)row(stream.name);
+            if(!audio.empty()){
+                SendMessageW(list,LB_SETCURSEL,0,0);
+                range(32,L"選択したアプリの音量",20,249,288,100,static_cast<int>(audio.front().volume*100));
+                add(L"消音",26,316,249,88,31);
+            }
+            add(L"Windows 音量ミキサー",27,21,298,192);
+        }else add(controlPage==ControlPage::network?L"Windows Wi-Fi 設定を開く":L"Windows Bluetooth 設定を開く",19,21,221,243);
+        break;
+    }
+    case Panel::weather:
+        add(L"Open-Meteo",21,18,346,125);add(L"天気の設定",20,150,346,127);break;
+    case Panel::wallpaper:
+        add(L"追加",14,20,110,113);add(L"ギャラリー",15,143,110,136);add(L"動画停止",16,289,110,142);
+        selection(41,18,154,437,140,L"最近使った壁紙");
+        for(const auto& path:cfg.gallery)row(filename(path));
+        break;
+    default:break;
+    }
+}
+void App::panelCommand(int id,int event) {
+    if(id>=1&&id<=3&&services)services->transport(id==1?2:id==2?1:3);
+    if(id==4&&services){cfg.notificationAccess=true;services->requestNotifications();dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
+    if(id==5)launchTarget(L"ms-settings:notifications");
+    if(id==18)launchTarget(L"ms-settings:privacy-notifications");
+    if(id==6){history=!history;panelWidgets();layoutBar();}
+    if((id==7||id==24)&&services&&list){
+        const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        for(size_t i=0;i<visibleNotices.size();++i){
+            if(id!=24&&static_cast<LRESULT>(i)!=at)continue;
+            if(history)services->removeFromHistory(visibleNotices[i].id,visibleNotices[i].time);
+            else services->removeNotification(visibleNotices[i].id);
+        }
+    }
+    if(id==8){
+        float volume{};bool mute{};
+        if(SUCCEEDED(defaultVolume(volume,mute))){
+            const bool requested=!mute;
+            defaultVolume(volume,mute,nullptr,&requested);
+        }
+        panelWidgets();layoutBar();
+    }
+    if(id==9||id==10||id==11||id==17||id==25){
+        audio.clear();
+        controlPage=id==9?ControlPage::output:id==10?ControlPage::network:id==11?ControlPage::radio:id==17?
+            ControlPage::mixer:ControlPage::overview;
+        if(controlPage==ControlPage::mixer)audio=audioStreams();
+        panelWidgets();measureBar();layoutBar();
+    }
+    if(id==12)launchTarget(L"ms-settings:display");
+    if(id==13)showTool(Tool::settings);
+    if(id==14)applyWallpaper(selectFile(bar,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
+    if(id==15){page=4;showTool(Tool::settings);}
+    if(id==16){cfg.video.clear();startVideo({});dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
+    if(id==19)launchTarget(controlPage==ControlPage::network?L"ms-settings:network-wifi":controlPage==ControlPage::radio?
+        L"ms-settings:bluetooth":L"ms-settings:sound");
+    if(id==20){page=8;showTool(Tool::settings);}
+    if(id==21)launchTarget(L"https://open-meteo.com/");
+    if(id==22&&services){
+        const auto menu=CreatePopupMenu();
+        AppendMenuW(menu,MF_STRING,1,L"Windows の現在のセッション");
+        const auto sources=snapshot.mediaSources;
+        for(size_t i=0;i<sources.size();++i)AppendMenuW(menu,MF_STRING,i+2,sources[i].c_str());
+        POINT cursor{};GetCursorPos(&cursor);
+        const auto item=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+        DestroyMenu(menu);
+        if(item==1)services->selectMedia({});
+        else if(item>=2&&static_cast<size_t>(item-2)<sources.size())services->selectMedia(sources[item-2]);
+    }
+    if(id==41&&event==LBN_DBLCLK&&list){
+        auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
+    }
+    if((id==26||id==43)&&list){
+        const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        if(at>=0&&static_cast<size_t>(at)<audio.size()){
+            auto& stream=audio[at];
+            if(id==26){
+                if(SUCCEEDED(stream.control->SetMute(!stream.muted,nullptr)))stream.muted=!stream.muted;
+            }
+            if(slider)SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(stream.volume*100));
+            SetDlgItemTextW(bar,detail+26,stream.muted?L"消音解除":L"消音");
+        }
+    }
+    if(id==27)launchTarget(L"ms-settings:apps-volume");
+}
+void App::drawBar(HDC dc,RECT area) {
+    const auto& c=palette();
+    ui::fill(dc,area,barGlass?RGB(0,0,0):c.base);
+    ui::card(dc,area,p(height(area)<=p(ui::capsuleHeight)?20:ui::panelRadius),CLR_INVALID,c.line);
+    if(panel==Panel::closed||height(area)<p(57))return;
+    if(panel!=Panel::fresh)ui::fill(dc,{p(19),p(42),area.right-p(19),p(43)},c.line);
+    drawPanelContent(dc,area);
+    if(panel==Panel::monitor){
+        surfaceText(dc,L"システム監視",{p(22),p(54),area.right-p(20),p(81)},heading,c.text);
+        const std::array<std::pair<std::wstring,std::wstring>,3> values{{{L"CPU",pct(metrics.cpu)},
+            {L"メモリ",pct(metrics.ram)},{L"GPU 3D",pct(telemetry.gpu)}}};
+        for(int i=0;i<3;++i){
+            const int x=p(21+i*125);
+            ui::card(dc,{x,p(89),x+p(115),p(150)},p(12),c.card,c.line);
+            surfaceText(dc,values[i].first,{x+p(12),p(96),x+p(112),p(114)},smallFont,c.quiet);
+            surfaceText(dc,values[i].second,{x+p(12),p(115),x+p(112),p(141)},heading,c.text);
+        }
+        RECT graph{p(22),p(163),p(396),p(230)};
+        ui::card(dc,graph,p(12),c.card,c.line);
+        InflateRect(&graph,-p(9),-p(9));
+        if(metrics.history.size()>1){
+            auto pen=CreatePen(PS_SOLID,p(2),c.accent);auto old=SelectObject(dc,pen);
+            int i=0;
+            for(auto value:metrics.history){
+                int x=graph.left+(width(graph)-1)*i/static_cast<int>(metrics.history.size()-1);
+                int y=graph.bottom-(height(graph)-1)*value/100;
+                if(i++==0)MoveToEx(dc,x,y,nullptr);else LineTo(dc,x,y);
+            }
+            SelectObject(dc,old);DeleteObject(pen);
+        }
+        auto net=telemetry.networkAvailable?L"受信 "+std::to_wstring(static_cast<int>(telemetry.received/1024))+L" / 送信 "+
+            std::to_wstring(static_cast<int>(telemetry.sent/1024))+L" KiB/s":L"通信速度  —";
+        surfaceText(dc,net,{p(22),p(238),area.right-p(20),p(263)},smallFont,c.quiet);
+    }
+    if(panel==Panel::weather){
+        ui::icon(dc,Glyph::cloud,symbolAt(p(22),p(61),p(35)),c.accent);
+        surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,{p(72),p(55),area.right-p(22),p(85)},heading,c.text);
+        const auto value=forecast.current.empty()?(forecast.busy?L"取得中":L"天気を取得できません"):forecast.current;
+        surfaceText(dc,value,{p(72),p(87),area.right-p(22),p(113)},bold,c.accent);
+        surfaceText(dc,forecast.updated.empty()?L"":(forecast.stale?L"前回の取得  ":L"更新  ")+forecast.updated,
+            {p(22),p(113),area.right-p(22),p(142)},smallFont,c.quiet);
+        ui::card(dc,{p(18),p(149),p(259),p(328)},p(13),c.card,c.line);
+        ui::card(dc,{p(271),p(149),area.right-p(18),p(328)},p(13),c.card,c.line);
+        surfaceText(dc,L"週間予報",{p(32),p(161),p(244),p(186)},bold,c.text);
+        surfaceText(dc,L"時間別",{p(285),p(161),area.right-p(32),p(186)},bold,c.text);
+        ui::label(dc,forecast.daily,{p(31),p(192),p(249),p(319)},smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
+        ui::label(dc,forecast.hourly,{p(284),p(192),area.right-p(27),p(319)},smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
+    }
+}

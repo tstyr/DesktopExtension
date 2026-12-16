@@ -1,7 +1,7 @@
 param(
     [string]$Publisher,
     [string]$Binary = (Join-Path $PSScriptRoot '..\work\vs2022\Release\DesktopExtension.exe'),
-    [string]$Output = (Join-Path $PSScriptRoot '..\outputs\DesktopExtension-0.1.0-alpha.1-test-x64.msix')
+    [string]$Output = (Join-Path $PSScriptRoot '..\work\DesktopExtension-0.1.0-alpha.2-test-x64.msix')
 )
 $ErrorActionPreference = 'Stop'
 $stage = Join-Path $PSScriptRoot '..\work\msix-stage'
@@ -15,20 +15,8 @@ if ($Publisher) {
     $manifest.DocumentElement.Identity.SetAttribute('Publisher', $Publisher)
     $manifest.Save($manifestPath)
 }
-Add-Type -AssemblyName System.Drawing
-foreach ($item in @( @{Name='StoreLogo';Size=50}, @{Name='Square44';Size=44}, @{Name='Square150';Size=150} )) {
-    $size = $item.Size
-    $bitmap = [Drawing.Bitmap]::new($size, $size)
-    $graphics = [Drawing.Graphics]::FromImage($bitmap)
-    $paint = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb(164,191,255))
-    try {
-        $graphics.Clear([Drawing.Color]::FromArgb(21,25,36))
-        $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-        $graphics.FillEllipse($paint, [single]($size*.17), [single]($size*.30), [single]($size*.35), [single]($size*.35))
-        $graphics.FillEllipse($paint, [single]($size*.48), [single]($size*.30), [single]($size*.35), [single]($size*.35))
-        $graphics.FillRectangle($paint, [single]($size*.34), [single]($size*.30), [single]($size*.32), [single]($size*.35))
-        $bitmap.Save((Join-Path $assets ($item.Name + '.png')), [Drawing.Imaging.ImageFormat]::Png)
-    } finally { $graphics.Dispose(); $paint.Dispose(); $bitmap.Dispose() }
+foreach ($asset in @('StoreLogo.png','Square44.png','Square150.png')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('Assets\' + $asset)) -Destination $assets -Force
 }
 $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin\10.0.26100.0\x64\makeappx.exe'
 & $kit pack /d $stage /p $Output /o

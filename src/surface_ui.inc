@@ -1,0 +1,312 @@
+namespace {
+constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
+RECT symbolAt(int x,int y,int s) {return {x,y,x+s,y+s};}
+void surfaceText(HDC dc,std::wstring_view text,RECT area,HFONT font,COLORREF color) {
+    ui::label(dc,text,area,font,color,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
+}
+std::wstring mediaLength(long long position) {
+    const auto seconds=std::max(0LL,position/10000000);
+    return std::to_wstring(seconds/60)+L":"+(seconds%60<10?L"0":L"")+std::to_wstring(seconds%60);
+}
+}
+LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
+    auto& app=*reinterpret_cast<App*>(context);
+    if(GetParent(hwnd)==app.dock) {
+        if(msg==WM_LBUTTONDOWN){app.dragDock=GetDlgCtrlID(hwnd)-dockId;GetCursorPos(&app.dragOrigin);app.dragActive=false;}
+        if(msg==WM_MOUSEMOVE&&app.dragDock>0&&(w&MK_LBUTTON)){
+            POINT cursor{};GetCursorPos(&cursor);
+            if(!app.dragActive&&(std::abs(cursor.x-app.dragOrigin.x)>app.p(8)||std::abs(cursor.y-app.dragOrigin.y)>app.p(8))){
+                app.dragActive=true;app.dockMenuOpen=true;app.closePreview();
+            }
+        }
+        if(msg==WM_LBUTTONUP){
+            const int source=std::exchange(app.dragDock,-1);
+            if(std::exchange(app.dragActive,false)){
+                POINT local{};GetCursorPos(&local);ScreenToClient(app.dock,&local);
+                auto hit=ChildWindowFromPointEx(app.dock,local,CWP_SKIPINVISIBLE);
+                const int insertion=hit?GetDlgCtrlID(hit)-dockId:-1;
+                app.dockMenuOpen=false;
+                SendMessageW(hwnd,WM_CANCELMODE,0,0);
+                if(insertion>0)app.reorderDock(source,insertion);
+                return 0;
+            }
+        }
+        if(msg==WM_CAPTURECHANGED&&app.dragActive){app.dragActive=false;app.dockMenuOpen=false;app.dragDock=-1;}
+    }
+    if(msg==WM_MOUSEMOVE&&!GetPropW(hwnd,buttonHover)){
+        SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
+        TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
+        TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
+        if(GetParent(hwnd)==app.dock)app.hoverDock(GetDlgCtrlID(hwnd)-dockId);
+    }
+    if(msg==WM_MOUSELEAVE){
+        RemovePropW(hwnd,buttonHover);
+        InvalidateRect(hwnd,nullptr,FALSE);
+        if(GetParent(hwnd)==app.dock)app.hoverDock(-1);
+    }
+    if(msg==WM_NCDESTROY){
+        if(app.tips&&IsWindow(app.tips)){
+            TOOLINFOW tip{sizeof(tip)};tip.hwnd=app.bar;tip.uId=reinterpret_cast<UINT_PTR>(hwnd);
+            SendMessageW(app.tips,TTM_DELTOOLW,0,reinterpret_cast<LPARAM>(&tip));
+        }
+        RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
+    }
+    return DefSubclassProc(hwnd,msg,w,l);
+}
+LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
+    auto& app=*reinterpret_cast<App*>(context);
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
+        const auto& c=app.palette();
+        ui::fill(dc,area,app.barGlass?RGB(0,0,0):c.base);
+        const int pad=app.p(10),line=app.p(8),middle=height(area)/2;
+        const auto max=std::max<LRESULT>(1,SendMessageW(hwnd,TBM_GETRANGEMAX,0,0));
+        const int value=static_cast<int>(100*SendMessageW(hwnd,TBM_GETPOS,0,0)/max);
+        RECT track{pad,middle-line/2,area.right-pad,middle+line/2+1};
+        ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
+        if(GetFocus()==hwnd)ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        EndPaint(hwnd,&ps);return 0;
+    }
+    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
+    const auto result=DefSubclassProc(hwnd,msg,w,l);
+    if(msg==TBM_SETPOS||msg==WM_LBUTTONDOWN||msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP||
+       msg==WM_KEYDOWN||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE)
+        InvalidateRect(hwnd,nullptr,FALSE);
+    return result;
+}
+LRESULT CALLBACK App::scrollSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR) {
+    if(msg==WM_MOUSEWHEEL){
+        const auto current=SendMessageW(hwnd,LB_GETTOPINDEX,0,0);
+        const auto count=SendMessageW(hwnd,LB_GETCOUNT,0,0);
+        if(count>0){
+            const auto next=std::clamp(current-GET_WHEEL_DELTA_WPARAM(w)/WHEEL_DELTA*2,0LL,count-1);
+            SendMessageW(hwnd,LB_SETTOPINDEX,next,0);
+        }
+        return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,scrollSkin,key);
+    const auto result=DefSubclassProc(hwnd,msg,w,l);
+    if(msg==LB_ADDSTRING||msg==LB_RESETCONTENT||msg==WM_SIZE)ShowScrollBar(hwnd,SB_VERT,FALSE);
+    return result;
+}
+void App::tooltip(HWND item) {
+    if(!tips||!item)return;
+    TOOLINFOW tip{sizeof(tip)};
+    tip.uFlags=TTF_SUBCLASS|TTF_IDISHWND;tip.hwnd=bar;tip.uId=reinterpret_cast<UINT_PTR>(item);
+    tip.lpszText=LPSTR_TEXTCALLBACKW;
+    SendMessageW(tips,TTM_ADDTOOLW,0,reinterpret_cast<LPARAM>(&tip));
+}
+void App::requestRadios() {
+    if(!async)return;
+    std::thread([state=async,display=monitor]{
+        try {
+            winrt::init_apartment();
+            auto read=readRadioStatus();
+            read.brightness=monitorBrightness(display);
+            {std::lock_guard lock(state->mutex);state->radio=std::move(read);if(state->owner)PostMessageW(state->owner,radiosReady,0,0);}
+            winrt::uninit_apartment();
+        } catch (...) {}
+    }).detach();
+}
+int App::listItemHeight(int id) const {
+    if(id==detail+40)return 76;
+    if(id==detail+41||id==setting+93)return 56;
+    if(id==setting+91)return 52;
+    if(id==detail+42||id==detail+43)return 43;
+    return 34;
+}
+void App::drawList(const DRAWITEMSTRUCT& item,HWND parent) {
+    const auto& c=palette();
+    RECT r=item.rcItem;
+    const bool selected=(item.itemState&ODS_SELECTED)!=0;
+    const auto id=static_cast<int>(item.CtlID);
+    const bool search=id==setting+91,notification=id==detail+40,wall=id==detail+41||id==setting+93;
+    ui::fill(item.hDC,r,parent==bar?(barGlass?RGB(0,0,0):c.base):c.base);
+    if(item.itemID==static_cast<UINT>(-1))return;
+    std::wstring name,secondary;
+    ui::Glyph glyph=ui::Glyph::folder;
+    HICON iconValue=nullptr;
+    auto at=static_cast<size_t>(item.itemID);
+    if(search&&at<results.size()){
+        const auto& row=results[at];name=row.name;
+        switch(row.kind){
+        case AppKind::application: secondary=L"アプリケーション";glyph=Glyph::apps;break;
+        case AppKind::settings: secondary=L"Windows 設定";glyph=Glyph::settings;break;
+        case AppKind::file: secondary=L"ファイル";glyph=Glyph::folder;break;
+        }
+        if(row.kind!=AppKind::settings)iconValue=icon(row.target);
+    } else if(notification&&at<visibleNotices.size()){
+        const auto& notice=visibleNotices[at];name=notice.app;
+        secondary=notice.title;
+        glyph=Glyph::bell;
+        if(!notice.source.empty())iconValue=icon(L"shell:AppsFolder\\"+notice.source);
+        FILETIME utc{static_cast<DWORD>(notice.time),static_cast<DWORD>(static_cast<unsigned long long>(notice.time)>>32)},local{};
+        SYSTEMTIME value{};
+        if(FileTimeToLocalFileTime(&utc,&local)&&FileTimeToSystemTime(&local,&value)){
+            wchar_t time[24]{};swprintf_s(time,L"%02u:%02u",value.wHour,value.wMinute);
+            name+=L"   ·   ";name+=time;
+        }
+    } else if(wall&&at<cfg.gallery.size()){
+        const auto& path=cfg.gallery[at];name=filename(path);
+        secondary=isVideo(path)?L"動画":L"静止画";glyph=isVideo(path)?Glyph::play:Glyph::wallpaper;
+        if(thumbs)thumbs->request(path);
+        if(path==cfg.video||path==cfg.image)secondary+=L"  ·  使用中";
+    } else {
+        const auto length=SendMessageW(item.hwndItem,LB_GETTEXTLEN,item.itemID,0);
+        if(length>=0&&length<=32768){
+            name.resize(static_cast<size_t>(length)+1);
+            SendMessageW(item.hwndItem,LB_GETTEXT,item.itemID,reinterpret_cast<LPARAM>(name.data()));
+            name.resize(static_cast<size_t>(length));
+        }
+        glyph=id==detail+42?Glyph::sound:id==detail+43?Glyph::apps:Glyph::controls;
+        if(id==detail+43&&at<audio.size())iconValue=icon(audio[at].path);
+    }
+    InflateRect(&r,-p(3),-p(3));
+    const bool cardRow=selected||notification||wall||search;
+    if(cardRow)ui::card(item.hDC,r,p(11),selected?c.hover:c.card,
+       selected?c.focus:notification?c.line:CLR_INVALID);
+    const int ix=r.left+p(12),iy=r.top+(height(r)-p(22))/2;
+    bool thumb=false;
+    if(wall&&thumbs&&at<cfg.gallery.size()){
+        thumb=thumbs->draw(item.hDC,{r.left+p(6),r.top+p(5),r.left+p(81),r.bottom-p(5)},cfg.gallery[at]);
+    }
+    if(thumb){}
+    else if(iconValue)DrawIconEx(item.hDC,ix,iy,iconValue,p(22),p(22),0,nullptr,DI_NORMAL);
+    else ui::icon(item.hDC,glyph,symbolAt(ix,iy,p(22)),c.accent);
+    RECT headingBox{r.left+p(thumb?93:45),r.top,r.right-p(15),r.bottom};
+    if(secondary.empty())surfaceText(item.hDC,name,headingBox,font,c.text);
+    else {
+        headingBox.top+=p(notification?3:4);headingBox.bottom=headingBox.top+p(23);
+        surfaceText(item.hDC,name,headingBox,bold,c.text);
+        RECT meta{headingBox.left,headingBox.bottom,r.right-p(26),headingBox.bottom+p(17)};
+        surfaceText(item.hDC,secondary,meta,smallFont,c.quiet);
+        if(notification){
+            const auto& notice=visibleNotices[at];
+            RECT body{meta.left,meta.bottom,r.right-p(12),r.bottom};
+            surfaceText(item.hDC,notice.body,body,smallFont,c.quiet);
+        }
+    }
+    if(search&&selected)ui::icon(item.hDC,Glyph::chevron,symbolAt(r.right-p(26),iy+p(2),p(17)),c.accent);
+}
+void App::audioChanged(HWND ctrl) {
+    if(!ctrl||!IsWindow(ctrl))return;
+    const auto value=SendMessageW(ctrl,TBM_GETPOS,0,0);
+    if(GetDlgCtrlID(ctrl)==detail+31){
+        const float level=static_cast<float>(value)/100;float actual{};bool muted{};
+        if(FAILED(defaultVolume(actual,muted,&level)))return;
+    }
+    if(GetDlgCtrlID(ctrl)==detail+32&&list){
+        const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        if(at>=0&&static_cast<size_t>(at)<audio.size()){
+            const float level=static_cast<float>(value)/100;
+            if(SUCCEEDED(audio[at].control->SetMasterVolume(level,nullptr)))audio[at].volume=level;
+        }
+    }
+    if(GetDlgCtrlID(ctrl)==detail+30&&services&&snapshot.media.seek){
+        services->transport(4,snapshot.media.start+snapshot.media.length*value/1000);
+        snapshot.media.position=snapshot.media.length*value/1000;mediaAt=ticks();
+    }
+    if(GetDlgCtrlID(ctrl)==detail+33&&async){
+        std::thread([state=async,display=monitor,target=static_cast<int>(value)]{
+            const auto verified=monitorBrightness(display,target);
+            std::lock_guard lock(state->mutex);
+            if(verified>=0)state->radio.brightness=verified;
+            if(state->owner)PostMessageW(state->owner,radiosReady,1,0);
+        }).detach();
+    }
+    InvalidateRect(bar,nullptr,FALSE);
+}
+void App::drawPanelContent(HDC dc,RECT area) {
+    const auto& c=palette();
+    auto text=[&](std::wstring_view value,int x,int y,int w,int h,HFONT f,COLORREF tint) {
+        surfaceText(dc,value,{p(x),p(y),std::min(area.right-p(12),static_cast<LONG>(p(x+w))),p(y+h)},f,tint);
+    };
+    auto section=[&](Glyph mark,std::wstring_view headingText,std::wstring_view description={}) {
+        ui::icon(dc,mark,symbolAt(p(22),p(53),p(20)),c.accent);
+        text(headingText,50,47,340,31,heading,c.text);
+        if(!description.empty())text(description,22,79,390,25,smallFont,c.quiet);
+    };
+    if(panel==Panel::control){
+        if(controlPage==ControlPage::overview){
+            section(Glyph::controls,L"コントロールセンター");
+            text(L"音量",54,179,120,28,bold,c.text);
+            ui::icon(dc,Glyph::sound,symbolAt(p(23),p(182),p(20)),c.accent);
+            int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
+            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"利用不可",326,180,70,27,mono,c.quiet);
+            ui::icon(dc,Glyph::brightness,symbolAt(p(23),p(249),p(20)),c.accent);
+            text(L"明るさ",53,240,150,35,bold,c.text);
+            if(!radio.battery.empty()){
+                ui::icon(dc,Glyph::battery,symbolAt(p(23),p(382),p(21)),c.quiet);
+                text(radio.battery,52,375,190,36,font,c.quiet);
+            }
+        }else{
+            const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":
+                controlPage==ControlPage::network?L"Wi-Fi":L"Bluetooth";
+            text(caption,69,51,322,31,heading,c.text);
+            if(controlPage==ControlPage::mixer&&audio.empty())text(L"現在の出力にアプリ セッションはありません。",24,113,380,32,font,c.quiet);
+            if(controlPage==ControlPage::network||controlPage==ControlPage::radio){
+                const bool network=controlPage==ControlPage::network;
+                ui::card(dc,{p(21),p(105),p(403),p(186)},p(14),c.card,c.line);
+                ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(42),p(128),p(28)),c.accent);
+                text(network?radio.wifi:radio.bluetooth,86,123,280,39,heading,c.text);
+            }
+        }
+    }
+    if(panel==Panel::media){
+        const auto& m=snapshot.media;
+        ui::card(dc,{p(19),p(55),p(114),p(150)},p(15),c.card,c.line);
+        if(!m.artwork.empty())drawArtwork(dc,{p(19),p(55),p(114),p(150)});
+        else ui::icon(dc,Glyph::music,symbolAt(p(49),p(85),p(35)),c.accent);
+        text(m.title.empty()?L"再生中のメディアがありません":m.title,133,66,298,37,heading,c.text);
+        text(m.artist.empty()?(m.title.empty()?L"アプリで音楽または動画を再生":m.app):m.artist,134,106,298,27,font,c.quiet);
+        const auto elapsed=m.playing&&mediaAt&&ticks()>mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
+        const auto position=m.length>0?std::min(m.length,m.position+elapsed):0LL;
+        text(m.length>0?mediaLength(position):L"—",21,207,48,24,mono,c.quiet);
+        text(m.length>0?mediaLength(m.length):L"—",382,207,55,24,mono,c.quiet);
+        if(m.seek&&m.length>0&&slider&&!GetCapture()){
+            SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(1000*position/m.length));
+        }else if(!slider){
+            ui::progress(dc,{p(72),p(216),p(371),p(223)},0,c,false);
+        }
+    }
+    if(panel==Panel::notice){
+        section(Glyph::bell,L"通知センター",snapshot.notificationEnabled&&snapshot.access==1?
+            std::to_wstring(history?snapshot.recent.size():snapshot.notices.size())+L" 件":L"通知の表示はオンにしたときに始まります。");
+        if(!snapshot.notificationEnabled)text(L"許可した Windows 通知をこのデバイスで表示します。",22,112,410,28,font,c.text);
+        else if(snapshot.access!=1)text(L"Windows の通知アクセスを確認してください。",22,112,410,28,font,c.text);
+        else if(visibleNotices.empty())text(L"ここに表示する通知はありません。",22,129,420,30,font,c.quiet);
+    }
+    if(panel==Panel::wallpaper)section(Glyph::wallpaper,L"壁紙",status.empty()?L"最近使った壁紙":status);
+    if(panel==Panel::fresh){
+        ui::card(dc,{p(14),p(16),p(56),p(58)},p(13),c.card,c.line);
+        ui::icon(dc,Glyph::bell,symbolAt(p(24),p(26),p(22)),c.accent);
+        text(newest.app,69,14,325,24,smallFont,c.accent);
+        text(newest.title,69,42,325,29,heading,c.text);
+        text(newest.body,70,76,325,31,font,c.quiet);
+    }
+}
+
+void App::openRoute(unsigned route) {
+    if(route==1){showTool(Tool::settings);return;}
+    if(route==2){showTool(Tool::search);return;}
+    if(route==3){showTool(Tool::apps);return;}
+    if(route==11){page=4;showTool(Tool::settings);return;}
+    if(route==12){
+        dockForced=true;insideAt=ticks();dockVisibleUntil=insideAt+4200;refreshDockVisibility();
+        return;
+    }
+    if(tool)DestroyWindow(tool);
+    Panel next=Panel::closed;
+    switch(route){
+    case 4:case 10:next=Panel::control;break;
+    case 5:next=Panel::media;break;
+    case 6:next=Panel::notice;break;
+    case 7:next=Panel::wallpaper;break;
+    case 8:next=Panel::weather;break;
+    case 9:next=Panel::monitor;break;
+    default:return;
+    }
+    if(panel!=next)setPanel(next);
+    if(route==10){audio=audioStreams();controlPage=ControlPage::mixer;panelWidgets();measureBar();}
+}

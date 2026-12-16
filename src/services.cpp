@@ -1,4 +1,5 @@
 #include "services.h"
+#include "history.h"
 #include <appmodel.h>
 #include <fstream>
 #include <mutex>
@@ -40,6 +41,7 @@ Config interpret(const JsonObject& json) {
     const auto version = json.GetNamedNumber(L"schemaVersion", 0);
     if (version != 0 && version != 1) throw hresult_invalid_argument();
     Config c;
+    c.persistNotices = json.GetNamedBoolean(L"persistNotices", c.persistNotices);
     c.notificationAccess = json.GetNamedBoolean(L"notificationAccess", c.notificationAccess);
     c.glass = json.GetNamedBoolean(L"glass", c.glass);
     c.light = json.GetNamedBoolean(L"light", c.light);
@@ -53,6 +55,12 @@ Config interpret(const JsonObject& json) {
     c.statsWidget = json.GetNamedBoolean(L"statsWidget", c.statsWidget);
     c.weatherWidget = json.GetNamedBoolean(L"weatherWidget", c.weatherWidget);
     c.widgetTransparent = json.GetNamedBoolean(L"widgetTransparent", c.widgetTransparent);
+    c.uiScale=static_cast<int>(std::clamp(json.GetNamedNumber(L"uiScale",c.uiScale),80.0,130.0));
+    c.corner=static_cast<int>(std::clamp(json.GetNamedNumber(L"corner",c.corner),16.0,28.0));
+    c.spacing=static_cast<int>(std::clamp(json.GetNamedNumber(L"spacing",c.spacing),6.0,16.0));
+    c.tint=static_cast<int>(std::clamp(json.GetNamedNumber(L"tint",c.tint),0.0,3.0));
+    c.surfaceOpacity=static_cast<int>(std::clamp(json.GetNamedNumber(L"surfaceOpacity",c.surfaceOpacity),75.0,100.0));
+    c.face=std::wstring(json.GetNamedString(L"face",c.face)).substr(0,LF_FACESIZE-1);
     c.widgetCorner = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetCorner", c.widgetCorner), 0.0, 3.0));
     c.widgetOpacity = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetOpacity", c.widgetOpacity), 35.0, 100.0));
     c.showMetrics = json.GetNamedBoolean(L"showMetrics", c.showMetrics);
@@ -64,6 +72,7 @@ Config interpret(const JsonObject& json) {
     c.image = json.GetNamedString(L"image", L"");
     c.city = json.GetNamedString(L"city", L"");
     c.gallery = readStrings(json, L"gallery", 80);
+    c.favorites = readStrings(json,L"favorites",80);
     c.pins = readStrings(json, L"pins", 24);
     if (json.HasKey(L"modules")) {
         c.modules.clear();
@@ -81,19 +90,26 @@ std::string serialize(const Config& c) {
     auto flag = [&](const wchar_t* key, bool setting) { json.SetNamedValue(key, JsonValue::CreateBooleanValue(setting)); };
     auto text = [&](const wchar_t* key, const std::wstring& setting) { json.SetNamedValue(key, JsonValue::CreateStringValue(setting)); };
     json.SetNamedValue(L"schemaVersion", JsonValue::CreateNumberValue(1));
-    flag(L"notificationAccess", c.notificationAccess);
+    flag(L"notificationAccess", c.notificationAccess);flag(L"persistNotices", c.persistNotices);
     flag(L"glass", c.glass); flag(L"light", c.light); flag(L"dockAlways", c.dockAlways);
     flag(L"hideTaskbar", c.hideTaskbar); flag(L"powerSaver", c.saver); flag(L"reserveTop", c.reserveTop);
     flag(L"weatherBar", c.weatherBar); flag(L"clockWidget", c.clockWidget);
     flag(L"statsWidget", c.statsWidget); flag(L"weatherWidget", c.weatherWidget);
     flag(L"widgetTransparent", c.widgetTransparent);
+    json.SetNamedValue(L"uiScale",JsonValue::CreateNumberValue(c.uiScale));
+    json.SetNamedValue(L"corner",JsonValue::CreateNumberValue(c.corner));
+    json.SetNamedValue(L"spacing",JsonValue::CreateNumberValue(c.spacing));
+    json.SetNamedValue(L"surfaceOpacity",JsonValue::CreateNumberValue(c.surfaceOpacity));
+    json.SetNamedValue(L"tint",JsonValue::CreateNumberValue(c.tint));
+    text(L"face",c.face);
     json.SetNamedValue(L"widgetCorner", JsonValue::CreateNumberValue(c.widgetCorner));
     json.SetNamedValue(L"widgetOpacity", JsonValue::CreateNumberValue(c.widgetOpacity));
     flag(L"reduceMotion", c.reduceMotion); flag(L"showMetrics", c.showMetrics); flag(L"showMedia", c.showMedia);
     flag(L"showNotifications", c.showNotifications);
     text(L"pauseExecutable", c.game); text(L"continueExecutable", c.keepPlaying);
     text(L"video", c.video); text(L"image", c.image); text(L"city", c.city);
-    json.SetNamedValue(L"gallery", strings(c.gallery)); json.SetNamedValue(L"pins", strings(c.pins));
+    json.SetNamedValue(L"gallery", strings(c.gallery));
+    json.SetNamedValue(L"favorites",strings(c.favorites)); json.SetNamedValue(L"pins", strings(c.pins));
     JsonArray modules;
     for (auto item : c.modules) modules.Append(JsonValue::CreateNumberValue(item));
     json.SetNamedValue(L"modules", modules);
@@ -150,7 +166,10 @@ struct Services::State {
     ServiceSnapshot values;
     GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     GlobalSystemMediaTransportControlsSession session{nullptr};
-    event_token current{}, media{}, playback{}, timeline{}, notification{};
+    event_token current{}, sessions{}, media{}, playback{}, timeline{}, notification{};
+    std::wstring selectedMedia;
+    NoticeHistory history;
+    bool persist{};
     UserNotificationListener listener{nullptr};
     unsigned long long mediaGeneration{}, noticeGeneration{};
     ULONGLONG pollAfter{};
@@ -216,7 +235,14 @@ void refreshSession(const std::shared_ptr<S>& state) {
         std::lock_guard guard(state->lock);
         if (!state->manager || !state->owner) return;
         unbind(*state);
-        state->session = state->manager.GetCurrentSession();
+        state->values.mediaSources.clear();
+        for(auto candidate:state->manager.GetSessions()){
+            const std::wstring app(candidate.SourceAppUserModelId());
+            if(std::find(state->values.mediaSources.begin(),state->values.mediaSources.end(),app)==state->values.mediaSources.end())
+                state->values.mediaSources.push_back(app);
+            if(!state->selectedMedia.empty()&&app==state->selectedMedia)state->session=candidate;
+        }
+        if(!state->session)state->session=state->manager.GetCurrentSession();
         if (state->session) {
             std::weak_ptr<S> weak = state;
             auto refresh = [weak](auto&&, auto&&) { if (auto active = weak.lock()) mediaSnapshot(active); };
@@ -237,6 +263,9 @@ fire_and_forget initMedia(std::shared_ptr<S> state) {
             std::weak_ptr<S> weak = state;
             state->current = manager.CurrentSessionChanged([weak](auto&&, auto&&) {
                 if (auto active = weak.lock()) refreshSession(active);
+            });
+            state->sessions = manager.SessionsChanged([weak](auto&&, auto&&) {
+                if(auto active=weak.lock())refreshSession(active);
             });
             state->values.mediaReady = true;
         }
@@ -266,12 +295,15 @@ fire_and_forget syncNotices(std::shared_ptr<S> state) {
                     if (!binding) continue;
                     auto words = binding.GetTextElements();
                     Notice notice{notification.Id(), notification.CreationTime().time_since_epoch().count(),
-                        std::wstring(notification.AppInfo().DisplayInfo().DisplayName()), {}, {}};
+                        std::wstring(notification.AppInfo().DisplayInfo().DisplayName()), {}, {}, {}};
+                    try { notice.source=notification.AppInfo().AppUserModelId(); } catch(...) {}
                     for (uint32_t i = 0; i < words.Size(); ++i) {
                         auto text = words.GetAt(i).Text();
                         if (!i) notice.title = text;
                         else { if (!notice.body.empty()) notice.body += L" "; notice.body += text; }
                     }
+                    notice.title.resize(std::min<size_t>(notice.title.size(),256));
+                    notice.body.resize(std::min<size_t>(notice.body.size(),2048));
                     list.push_back(std::move(notice));
                 } catch (...) {}
             }
@@ -288,20 +320,25 @@ fire_and_forget syncNotices(std::shared_ptr<S> state) {
         retry = std::exchange(state->noticeDirty, false);
         if (generation == state->noticeGeneration && state->owner) {
             if (success) {
-                for (auto& notice : list) {
-                    auto exists = [&](const Notice& item) { return item.id == notice.id && item.time == notice.time; };
-                    if (std::none_of(state->values.recent.begin(), state->values.recent.end(), exists)) {
-                        state->values.recent.push_back(notice);
+                bool kept=false;
+                size_t arrival=0;
+                for(const auto& notice:list) {
+                    auto exists=[&](const Notice& item){return item.id==notice.id&&item.time==notice.time;};
+                    if(state->synced&&std::none_of(state->values.notices.begin(),state->values.notices.end(),exists))++arrival;
+                    if(state->history.accept(notice)&&std::none_of(state->history.entries.begin(),state->history.entries.end(),exists)){
+                        state->history.entries.push_back(notice);kept=true;
                     }
                 }
-                std::sort(state->values.recent.begin(), state->values.recent.end(), [](const Notice& a, const Notice& b) { return a.time > b.time; });
-                if (state->values.recent.size() > 500) state->values.recent.resize(500);
-                bool pushed = state->synced && !list.empty() && std::none_of(state->values.notices.begin(),
-                    state->values.notices.end(), [&](const Notice& old) { return old.id == list.front().id && old.time == list.front().time; });
-                state->synced = true;
-                state->values.notices = std::move(list);
-                log(L"Notification OS sync allowed; count=" + std::to_wstring(state->values.notices.size()));
-                state->changed(pushed ? 3 : 2);
+                std::sort(state->history.entries.begin(),state->history.entries.end(),[](auto& a,auto& b){return a.time>b.time;});
+                state->history.prune(); state->values.recent=state->history.entries;
+                if(kept&&state->persist&&!state->history.save())log(L"Notification history save failed");
+                const bool changed=!state->synced||arrival||list.size()!=state->values.notices.size();
+                state->synced=true;state->values.notices=std::move(list);
+                state->values.unread=std::min<size_t>(500,state->values.unread+arrival);
+                if(changed){
+                    log(L"Notification OS sync allowed; count="+std::to_wstring(state->values.notices.size()));
+                    state->changed(arrival?3:2);
+                }
             } else {
                 state->synced = false;
                 state->values.notices.clear(); state->values.recent.clear();
@@ -377,7 +414,7 @@ Services::~Services() {
     std::lock_guard guard(state_->lock);
     state_->owner = nullptr;
     try {
-        if (state_->manager) state_->manager.CurrentSessionChanged(state_->current);
+        if(state_->manager){state_->manager.CurrentSessionChanged(state_->current);state_->manager.SessionsChanged(state_->sessions);}
         if (state_->listener && state_->notification.value) state_->listener.NotificationChanged(state_->notification);
     } catch (...) {}
     unbind(*state_);
@@ -492,6 +529,29 @@ void Services::removeNotification(unsigned id) {
             listener.RemoveNotification(id);
         syncNotices(state_);
     } catch (const hresult_error& e) { log(L"Remove notification failed " + errorHex(e.code())); }
+}
+void Services::persistHistory(bool enabled) {
+    std::lock_guard lock(state_->lock);
+    if(state_->persist==enabled)return;
+    state_->persist=enabled;
+    if(enabled){
+        if(state_->history.entries.empty())state_->history.load();
+        else state_->history.save();
+        if(state_->values.access==1)state_->values.recent=state_->history.entries;
+    }else NoticeHistory::eraseFile();
+}
+void Services::removeFromHistory(unsigned id,long long time) {
+    std::lock_guard lock(state_->lock);
+    state_->history.remove(id,time); state_->values.recent=state_->history.entries;
+    if(state_->persist)state_->history.save();
+    state_->changed(2);
+}
+void Services::markRead() {
+    std::lock_guard lock(state_->lock); state_->values.unread=0; state_->changed(5);
+}
+void Services::selectMedia(const std::wstring& source) {
+    {std::lock_guard lock(state_->lock);state_->selectedMedia=source;}
+    refreshSession(state_);
 }
 void Services::transport(int command, long long value) { transportAction(state_, command, value); }
 ServiceSnapshot Services::snapshot() const { std::lock_guard guard(state_->lock); return state_->values; }

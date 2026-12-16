@@ -1,0 +1,129 @@
+#include "design.h"
+#include <d2d1.h>
+#include <gdiplus.h>
+#include <initializer_list>
+
+namespace dx::ui {
+namespace {
+using XY=std::pair<float,float>;
+ComPtr<ID2D1Factory> factory;
+ComPtr<ID2D1DCRenderTarget> target;
+Gdiplus::Color color(COLORREF value) {return {GetRValue(value),GetGValue(value),GetBValue(value)};}
+void path(Gdiplus::GraphicsPath& result,RECT r,float radius) {
+    const float left=static_cast<float>(r.left),top=static_cast<float>(r.top);
+    const float w=static_cast<float>(width(r)),h=static_cast<float>(height(r));
+    const float d=std::max(1.0f,std::min({radius*2,w,h}));
+    result.AddArc(left,top,d,d,180,90);result.AddArc(left+w-d,top,d,d,270,90);
+    result.AddArc(left+w-d,top+h-d,d,d,0,90);result.AddArc(left,top+h-d,d,d,90,90);
+    result.CloseFigure();
+}
+bool prepare(HDC dc,const RECT& rect) {
+    if(!factory&&FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf())))return false;
+    if(!target){
+        auto prop=D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE),96,96);
+        if(FAILED(factory->CreateDCRenderTarget(&prop,&target)))return false;
+    }
+    return SUCCEEDED(target->BindDC(dc,&rect));
+}
+}
+COLORREF mix(COLORREF a,COLORREF b,double amount) {
+    const auto ch=[&](BYTE x,BYTE y){return static_cast<BYTE>(std::lround(x+(y-x)*std::clamp(amount,0.0,1.0)));};
+    return RGB(ch(GetRValue(a),GetRValue(b)),ch(GetGValue(a),GetGValue(b)),ch(GetBValue(a),GetBValue(b)));
+}
+void fill(HDC dc,RECT area,COLORREF color) {
+    HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&area,brush);DeleteObject(brush);
+}
+void card(HDC dc,RECT area,int radius,COLORREF background,COLORREF stroke) {
+    if(width(area)<=1||height(area)<=1)return;
+    --area.right;--area.bottom;
+    Gdiplus::Graphics graphics(dc);graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+    Gdiplus::GraphicsPath geometry;path(geometry,area,static_cast<float>(radius));
+    if(background!=CLR_INVALID){Gdiplus::SolidBrush fill(color(background));graphics.FillPath(&fill,&geometry);}
+    if(stroke!=CLR_INVALID){Gdiplus::Pen pen(color(stroke),1.0f);graphics.DrawPath(&pen,&geometry);}
+}
+void label(HDC dc,std::wstring_view value,RECT area,HFONT font,COLORREF color,UINT flags) {
+    auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
+    DrawTextW(dc,value.data(),static_cast<int>(value.size()),&area,flags|DT_NOPREFIX);
+    SelectObject(dc,old);
+}
+void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
+    if(width(area)<=1||height(area)<=1||!prepare(dc,area))return;
+    const auto tint=D2D1::ColorF(GetRValue(value)/255.0f,GetGValue(value)/255.0f,GetBValue(value)/255.0f);
+    ComPtr<ID2D1SolidColorBrush> brush;if(FAILED(target->CreateSolidColorBrush(tint,&brush)))return;
+    const float sx=width(area)/24.0f,sy=height(area)/24.0f;
+    auto point=[&](float x,float y){return D2D1::Point2F(x*sx,y*sy);};
+    const float stroke=std::max(1.25f,1.7f*std::min(sx,sy));
+    auto line=[&](XY a,XY b){target->DrawLine(point(a.first,a.second),point(b.first,b.second),brush.Get(),stroke);};
+    auto poly=[&](std::initializer_list<XY> pts){
+        if(pts.size()<2)return;
+        for(auto first=pts.begin(),second=first+1;second!=pts.end();++first,++second)line(*first,*second);
+    };
+    auto ell=[&](float x,float y,float rx,float ry){target->DrawEllipse(D2D1::Ellipse(point(x,y),rx*sx,ry*sy),brush.Get(),stroke);};
+    auto dot=[&](float x,float y,float radius){target->FillEllipse(D2D1::Ellipse(point(x,y),radius*sx,radius*sy),brush.Get());};
+    auto rect=[&](float x,float y,float w,float h,float r=2){
+        target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x*sx,y*sy,(x+w)*sx,(y+h)*sy),r*sx,r*sy),brush.Get(),stroke);
+    };
+    auto wave=[&](float base,float span){
+        poly({{12-span,base+1},{12-span*.67f,base-1.0f},{12-span*.32f,base-2.3f},{12,base-2.8f},
+            {12+span*.32f,base-2.3f},{12+span*.67f,base-1.0f},{12+span,base+1}});
+    };
+    target->BeginDraw();
+    switch(glyph){
+    case Glyph::search:ell(10.5f,10.5f,5.8f,5.8f);line({15,15},{20,20});break;
+    case Glyph::workspaces:rect(3,5,14,12);poly({{19,8},{21,8},{21,20},{7,20}});line({3,8},{17,8});break;
+    case Glyph::music:poly({{9,17},{9,6},{19,4},{19,15}});line({9,9},{19,7});ell(6.5f,17.6f,2.6f,1.9f);ell(16.5f,15.6f,2.6f,1.9f);break;
+    case Glyph::chart:rect(3,4,18,16);poly({{5,14},{8,14},{10,9},{13,16},{15,11},{19,11}});break;
+    case Glyph::clock:ell(12,12,8,8);poly({{12,7},{12,12},{15.5f,14}});break;
+    case Glyph::bell:poly({{5,17},{7,14},{7,10},{8,7},{10,5},{14,5},{16,7},{17,10},{17,14},{19,17},{5,17}});ell(12,19.5f,1.5f,1);break;
+    case Glyph::controls:poly({{3,7},{8,7}});line({13,7},{21,7});ell(10.5f,7,2.5f,2.5f);line({3,17},{11,17});line({16,17},{21,17});ell(13.5f,17,2.5f,2.5f);break;
+    case Glyph::wallpaper:rect(3,4,18,16,3);ell(9,9,1.5f,1.5f);poly({{4,17},{9,13},{12,16},{16,11},{20,15}});break;
+    case Glyph::cloud:poly({{6,18},{3.5f,16},{3.5f,13},{5.5f,11},{8,11},{9,8},{12,6},{15,6},{17,8},{18,11},{20,12},{21,14},{20,17},{18,18},{6,18}});break;
+    case Glyph::apps:case Glyph::grid:for(float y:{4.f,13.f})for(float x:{4.f,13.f})rect(x,y,7,7,1.5f);break;
+    case Glyph::wifi:wave(8,9);wave(12,6.2f);wave(16,3.2f);dot(12,19,1.25f);break;
+    case Glyph::bluetooth:poly({{5.5f,6},{18.5f,17},{12,22},{12,2},{18.5f,7},{5.5f,18}});break;
+    case Glyph::sound:poly({{3,9},{7,9},{12,5},{12,19},{7,15},{3,15},{3,9}});poly({{15,9},{16.5f,12},{15,15}});poly({{18,7},{20.5f,12},{18,17}});break;
+    case Glyph::brightness:ell(12,12,4.1f,4.1f);for(float a=0;a<6.27f;a+=0.7854f)line({12+6.5f*cosf(a),12+6.5f*sinf(a)},{12+9.4f*cosf(a),12+9.4f*sinf(a)});break;
+    case Glyph::chevron:poly({{9,5},{16,12},{9,19}});break;
+    case Glyph::back:poly({{14,5},{7,12},{14,19}});break;
+    case Glyph::play:poly({{8,5},{19,12},{8,19},{8,5}});break;
+    case Glyph::pause:line({9,6},{9,18});line({15,6},{15,18});break;
+    case Glyph::previous:line({5,6},{5,18});poly({{18,6},{8,12},{18,18},{18,6}});break;
+    case Glyph::next:line({19,6},{19,18});poly({{6,6},{16,12},{6,18},{6,6}});break;
+    case Glyph::close:line({6,6},{18,18});line({18,6},{6,18});break;
+    case Glyph::check:poly({{5,12},{10,17},{19,7}});break;
+    case Glyph::palette:ell(11.5f,11.5f,8.1f,7.5f);dot(7,12,1);dot(9,8,1);dot(14,7.5f,1);dot(16,11,1);break;
+    case Glyph::settings:ell(12,12,3.2f,3.2f);for(float a=0;a<6.27f;a+=0.7854f)line({12+5.5f*cosf(a),12+5.5f*sinf(a)},{12+8.8f*cosf(a),12+8.8f*sinf(a)});break;
+    case Glyph::shield:poly({{12,3},{20,6},{20,12},{17,17},{12,21},{7,17},{4,12},{4,6},{12,3}});poly({{8.5f,11},{11,14},{16,9}});break;
+    case Glyph::info:ell(12,12,8.5f,8.5f);dot(12,8,1);line({12,11},{12,16});break;
+    case Glyph::folder:poly({{3,18},{3,6},{10,6},{12,8},{21,8},{21,18},{3,18}});break;
+    case Glyph::battery:rect(3,7,16,10,2);line({21,10},{21,14});line({6,12},{14,12});break;
+    case Glyph::keyboard:rect(3,6,18,12);for(float x:{7.f,12.f,17.f})dot(x,10,1);line({8,14},{16,14});break;
+    case Glyph::pin:poly({{8,5},{16,5},{15,10},{18,14},{6,14},{9,10},{8,5}});line({12,14},{12,21});break;
+    case Glyph::trash:line({5,6},{19,6});poly({{7,7},{8,20},{16,20},{17,7}});line({10,4},{14,4});break;
+    case Glyph::plus:line({12,5},{12,19});line({5,12},{19,12});break;
+    case Glyph::heart:poly({{12,20},{4,12},{3.5f,8},{6,5},{9,5},{12,8},{15,5},{18,5},{20.5f,8},{20,12},{12,20}});break;
+    case Glyph::monitor:rect(3,4,18,13);line({12,17},{12,21});line({7,21},{17,21});break;
+    case Glyph::minus:line({6,12},{18,12});break;
+    case Glyph::power:line({12,3},{12,11});poly({{8,6},{5,9},{4,13},{6,17},{9,20},{15,20},{18,17},{20,13},{19,9},{16,6}});break;
+    }
+    if(target->EndDraw()==D2DERR_RECREATE_TARGET)target.Reset();
+}
+void progress(HDC dc,RECT track,int rate,const Theme& colors,bool knob) {
+    const int radius=std::max(1,height(track)/2);
+    card(dc,track,radius,colors.track);
+    rate=std::clamp(rate,0,100);
+    const int x=track.left+width(track)*rate/100;
+    if(rate)card(dc,{track.left,track.top,x+1,track.bottom},radius,colors.accent);
+    if(knob){
+        const int center=(track.top+track.bottom)/2;
+        const int r=radius+2;
+        card(dc,{x-r,center-r,x+r+1,center+r+1},r,colors.text);
+    }
+}
+double ease(double progress) {
+    const double inverse=1.0-std::clamp(progress,0.0,1.0);
+    return 1.0-inverse*inverse*inverse;
+}
+void releaseResources(){target.Reset();factory.Reset();}
+}

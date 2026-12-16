@@ -20,7 +20,9 @@ void App::serviceChanged(WPARAM reason) {
     const bool controlsChanged=next.media.playing!=snapshot.media.playing||next.media.title!=snapshot.media.title||
         next.media.toggle!=snapshot.media.toggle||next.media.previous!=snapshot.media.previous||next.media.next!=snapshot.media.next||
         next.media.seek!=snapshot.media.seek;
+    const bool artChanged=next.media.artwork!=snapshot.media.artwork;
     snapshot=std::move(next);
+    if(reason==1){mediaAt=ticks();if(artChanged)loadArtwork();}
     if(reason==3&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
         newest=snapshot.notices.front();
         DWORD length=5;SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&length,0);
@@ -36,12 +38,17 @@ void App::serviceChanged(WPARAM reason) {
 void App::timer(UINT_PTR id) {
     switch(id) {
     case animationTimer:animate();break;
+    case toolTimer:animateTool();break;
+    case dockTimer:animateDock();break;
+    case mediaTimer:if(panel==Panel::media)InvalidateRect(bar,nullptr,FALSE);break;
+    case gridIconTimer:loadGridImages();break;
     case tickTimer:{
         if(guard){
             recovery.heartbeat();
             if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
+        if(panel==Panel::monitor)telemetry.update(true);
         if(cfg.clockWidget||cfg.statsWidget||cfg.weatherWidget) updateWidgets();
         auto currentClock=clockText();
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
@@ -72,7 +79,7 @@ void App::timer(UINT_PTR id) {
             if(!edgeSince)edgeSince=now;
             if(now-edgeSince>=120&&!dockForced){dockForced=true;insideAt=now;refreshDockVisibility();}
         }else edgeSince=0;
-        if(dockForced&&!atEdge&&!inside&&!dockMenuOpen&&now-insideAt>=400){dockForced=false;refreshDockVisibility();}
+        if(dockForced&&!atEdge&&!inside&&!dockMenuOpen&&now>=dockVisibleUntil&&now-insideAt>=400){dockForced=false;refreshDockVisibility();}
         int next=-1;
         if(inside){
             POINT local=mouse;ScreenToClient(dock,&local);
@@ -82,18 +89,22 @@ void App::timer(UINT_PTR id) {
         if(next!=hover){
             if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
             hover=next;
+            hoverDock(next);
             if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
             if(hover<0)closePreview();
             else if(hover==0)closePreview();
             else dockPreview(hover);
         }
-        if(panel!=Panel::closed&&panel!=Panel::fresh&&now>dismissAfter&&GetForegroundWindow()!=bar&&GetForegroundWindow()!=tool&&!GetCapture())
-            setPanel(Panel::closed);
+        if(panel!=Panel::closed&&panel!=Panel::fresh&&now>dismissAfter&&(GetAsyncKeyState(VK_LBUTTON)&0x8000)&&!GetCapture()){
+            RECT bounds{};GetWindowRect(bar,&bounds);
+            if(!PtInRect(&bounds,mouse))
+                setPanel(Panel::closed);
+        }
         break;
     }
     case saveTimer:
         KillTimer(bar,saveTimer);
-        if(!safe&&!exercise){ if(cfg.save()) dirtyConfig=false; else log(L"Settings save failed"); }
+        if(!safe&&!exercise&&reviewAssets.empty()){ if(cfg.save()) dirtyConfig=false; else log(L"Settings save failed"); }
         break;
     case frameTimer:if(wallpaper)wallpaper->render();break;
     case searchTimer:{
@@ -123,6 +134,15 @@ void App::init() {
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    tips=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,
+        WS_POPUP|TTS_ALWAYSTIP|TTS_NOPREFIX,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,CW_USEDEFAULT,bar,
+        nullptr,instance(),nullptr);
+    if(tips){
+        SendMessageW(tips,TTM_SETDELAYTIME,TTDT_INITIAL,520);
+        SendMessageW(tips,TTM_SETMAXTIPWIDTH,0,280);
+    }
+    async=std::make_shared<AsyncSurface>();async->owner=bar;
+    thumbs=std::make_unique<Thumbnails>(bar);
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
@@ -153,6 +173,7 @@ void App::init() {
         if(!testVideo.empty())startVideo(testVideo);
         else if(!cfg.video.empty())startVideo(cfg.video);
         services=std::make_unique<Services>(bar);
+        services->persistHistory(cfg.persistNotices);
         services->start(cfg.notificationAccess||notificationProbe);
         snapshot=services->snapshot();
         weather=std::make_unique<Weather>(bar);
@@ -161,29 +182,33 @@ void App::init() {
     SetTimer(bar,tickTimer,1000,nullptr);
     if(exercise)SetTimer(bar,exerciseTimer,150,nullptr);
     if(showSettings)showTool(Tool::settings);
+    if(!initialRoute.empty())openRoute(routeNumber(initialRoute));
 }
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
     if(index){std::lock_guard lock(index->mutex);index->owner=nullptr;}
+    if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
     KillTimer(bar,frameTimer);
     if(displayNotice)UnregisterPowerSettingNotification(displayNotice);
     WTSUnRegisterSessionNotification(bar);
     UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
-    services.reset();weather.reset();widgets.clear();wallpaper.reset();
+    services.reset();weather.reset();thumbs.reset();widgets.clear();wallpaper.reset();
+    art.reset();previousArt.reset();artStream.Reset();previousArtStream.Reset();
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
     KillTimer(bar,saveTimer);
-    if(!safe&&!exercise&&dirtyConfig)cfg.save();
+    if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
     if(preview)DestroyWindow(preview);
     if(dock)DestroyWindow(dock);
     if(reservedWindow)DestroyWindow(reservedWindow);
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
-    for(auto handle:{font,bold,heading,smallFont}) if(handle)DeleteObject(handle);
+    for(auto handle:{font,bold,heading,smallFont,hero,mono}) if(handle)DeleteObject(handle);
     for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
+    ui::releaseResources();
 }
 LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(msg==WM_NCCREATE){
@@ -209,8 +234,18 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         EndPaint(hwnd,&drawing);return 0;
     }
+    case WM_MEASUREITEM:
+        if(l&&w) {
+            auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+            if(item->CtlType==ODT_LISTBOX){item->itemHeight=p(listItemHeight(static_cast<int>(item->CtlID)));return TRUE;}
+        }
+        break;
     case WM_DRAWITEM:
-        if(l){drawButton(*reinterpret_cast<DRAWITEMSTRUCT*>(l),hwnd);return TRUE;}
+        if(l){
+            const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
+            if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);else drawButton(item,hwnd);
+            return TRUE;
+        }
         break;
     case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=reinterpret_cast<HDC>(w);
@@ -223,6 +258,10 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_NCHITTEST:
         if(hwnd==preview)return HTTRANSPARENT;
+        if(hwnd==tool){
+            POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
+            if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
+        }
         break;
     case WM_CONTEXTMENU:
         if(hwnd==bar||hwnd==dock){
@@ -251,20 +290,50 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     }
     case WM_NOTIFY:
+        if(l&&reinterpret_cast<NMHDR*>(l)->code==TTN_GETDISPINFOW){
+            auto info=reinterpret_cast<NMTTDISPINFOW*>(l);
+            const auto text=windowText(reinterpret_cast<HWND>(info->hdr.idFrom));
+            wcsncpy_s(info->szText,text.c_str(),_TRUNCATE);
+            info->lpszText=info->szText;return 0;
+        }
+        if(hwnd==tool&&toolType==Tool::settings&&page==4&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
+            (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
+            auto selectedItem=ListView_GetNextItem(toolList,-1,LVNI_SELECTED);
+            if(selectedItem>=0&&static_cast<size_t>(selectedItem)<galleryDisplayed.size())applyWallpaper(std::wstring(galleryDisplayed[selectedItem]));
+            return 0;
+        }
         if(hwnd==tool&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
             (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
             openResult();return 0;
         }
         break;
+    case slideFinished:if(hwnd==bar)audioChanged(reinterpret_cast<HWND>(l));return 0;
+    case radiosReady:
+        {
+        const bool hadBrightness=radio.brightness>=0;
+        if(async){std::lock_guard lock(async->mutex);radio=async->radio;}
+        if(panel==Panel::control){
+            if(controlPage==ControlPage::overview&&!GetCapture()){
+                if(hadBrightness!=(radio.brightness>=0)){panelWidgets();layoutBar();}
+                else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+            }
+            InvalidateRect(bar,nullptr,FALSE);
+        }
+        return 0;
+        }
+    case WM_THUMBNAILS:
+        if(panel==Panel::wallpaper&&list)InvalidateRect(list,nullptr,FALSE);
+        if(tool&&toolType==Tool::settings&&page==4)refreshGalleryIcons();
+        return 0;
+    case filesReady:
+        if(tool&&toolType==Tool::search)fillResults();
+        return 0;
     case WM_HSCROLL:
         if(hwnd==bar&&l){
             auto ctrl=reinterpret_cast<HWND>(l);
             const int id=GetDlgCtrlID(ctrl);
             if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
-                auto value=SendMessageW(ctrl,TBM_GETPOS,0,0);
-                if(id==detail+31){float level=static_cast<float>(value)/100;bool mute{};defaultVolume(level,mute,&level);}
-                if(id==detail+30&&services&&snapshot.media.seek)
-                    services->transport(4,snapshot.media.start+snapshot.media.length*value/1000);
+                if(id==detail+31||id==detail+30||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
             return 0;
         }
@@ -303,17 +372,21 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;
     case appsReady:if(tool&&toolType!=Tool::settings)fillResults();return 0;
     case restoreMessage:if(hwnd==bar)taskbar(false);return 0;
+    case openSurface:if(hwnd==bar&&w>=1&&w<=routes.size())openRoute(static_cast<unsigned>(w));return 0;
     case WM_QUERYENDSESSION:
         if(hwnd==bar)restoreTaskbar();
         return TRUE;
     case WM_CLOSE:
         if(hwnd==bar){shutdown();DestroyWindow(hwnd);PostQuitMessage(0);return 0;}
-        if(hwnd==tool){DestroyWindow(hwnd);return 0;}
+        if(hwnd==tool){closeTool();return 0;}
         break;
     case WM_DESTROY:
         if(hwnd==tool){
             tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
             if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
+            galleryButtons.clear();
+            KillTimer(bar,toolTimer);KillTimer(bar,gridIconTimer);toolStart=0;toolClosing=false;
+            if(async){std::lock_guard lock(async->mutex);++async->generation;async->pendingQuery.clear();}
         }
         return 0;
     }
@@ -322,7 +395,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
 int App::run() {
     for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass}){
         WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
-        c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+        c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(instance(),MAKEINTRESOURCEW(101));
         if(!RegisterClassW(&c))return 2;
     }
     init();
@@ -331,11 +404,22 @@ int App::run() {
         if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
             if(msg.wParam==VK_ESCAPE){
-                if(inTool)DestroyWindow(tool);else if(panel!=Panel::closed)setPanel(Panel::closed);
+                if(inTool)closeTool();else if(panel!=Panel::closed)setPanel(Panel::closed);
                 continue;
             }
-            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&msg.wParam==VK_DOWN&&toolList){
-                SetFocus(toolList);continue;
+            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&toolList&&
+                (msg.wParam==VK_DOWN||msg.wParam==VK_UP)){
+                HIMC ime=ImmGetContext(find);
+                const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
+                if(ime)ImmReleaseContext(find,ime);
+                if(!composition){
+                    if(toolType==Tool::search&&!results.empty()){
+                        const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
+                        const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
+                        SendMessageW(toolList,LB_SETCURSEL,next,0);
+                    }else if(toolType==Tool::apps)SetFocus(toolList);
+                    continue;
+                }
             }
             if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&msg.wParam==VK_RETURN) {
                 HIMC context=ImmGetContext(find);
@@ -368,6 +452,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         if(existing)PostMessageW(existing,restoreMessage,0,0);
         return restoreTaskbar()?0:3;
     }
+    if(args.size()==2&&args[0]==L"--open"){
+        auto existing=FindWindowW(barClass,nullptr);
+        const auto route=routeNumber(args[1]);
+        if(!route)return 2;
+        if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
+    }
     if(args.size()==1&&args[0]==L"--exit"){
         auto existing=FindWindowW(barClass,nullptr);
         return !existing||PostMessageW(existing,WM_CLOSE,0,0)?0:3;
@@ -396,6 +486,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             if(args[i]==L"--safe-mode")app.safe=true;
             else if(args[i]==L"--keep-taskbar")app.noTaskbar=true;
             else if(args[i]==L"--settings")app.showSettings=true;
+            else if(args[i]==L"--open"&&i+1<args.size())app.initialRoute=args[++i];
+            else if(args[i]==L"--review-assets"&&i+1<args.size())app.reviewAssets=args[++i];
             else if(args[i]==L"--inspect-surfaces")app.inspection=true;
             else if(args[i]==L"--soft-material")app.softMaterial=true;
             else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
@@ -405,6 +497,16 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
         }
         app.cfg=Config::load(app.safe);
+        if(!app.reviewAssets.empty()){
+            app.cfg.gallery.clear();app.cfg.video.clear();app.cfg.image.clear();
+            app.cfg.notificationAccess=false;app.cfg.persistNotices=false;app.noTaskbar=true;
+            std::error_code error;
+            for(const auto& file:fs::directory_iterator(app.reviewAssets,error)){
+                if(file.is_regular_file(error)&&!error&&(isVideo(file.path().wstring())||equal(file.path().extension().wstring(),L".png")))
+                    app.cfg.gallery.push_back(file.path().wstring());
+                if(app.cfg.gallery.size()==12)break;
+            }
+        }
         if(app.softMaterial)app.cfg.glass=false;
         if(!app.testCity.empty()){app.cfg.city=app.testCity;app.cfg.weatherBar=true;}
         int result=app.run();

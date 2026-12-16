@@ -1,8 +1,9 @@
-param([ValidateSet('Taskbar','Video')][string]$Case)
+param([ValidateSet('Taskbar','Video')][string]$Case, [string]$BinaryDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$app = Join-Path $root 'work\vs2022\Release\DesktopExtension.exe'
-$fixture = Join-Path $root 'work\vs2022\Release\WindowScenario.exe'
+if (!$BinaryDirectory) { $BinaryDirectory = Join-Path $root 'work\vs2022\Release' }
+$app = Join-Path $BinaryDirectory 'DesktopExtension.exe'
+$fixture = Join-Path $BinaryDirectory 'WindowScenario.exe'
 $video = Join-Path $root 'work\m0-h264-1080p30.mp4'
 $log = Join-Path $env:LOCALAPPDATA 'DesktopExtension\diagnostics.log'
 $dest = Join-Path $root 'work\smoke'

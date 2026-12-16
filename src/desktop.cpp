@@ -224,7 +224,22 @@ bool Wallpaper::open(const std::wstring& path, RECT monitor) {
     return true;
 }
 void Wallpaper::close() {
-    if (frames_) log(L"Wallpaper submitted frames=" + std::to_wstring(frames_));
+    if (frames_) {
+        std::wstring result=L"Wallpaper submitted frames="+std::to_wstring(frames_);
+        ComPtr<IMFMediaEngineEx> statistics;
+        if(engine_&&SUCCEEDED(engine_.As(&statistics))){
+            for(auto [key,label]:{std::pair{MF_MEDIA_ENGINE_STATISTIC_FRAMES_RENDERED,L", engine rendered="},
+                                 std::pair{MF_MEDIA_ENGINE_STATISTIC_FRAMES_DROPPED,L", engine dropped="}}){
+                PROPVARIANT data{};
+                if(SUCCEEDED(statistics->GetStatistics(key,&data))){
+                    if(data.vt==VT_UI4)result+=label+std::to_wstring(data.ulVal);
+                    if(data.vt==VT_UI8)result+=label+std::to_wstring(data.uhVal.QuadPart);
+                }
+                PropVariantClear(&data);
+            }
+        }
+        log(result);
+    }
     if (engine_) { engine_->Shutdown(); engine_.Reset(); }
     swap_.Reset(); manager_.Reset(); device_.Reset();
     if (child_ && IsWindow(child_)) DestroyWindow(child_);

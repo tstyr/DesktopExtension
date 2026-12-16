@@ -5,12 +5,13 @@
 
 namespace dx {
 struct Config {
-    bool notificationAccess{}, glass{true}, light{}, dockAlways{}, hideTaskbar{true}, saver{}, reserveTop{true};
+    bool notificationAccess{}, persistNotices{}, glass{true}, light{}, dockAlways{}, hideTaskbar{true}, saver{}, reserveTop{true};
     bool weatherBar{}, clockWidget{}, statsWidget{}, weatherWidget{}, widgetTransparent{};
-    int widgetCorner{1}, widgetOpacity{94};
+    int widgetCorner{1}, widgetOpacity{94}, uiScale{100}, corner{23}, spacing{10}, tint{}, surfaceOpacity{97};
+    std::wstring face{L"Segoe UI"};
     bool showMetrics{true}, showMedia{true}, showNotifications{true}, reduceMotion{};
     std::wstring game, keepPlaying, video, image, city;
-    std::vector<std::wstring> pins, gallery;
+    std::vector<std::wstring> pins, gallery, favorites;
     std::vector<int> modules{1, 2, 3, 9, 4, 5, 6, 7, 8};
     static Config load(bool safe);
     bool save() const;
@@ -20,7 +21,7 @@ struct Config {
 struct Notice {
     unsigned id{};
     long long time{};
-    std::wstring app, title, body;
+    std::wstring app, title, body, source;
 };
 struct NowPlaying {
     std::wstring title, artist, app;
@@ -30,7 +31,9 @@ struct NowPlaying {
 };
 struct ServiceSnapshot {
     NowPlaying media;
+    std::vector<std::wstring> mediaSources;
     std::vector<Notice> notices;
+    size_t unread{};
     std::deque<Notice> recent;
     bool identity{}, mediaReady{}, notificationEnabled{};
     int access{-1};
@@ -45,13 +48,18 @@ public:
     void checkPermission();
     static int probeNotifications();
     void removeNotification(unsigned id);
+    void removeFromHistory(unsigned id,long long time);
+    void persistHistory(bool enabled);
+    void markRead();
+    void selectMedia(const std::wstring& source);
     void transport(int command, long long value = 0);
     ServiceSnapshot snapshot() const;
     struct State;
 private:
     std::shared_ptr<State> state_;
 };
-struct AppItem { std::wstring name, target; };
+enum class AppKind { application,settings,file };
+struct AppItem { std::wstring name, target; AppKind kind{AppKind::application}; };
 std::vector<AppItem> installedApps();
 void launchTarget(const std::wstring& target);
 HICON targetIcon(const std::wstring& target);

@@ -1,6 +1,6 @@
-# DesktopExtension v0.1.0-alpha.1
+# DesktopExtension v0.1.0-alpha.2
 
-Windows 11 x64 向けのネイティブ・デスクトップ拡張です。可変カプセル、重なり検出付き Dock、日本語サイドバー設定を備えます。対応範囲は [要求・検証台帳](docs/requirements.md) を参照してください。
+Windows 11 x64 向けのネイティブ・デスクトップ拡張です。ベクターアイコンの可変カプセル、重なり検出付き Dock、フレームレスの検索・アプリ一覧、日本語のサイドバー設定を備えます。[要求・検証台帳](docs/requirements.md)
 
 ## 起動
 
@@ -8,13 +8,15 @@ Windows 11 x64 向けのネイティブ・デスクトップ拡張です。可�
 
 動画は設定の「壁紙」から選びます。既定では通常作業中と最大化中も再生し、判別できた全画面ゲームで停止します。「全画面で停止する実行ファイル名」にゲームの .exe 名を指定できます。全画面ブラウザー等は、登録した停止条件に該当する場合に停止します。
 
-通知は設定の「通知」で連携を有効にします。Windows が通知アクセスを許可し、取得できる場合に表示します。通知本文は診断ログに出力しません。天気を有効にし、市区町村を設定すると Open-Meteo に地名と予報地点の座標を送信します。
+通知は設定の「通知」で連携を有効にします。Windows が通知アクセスを許可した場合に表示します。永続履歴を別途有効にすると、同じ Windows ユーザーで復号できる形式で保存します。通知本文は診断ログに出力しません。天気を有効にし、市区町村を設定すると Open-Meteo に地名と予報地点の座標を送信します。
 
 標準タスクバーを出したまま試す場合は PowerShell で次を実行します。
 
 ```powershell
 .\DesktopExtension.exe --keep-taskbar --settings
 ```
+
+検索画面を直接開くには DesktopExtension.exe --open search を使います。壁紙ギャラリーではサムネイルを選んで「適用」を押すか、同じサムネイルをもう一度選びます。
 
 ## 復旧
 
@@ -38,14 +40,15 @@ cmake --build --preset release --parallel
 
 cmake --build --preset debug で Debug を生成できます。tests/Smoke.ps1 は対話デスクトップ上でタスクバーと動画の試験を実行します。[試験記録](docs/validation.md)
 
-## MSIX
+## パッケージと署名
 
-packaging/Build-Msix.ps1 は MSIX を生成します。同梱のテスト用 MSIX は未署名です。この検証機では実行可能エントリを含む未署名パッケージの登録が拒否されました。通常の起動にはポータブル ZIP を使用してください。
+配布成果物はポータブル ZIP です。packaging/Build-Msix.ps1 で開発用 MSIX を生成できます。このマシンでは alpha.1 の未署名アプリ登録が 0x80073D2B で拒否されました。alpha.2 の署名済み MSIX の登録と削除は未検証です。
 
 実用配布用の MSIX を作る場合は、配布環境で信頼される署名証明書の Subject を -Publisher に指定して再生成し、SDK の SignTool で SHA-256 署名します。そのパッケージを Add-AppxPackage で検証してください。署名済み版でのインストール・削除試験は未実施です。 [Microsoft の未署名 MSIX ガイド](https://learn.microsoft.com/windows/msix/package/unsigned-package)
 
 ## 記録
 
-- [仕様 v1.0](docs/specification.md) · [要求・検証台帳](docs/requirements.md)
+- [初期仕様 v1.0](docs/specification.md) · [alpha.2 仕様](docs/alpha2-specification.md) · [要求・検証台帳](docs/requirements.md)
+- [変更履歴](CHANGELOG.md) · [alpha.2 実機検証](docs/alpha2-validation.md) · [UI 比較](docs/ui-comparison.md)
 - [環境](docs/environment.md) · [設計](docs/design.md) · [M0 API 検証](docs/m0.md)
-- [受け入れ試験](docs/validation.md) · [性能](docs/performance.md) · [復旧](docs/recovery.md) · [既知の制約](docs/known-issues.md) · [ライセンス](docs/licenses.md)
+- [alpha.1 受け入れ試験](docs/validation.md) · [alpha.2 性能比較](docs/alpha2-performance.md) · [復旧](docs/recovery.md) · [既知の制約](docs/known-issues.md) · [ライセンス](docs/licenses.md)

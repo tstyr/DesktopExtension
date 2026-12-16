@@ -21,80 +21,221 @@ void App::indexApps() {
     }).detach();
 }
 void App::showTool(Tool type) {
-    if (panel!=Panel::closed)setPanel(Panel::closed);
+    if(panel!=Panel::closed)setPanel(Panel::closed);
+    bool fresh=tool==nullptr;
     toolType=type;
-    if(!tool)tool=window(panelClass,type==Tool::settings?L"DesktopExtension 設定":L"DesktopExtension ランチャー",
-        WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN,WS_EX_APPWINDOW,p(780),p(655));
+    if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,
+        WS_EX_APPWINDOW|WS_EX_LAYERED,p(780),p(649));
     if(!tool)return;
-    SetWindowTextW(tool,type==Tool::settings?L"DesktopExtension 設定":type==Tool::search?L"DesktopExtension 検索":L"DesktopExtension アプリ一覧");
-    const int w=p(type==Tool::search?620:780),h=p(type==Tool::search?482:655);
-    SetWindowPos(tool,HWND_TOP,screen.rcWork.left+(width(screen.rcWork)-w)/2,screen.rcWork.top+(height(screen.rcWork)-h)/2,
-        w,h,SWP_SHOWWINDOW);
-    buildTool();
-    SetForegroundWindow(tool);
+    toolClosing=false;latestSearch.clear();gridPage=0;
+    SetWindowTextW(tool,type==Tool::settings?L"DesktopExtension 設定":type==Tool::search?
+        L"DesktopExtension 検索":L"DesktopExtension アプリ一覧");
+    const int w=std::min(p(type==Tool::search?668:780),width(screen.rcWork)-p(24));
+    const int h=std::min(p(type==Tool::search?488:650),height(screen.rcWork)-p(24));
+    const int x=screen.rcWork.left+(width(screen.rcWork)-w)/2;
+    const int y=screen.rcWork.top+(height(screen.rcWork)-h)/(type==Tool::search?3:2);
+    toolFinal={x,y,x+w,y+h}; crop(tool,w,h,p(23));
+    BOOL animations=TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(fresh&&animations&&!cfg.reduceMotion){
+        toolStart=ticks();
+        SetLayeredWindowAttributes(tool,0,40,LWA_ALPHA);
+        SetWindowPos(tool,HWND_TOP,x,y+p(12),w,h,SWP_SHOWWINDOW);
+        SetTimer(bar,toolTimer,10,nullptr);
+    }else{
+        toolStart=0;
+        SetLayeredWindowAttributes(tool,0,255,LWA_ALPHA);
+        SetWindowPos(tool,HWND_TOP,x,y,w,h,SWP_SHOWWINDOW);
+    }
+    buildTool();SetForegroundWindow(tool);
     if(find)SetFocus(find);
+}
+void App::closeTool() {
+    if(!tool||toolClosing)return;
+    BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(toolType==Tool::settings||!animations||cfg.reduceMotion){DestroyWindow(tool);return;}
+    toolClosing=true;toolStart=ticks();
+    SetTimer(bar,toolTimer,10,nullptr);
+}
+void App::animateTool() {
+    if(!tool||!toolStart){KillTimer(bar,toolTimer);return;}
+    const auto age=ticks()-toolStart;
+    const auto amount=ui::ease(static_cast<double>(age)/ui::fadeDuration);
+    const auto opacity=toolClosing?1-amount:amount;
+    SetLayeredWindowAttributes(tool,0,static_cast<BYTE>(opacity*255),LWA_ALPHA);
+    SetWindowPos(tool,nullptr,toolFinal.left,toolFinal.top+static_cast<int>((1-opacity)*p(12)),0,0,
+        SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
+    if(age>=ui::fadeDuration){
+        toolStart=0;KillTimer(bar,toolTimer);
+        if(toolClosing)DestroyWindow(tool);
+    }
 }
 void App::buildTool() {
     if(!tool)return;
     for(auto ctrl:toolChildren)DestroyWindow(ctrl);
+    KillTimer(bar,gridIconTimer);
     toolChildren.clear();find=nullptr;toolList=nullptr;gameEdit=nullptr;ruleEdit=nullptr;cityEdit=nullptr;
     if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
+    galleryButtons.clear();
+    RECT area{};GetClientRect(tool,&area);
+    const int w=MulDiv(width(area),96,static_cast<int>(dpi)),h=MulDiv(height(area),96,static_cast<int>(dpi));
+    toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
     if(toolType==Tool::settings)buildSettings();
     else {
         const bool grid=toolType==Tool::apps;
-        find=child(tool,L"EDIT",L"",setting+90,24,95,grid?710:550,29,WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER);
-        SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"アプリまたは Windows 設定を検索"));
+        const int rowY=grid?60:19;
+        find=child(tool,L"EDIT",L"",setting+90,62,rowY+8,w-126,32,WS_TABSTOP|ES_AUTOHSCROLL);
+        SendMessageW(find,WM_SETFONT,reinterpret_cast<WPARAM>(grid?font:heading),FALSE);
+        SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(grid?L"アプリを検索":L"アプリ・ファイル・設定を検索"));
         toolChildren.push_back(find);
-        toolList=child(tool,WC_LISTVIEWW,L"検索結果",setting+91,24,137,grid?710:550,grid?441:264,
-            WS_TABSTOP|LVS_SINGLESEL|LVS_SHOWSELALWAYS|LVS_SHAREIMAGELISTS|(grid?LVS_ICON:LVS_REPORT|LVS_NOCOLUMNHEADER));
+        const int listY=grid?115:92;
+        if(grid) {
+            toolList=child(tool,WC_LISTVIEWW,L"インストール済みアプリ",setting+91,20,listY,w-40,h-listY-47,
+                WS_TABSTOP|LVS_SINGLESEL|LVS_SHOWSELALWAYS|LVS_SHAREIMAGELISTS|LVS_ICON|LVS_ALIGNTOP|LVS_AUTOARRANGE);
+            ListView_SetExtendedListViewStyle(toolList,LVS_EX_DOUBLEBUFFER);
+            ListView_SetBkColor(toolList,palette().base);
+            ListView_SetTextBkColor(toolList,palette().base);
+            ListView_SetTextColor(toolList,palette().text);
+            ListView_SetIconSpacing(toolList,p(122),p(101));
+            appIcons=ImageList_Create(p(48),p(48),ILC_COLOR32|ILC_MASK,16,16);
+            ListView_SetImageList(toolList,appIcons,LVSIL_NORMAL);
+            toolChildren.push_back(button(tool,L"前へ",setting+96,w-228,h-39,55,28));
+            toolChildren.push_back(button(tool,L"1",setting+97,w-169,h-39,70,28));
+            toolChildren.push_back(button(tool,L"次へ",setting+99,w-95,h-39,58,28));
+            EnableWindow(GetDlgItem(tool,setting+97),FALSE);
+        }else{
+            toolList=child(tool,L"LISTBOX",L"検索結果",setting+91,18,listY,w-36,h-listY-52,
+                WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
+            SetWindowSubclass(toolList,scrollSkin,0,0);
+            SendMessageW(toolList,LB_SETITEMHEIGHT,0,p(52));
+        }
         toolChildren.push_back(toolList);
-        ListView_SetExtendedListViewStyle(toolList,LVS_EX_DOUBLEBUFFER|LVS_EX_FULLROWSELECT);
-        ListView_SetBkColor(toolList,palette().card);ListView_SetTextBkColor(toolList,palette().card);ListView_SetTextColor(toolList,palette().text);
-        if(!grid) {
-            LVCOLUMNW column{};column.mask=LVCF_WIDTH;column.cx=p(522);
-            ListView_InsertColumn(toolList,0,&column);
-        } else ListView_SetIconSpacing(toolList,p(139),p(81));
-        appIcons=ImageList_Create(p(grid?39:21),p(grid?39:21),ILC_COLOR32|ILC_MASK,16,16);
-        ListView_SetImageList(toolList,appIcons,grid?LVSIL_NORMAL:LVSIL_SMALL);
         indexApps();fillResults();
     }
     InvalidateRect(tool,nullptr,TRUE);
 }
+void App::requestFiles(const std::wstring& input) {
+    if(!async)return;
+    bool start=false;
+    {
+        std::lock_guard lock(async->mutex);
+        ++async->generation;
+        async->pendingQuery=toolType==Tool::search&&input.size()>=2?input:std::wstring{};
+        async->files={};
+        filePending=!async->pendingQuery.empty();fileUnavailable=false;
+        if(filePending&&!async->fileRunning){async->fileRunning=true;start=true;}
+    }
+    if(!start)return;
+    std::thread([state=async] {
+        try{
+            winrt::init_apartment();
+            for(;;){
+                std::wstring query;unsigned long long generation{};
+                {
+                    std::lock_guard lock(state->mutex);
+                    if(!state->owner||state->pendingQuery.empty()){state->fileRunning=false;break;}
+                    query=std::exchange(state->pendingQuery,{});generation=state->generation;
+                }
+                auto result=searchFiles(std::move(query));
+                {
+                    std::lock_guard lock(state->mutex);
+                    if(state->owner&&state->generation==generation){
+                        state->files=std::move(result);
+                        state->fileComplete=generation;
+                        PostMessageW(state->owner,filesReady,0,0);
+                    }
+                }
+            }
+            winrt::uninit_apartment();
+        }catch(...){
+            std::lock_guard lock(state->mutex);state->fileRunning=false;state->files.status=E_FAIL;
+            state->fileComplete=state->generation;
+            if(state->owner)PostMessageW(state->owner,filesReady,0,0);
+        }
+    }).detach();
+}
 void App::fillResults() {
     if(!toolList||!index)return;
     std::vector<AppItem> entries;
-    bool ready=false;
-    {std::lock_guard lock(index->mutex);entries=index->apps;ready=index->ready;}
-    const std::array<AppItem,5> settings{
-        AppItem{L"Windows の設定",L"ms-settings:"},AppItem{L"サウンドの設定",L"ms-settings:sound"},
-        AppItem{L"通知の設定",L"ms-settings:notifications"},AppItem{L"Wi-Fi の設定",L"ms-settings:network-wifi"},
-        AppItem{L"ディスプレイの設定",L"ms-settings:display"}};
-    if(ready&&toolType==Tool::search)entries.insert(entries.end(),settings.begin(),settings.end());
-    auto name=windowText(find);
-    auto contains=[&](const std::wstring& text){return name.empty()||FindNLSStringEx(LOCALE_NAME_USER_DEFAULT,
-        FIND_FROMSTART|NORM_IGNORECASE,text.c_str(),static_cast<int>(text.size()),name.c_str(),static_cast<int>(name.size()),
-        nullptr,nullptr,nullptr,0)>=0;};
-    SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
-    ListView_DeleteAllItems(toolList);if(appIcons)ImageList_RemoveAll(appIcons);
+    {std::lock_guard lock(index->mutex);entries=index->apps;indexReady=index->ready;}
+    const bool search=toolType==Tool::search;
+    const auto query=windowText(find);
+    if(query!=latestSearch){latestSearch=query;gridPage=0;requestFiles(query);}
+    const std::array<AppItem,6> settings{
+        AppItem{L"Windows の設定",L"ms-settings:",AppKind::settings},AppItem{L"サウンドの設定",L"ms-settings:sound",AppKind::settings},
+        AppItem{L"通知の設定",L"ms-settings:notifications",AppKind::settings},AppItem{L"Wi-Fi の設定",L"ms-settings:network-wifi",AppKind::settings},
+        AppItem{L"ディスプレイの設定",L"ms-settings:display",AppKind::settings},AppItem{L"Bluetooth の設定",L"ms-settings:bluetooth",AppKind::settings}};
+    const auto contains=[&](const std::wstring& text){
+        return query.empty()||FindNLSStringEx(LOCALE_NAME_USER_DEFAULT,FIND_FROMSTART|NORM_IGNORECASE,text.c_str(),
+            static_cast<int>(text.size()),query.c_str(),static_cast<int>(query.size()),nullptr,nullptr,nullptr,0)>=0;
+    };
     results.clear();
-    for(auto& item:entries){
-        if(!contains(item.name))continue;
-        int next=static_cast<int>(results.size());
-        auto image=icon(item.target);
-        LVITEMW row{};row.iItem=next;row.mask=LVIF_TEXT;row.pszText=item.name.data();
-        if(image&&appIcons){row.mask|=LVIF_IMAGE;row.iImage=ImageList_AddIcon(appIcons,image);}
-        if(ListView_InsertItem(toolList,&row)>=0)results.push_back(std::move(item));
-        if(results.size()>=160)break;
+    if(search&&query.empty()&&!recentApps.empty())results=recentApps;
+    else{
+        for(auto& item:entries){
+            if(contains(item.name))results.push_back(std::move(item));
+            if(search&&results.size()>=(query.empty()?8u:24u))break;
+        }
     }
-    if(!results.empty())ListView_SetItemState(toolList,0,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);
-    SendMessageW(toolList,WM_SETREDRAW,TRUE,0);InvalidateRect(tool,nullptr,TRUE);
-    if(ready)log(L"Launcher index visible results="+std::to_wstring(results.size()));
+    if(search&&!query.empty()){
+        for(auto& item:settings)if(contains(item.name))results.push_back(item);
+        if(async&&query.size()>=2){
+            std::lock_guard lock(async->mutex);
+            filePending=async->fileComplete!=async->generation;
+            fileUnavailable=!filePending&&FAILED(async->files.status);
+            if(!filePending)for(auto& match:async->files.items)results.push_back({match.name,match.path,AppKind::file});
+        }
+    }
+    if(!search){
+        const int available=static_cast<int>(results.size());
+        gridPage=std::clamp(gridPage,0,std::max(0,(available-1)/24));
+        const auto first=static_cast<size_t>(gridPage)*24;
+        const auto last=std::min(first+24,results.size());
+        results=std::vector<AppItem>(results.begin()+first,results.begin()+last);
+        SetDlgItemTextW(tool,setting+97,(std::to_wstring(gridPage+1)+L" / "+std::to_wstring(std::max(1,(available+23)/24))).c_str());
+        EnableWindow(GetDlgItem(tool,setting+96),gridPage>0);
+        EnableWindow(GetDlgItem(tool,setting+99),last<static_cast<size_t>(available));
+    }
+    SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
+    if(search){
+        SendMessageW(toolList,LB_RESETCONTENT,0,0);
+        for(auto& item:results)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(item.name.c_str()));
+        if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,0,0);
+        ShowWindow(toolList,results.empty()?SW_HIDE:SW_SHOWNA);
+    }else{
+        ListView_DeleteAllItems(toolList);if(appIcons)ImageList_RemoveAll(appIcons);
+        const auto initial=LoadIconW(instance(),MAKEINTRESOURCEW(101));
+        for(size_t i=0;i<results.size();++i){
+            auto& item=results[i];
+            LVITEMW row{};row.iItem=static_cast<int>(i);row.mask=LVIF_TEXT|LVIF_IMAGE;row.pszText=item.name.data();
+            row.iImage=appIcons?ImageList_AddIcon(appIcons,initial):-1;
+            ListView_InsertItem(toolList,&row);
+        }
+        ShowScrollBar(toolList,SB_VERT,FALSE);
+        gridImageNext=0;if(!results.empty())SetTimer(bar,gridIconTimer,30,nullptr);
+    }
+    SendMessageW(toolList,WM_SETREDRAW,TRUE,0);InvalidateRect(toolList,nullptr,FALSE);InvalidateRect(tool,nullptr,FALSE);
+}
+void App::loadGridImages() {
+    if(!tool||toolType!=Tool::apps||!appIcons||!toolList||static_cast<size_t>(gridImageNext)>=results.size()){
+        KillTimer(bar,gridIconTimer);return;
+    }
+    const auto at=gridImageNext++;
+    if(auto image=icon(results[at].target)){
+        ImageList_ReplaceIcon(appIcons,at,image);
+        ListView_RedrawItems(toolList,at,at);
+    }
 }
 void App::openResult() {
     if(!toolList)return;
-    const int at=ListView_GetNextItem(toolList,-1,LVNI_SELECTED);
+    const auto at=toolType==Tool::search?SendMessageW(toolList,LB_GETCURSEL,0,0):ListView_GetNextItem(toolList,-1,LVNI_SELECTED);
     if(at<0||static_cast<size_t>(at)>=results.size())return;
-    launchTarget(results[at].target);DestroyWindow(tool);
+    const auto item=results[at];
+    if(item.kind==AppKind::application){
+        std::erase_if(recentApps,[&](const auto& prior){return equal(prior.target,item.target);});
+        recentApps.insert(recentApps.begin(),item);
+        if(recentApps.size()>8)recentApps.pop_back();
+    }
+    launchTarget(item.target);closeTool();
 }
 void App::buildSettings() {
     auto add=[&](const wchar_t* title,int id,int x,int y,int w) {
@@ -106,12 +247,12 @@ void App::buildSettings() {
         toolChildren.push_back(hwnd);return hwnd;
     };
     auto edit=[&](const wchar_t* value,int id,int x,int y,int w) {
-        auto ctrl=child(tool,L"EDIT",value,id,x,y,w,30,WS_TABSTOP|WS_BORDER|ES_AUTOHSCROLL);
+        auto ctrl=child(tool,L"EDIT",value,id,x,y,w,30,WS_TABSTOP|ES_AUTOHSCROLL);
         toolChildren.push_back(ctrl);return ctrl;
     };
-    find=edit(L"",setting+90,16,55,159);
+    find=edit(L"",setting+90,39,56,128);
     SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"設定を検索"));
-    for(size_t i=0;i<pages.size();++i)add(pages[i],nav+static_cast<int>(i),13,96+static_cast<int>(i)*35,165);
+    for(size_t i=0;i<pages.size();++i)add(pages[i],nav+static_cast<int>(i),12,100+static_cast<int>(i)*35,169);
     switch(page){
     case 0:
         label(L"Windows のデスクトップを拡張します。",222,128,500,42);
@@ -119,7 +260,7 @@ void App::buildSettings() {
         add(L"設定をエクスポート",setting+3,222,237,187);add(L"設定をインポート",setting+4,418,237,187);
         add(L"機能と外観を初期化",setting+5,222,290,187);
         break;
-    case 1:
+    case 1:{
         label(L"マテリアル",222,127,410,28);
         add(cfg.glass?L"●   ガラス":L"ガラス",setting+6,222,157,172);
         add(cfg.glass?L"ソフト半透明":L"●   ソフト半透明",setting+7,405,157,172);
@@ -127,13 +268,22 @@ void App::buildSettings() {
         add(cfg.light?L"●   ライト":L"ライト",setting+8,222,246,172);
         add(cfg.light?L"ダーク":L"●   ダーク",setting+9,405,246,172);
         add(cfg.reduceMotion?L"動きの抑制を解除":L"動きを抑制",setting+10,222,313,172);
+        label(L"外観の調整",222,373,460,28);
+        add((L"スケール  "+std::to_wstring(cfg.uiScale)+L"%").c_str(),setting+47,222,408,145);
+        add((L"角丸  "+std::to_wstring(cfg.corner)).c_str(),setting+48,377,408,126);
+        add((L"余白  "+std::to_wstring(cfg.spacing)).c_str(),setting+49,513,408,127);
+        add((L"半透明  "+std::to_wstring(cfg.surfaceOpacity)+L"%").c_str(),setting+50,222,453,145);
+        const std::array<const wchar_t*,4> colors{L"ラベンダー",L"ミント",L"アンバー",L"スレート"};
+        add(colors[cfg.tint],setting+51,377,453,126);
+        add(cfg.face.c_str(),setting+52,222,499,244);
         break;
+    }
     case 2:
         label(L"上端の作業領域",222,127,450,28);
         add(cfg.reserveTop?L"領域の確保を解除":L"領域を確保",setting+11,222,153,190);
         label(L"モジュール",222,212,450,28);
         toolList=child(tool,L"LISTBOX",L"モジュール順",setting+92,222,242,271,218,
-            WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT);toolChildren.push_back(toolList);
+            WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);toolChildren.push_back(toolList);
         for(auto id:cfg.modules)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(modules[id-1]));
         add(L"上へ",setting+12,507,243,128);add(L"下へ",setting+13,507,285,128);
         add(L"選択項目を非表示",setting+14,507,327,161);add(L"非表示項目を追加",setting+15,507,369,161);
@@ -148,18 +298,16 @@ void App::buildSettings() {
         label(cfg.saver?L"省電力モードを使用中":L"通常作業中・最大化中も再生し、全画面ゲームでは停止します。",222,110,462,45);
         add(L"壁紙を追加",setting+18,222,151,137);add(L"動画を終了",setting+19,365,151,125);
         add(cfg.saver?L"既定の動画再生":L"省電力モードに変更",setting+20,497,151,185);
-        toolList=child(tool,L"LISTBOX",L"壁紙ギャラリー",setting+93,222,202,461,125,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT);
-        toolChildren.push_back(toolList);
-        for(auto& path:cfg.gallery){
-            auto title=(isVideo(path)?L"動画    ":L"画像    ")+filename(path);
-            SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(title.c_str()));
-        }
-        label(L"全画面で停止する実行ファイル名",222,348,462,28);
-        gameEdit=edit(cfg.game.c_str(),setting+94,222,377,265);
-        label(L"全画面でも再生を続ける実行ファイル名",222,414,462,28);
-        ruleEdit=edit(cfg.keepPlaying.c_str(),setting+95,222,442,265);
-        add(L"ルールを保存",setting+21,505,440,163);
-        label(status.c_str(),222,502,461,56);
+        galleryGrid();
+        add(L"前のページ",setting+53,222,429,107);add(L"次のページ",setting+54,337,429,107);
+        add(L"お気に入り",setting+55,453,429,105);
+        add(L"適用",setting+56,567,429,98);
+        label(L"全画面で停止する実行ファイル名",222,472,462,28);
+        gameEdit=edit(cfg.game.c_str(),setting+94,222,501,265);
+        label(L"全画面でも再生を続ける実行ファイル名",222,537,462,28);
+        ruleEdit=edit(cfg.keepPlaying.c_str(),setting+95,222,567,265);
+        add(L"ルールを保存",setting+21,505,565,163);
+
         break;
     case 5:
         add(cfg.clockWidget?L"日付・時計を非表示":L"日付・時計を表示",setting+32,222,125,184);
@@ -181,7 +329,8 @@ void App::buildSettings() {
         add(cfg.notificationAccess?L"通知連携を無効にする":L"通知連携を有効にする",setting+23,222,176,190);
         add(L"Windows の通知設定",setting+24,222,219,190);
         add(cfg.showNotifications?L"バーの通知を非表示":L"バーの通知を表示",setting+31,222,262,190);
-        label(L"標準バナーは Windows の通知設定からアプリごとに変更できます。",222,319,462,65);
+        add(cfg.persistNotices?L"永続履歴をオフにする":L"永続履歴を有効にする",setting+46,222,310,202);
+        label(L"履歴はこの Windows ユーザーで暗号化されます。\r\n標準バナーは Windows の通知設定で変更できます。",222,371,462,77);
         break;
     case 8:
         label(L"市区町村（Open-Meteo で地名を検索）",222,124,460,28);
@@ -213,12 +362,23 @@ void App::buildSettings() {
         label(L"緊急復旧    Ctrl + Alt + Shift + F12",222,345,461,48);
         break;
     case 13:
-        label(L"DesktopExtension  v0.1.0-alpha.1\r\nWindows 11 x64",222,129,461,75);
+        label(L"DesktopExtension  v0.1.0-alpha.2\r\nWindows 11 x64",222,129,461,75);
         break;
     }
 }
 void App::settingsCommand(int id,int event) {
     if(id==90&&event==EN_CHANGE){SetTimer(bar,searchTimer,125,nullptr);return;}
+    if(id==98&&event==BN_CLICKED){closeTool();return;}
+    if(id>=100&&id<106&&event==BN_CLICKED&&toolType==Tool::settings&&page==4){
+        const int at=id-100;
+        if(static_cast<size_t>(at)<galleryDisplayed.size()){
+            if(galleryChoice==at)applyWallpaper(std::wstring(galleryDisplayed[at]));
+            else {galleryChoice=at;refreshGalleryIcons();}
+        }
+        return;
+    }
+    if(toolType==Tool::apps&&event==BN_CLICKED&&(id==96||id==99)){gridPage+=id==96?-1:1;fillResults();return;}
+    if(id==91&&event==LBN_DBLCLK&&toolType==Tool::search){openResult();return;}
     if(id==93&&event==LBN_DBLCLK&&toolList){
         auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
         if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
@@ -301,26 +461,111 @@ void App::settingsCommand(int id,int event) {
     case 43:cfg.weatherBar=!cfg.weatherBar;changed=true;break;
     case 44:launchTarget(L"https://open-meteo.com/");return;
     case 45:launchTarget(L"https://open-meteo.com/en/licence");return;
+    case 46:
+        if(cfg.persistNotices&&MessageBoxW(tool,L"保存した通知履歴を削除しますか？",L"永続履歴",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
+        cfg.persistNotices=!cfg.persistNotices;
+        if(services)services->persistHistory(cfg.persistNotices);
+        changed=true;break;
+    case 47:cfg.uiScale=cfg.uiScale>=120?90:cfg.uiScale+10;changed=true;break;
+    case 48:cfg.corner=cfg.corner>=28?16:cfg.corner+3;changed=true;break;
+    case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;changed=true;break;
+    case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
+    case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
+    case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
+    case 55:{
+        auto at=galleryChoice;
+        if(at<0||static_cast<size_t>(at)>=galleryDisplayed.size())return;
+        auto path=galleryDisplayed[at];
+        if(!std::erase(cfg.favorites,path))cfg.favorites.push_back(std::move(path));
+        changed=true;break;
+    }
+    case 56:
+        if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
+            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]));
+        return;
+    case 52:
+        if(cfg.face==L"Segoe UI")cfg.face=L"Yu Gothic UI";
+        else if(cfg.face==L"Yu Gothic UI")cfg.face=L"Meiryo UI";
+        else cfg.face=L"Segoe UI";
+        changed=true;break;
     default:return;
     }
     if(changed){
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
-        if(rebuild)buildTool();
+        if(id==47||id==52){display();showTool(Tool::settings);}
+        else if(rebuild)buildTool();
     }
+}
+void App::galleryGrid() {
+    if(!tool)return;
+    auto ordered=cfg.gallery;
+    const auto favorite=[&](const auto& path){return std::find(cfg.favorites.begin(),cfg.favorites.end(),path)!=cfg.favorites.end();};
+    std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){return favorite(a)>favorite(b);});
+    galleryPage=std::clamp(galleryPage,0,std::max(0,(static_cast<int>(ordered.size())-1)/6));
+    const auto first=static_cast<size_t>(galleryPage)*6;
+    const auto last=std::min(first+6,ordered.size());
+    galleryDisplayed.assign(ordered.begin()+first,ordered.begin()+last);
+    if(galleryChoice<0||static_cast<size_t>(galleryChoice)>=galleryDisplayed.size()){
+        galleryChoice=-1;
+        for(size_t i=0;i<galleryDisplayed.size();++i){
+            if(cfg.video==galleryDisplayed[i]||cfg.image==galleryDisplayed[i]){galleryChoice=static_cast<int>(i);break;}
+        }
+    }
+    for(size_t i=0;i<galleryDisplayed.size();++i){
+        const auto& path=galleryDisplayed[i];
+        auto name=filename(path);
+        if(favorite(path))name=L"★ "+name;
+        auto card=button(tool,name.c_str(),setting+100+static_cast<int>(i),
+            222+static_cast<int>(i%3)*150,201+static_cast<int>(i/3)*108,142,102);
+        toolChildren.push_back(card);galleryButtons.push_back(card);
+        if(thumbs)thumbs->request(path);
+    }
+}
+void App::refreshGalleryIcons() {
+    for(auto card:galleryButtons)InvalidateRect(card,nullptr,FALSE);
 }
 void App::drawTool(HDC dc,RECT rect) {
     const auto& c=palette();
-    fill(dc,rect,c.base);
+    ui::fill(dc,rect,c.base);
     if(toolType!=Tool::settings){
-        drawText(dc,toolType==Tool::search?L"アプリ検索":L"アプリ一覧",{p(24),p(22),rect.right-p(24),p(73)},heading,c.text,DT_SINGLELINE|DT_VCENTER);
-        if(results.empty())drawText(dc,L"アプリが見つからないか、一覧を読み込み中です。",{p(24),rect.bottom-p(25),rect.right-p(24),rect.bottom},smallFont,c.quiet,DT_SINGLELINE);
+        const bool grid=toolType==Tool::apps;
+        const int fieldTop=p(grid?58:13);
+        if(grid)surfaceText(dc,L"アプリ一覧",{p(25),p(14),rect.right-p(60),p(55)},hero,c.text);
+        ui::card(dc,{p(18),fieldTop,rect.right-p(grid?20:56),fieldTop+p(51)},p(14),c.card,c.line);
+        ui::icon(dc,Glyph::search,symbolAt(p(32),fieldTop+p(15),p(21)),c.accent);
+        if(!grid){
+            auto headingText=latestSearch.empty()?(recentApps.empty()?L"アプリケーション":L"最近使ったアプリ"):L"検索結果";
+            surfaceText(dc,headingText,{p(23),p(69),rect.right-p(21),p(90)},smallFont,c.quiet);
+        }
+        if(results.empty()){
+            const int y=height(rect)/2-p(40);
+            ui::icon(dc,grid?Glyph::apps:Glyph::search,symbolAt((width(rect)-p(38))/2,y,p(38)),c.accent);
+            const auto empty=!indexReady||filePending?L"検索しています…":L"一致する項目がありません";
+            ui::label(dc,empty,{p(24),y+p(49),rect.right-p(24),y+p(78)},bold,c.text,DT_VCENTER|DT_SINGLELINE|DT_CENTER);
+        }
+        ui::fill(dc,{p(20),rect.bottom-p(42),rect.right-p(20),rect.bottom-p(41)},c.line);
+        surfaceText(dc,fileUnavailable&&toolType==Tool::search?L"Windows のファイル索引を利用できません":L"↑ ↓  選択     Enter  開く     Esc  閉じる",
+            {p(23),rect.bottom-p(36),rect.right-p(24),rect.bottom-p(10)},smallFont,c.quiet);
+        ui::card(dc,rect,p(23),CLR_INVALID,c.line);
         return;
     }
-    fill(dc,{0,0,p(188),rect.bottom},c.sidebar);
-    fill(dc,{p(188),0,p(189),rect.bottom},c.line);
-    drawText(dc,L"設定",{p(19),p(15),p(168),p(44)},bold,c.accent,DT_VCENTER|DT_SINGLELINE);
-    drawText(dc,pages[page],{p(222),p(25),rect.right-p(22),p(79)},heading,c.text,DT_VCENTER|DT_SINGLELINE);
-    fill(dc,{p(222),p(88),rect.right-p(31),p(89)},c.line);
+    ui::fill(dc,{0,0,p(192),rect.bottom},c.sidebar);
+    ui::fill(dc,{p(192),p(1),p(193),rect.bottom-p(1)},c.line);
+    auto mark=LoadIconW(instance(),MAKEINTRESOURCEW(101));
+    DrawIconEx(dc,p(17),p(15),mark,p(25),p(25),0,nullptr,DI_NORMAL);
+    surfaceText(dc,L"設定",{p(50),p(9),p(177),p(47)},heading,c.text);
+    ui::card(dc,{p(14),p(52),p(179),p(88)},p(9),c.card,c.line);
+    ui::icon(dc,Glyph::search,symbolAt(p(23),p(62),p(15)),c.quiet);
+    ui::icon(dc,pageGlyphs[page],symbolAt(p(222),p(29),p(29)),c.accent);
+    surfaceText(dc,pages[page],{p(264),p(15),rect.right-p(61),p(69)},hero,c.text);
+    ui::fill(dc,{p(222),p(82),rect.right-p(29),p(83)},c.line);
+    if(page==4&&galleryDisplayed.empty()){
+        ui::card(dc,{p(222),p(202),p(662),p(419)},p(15),c.card,c.line);
+        ui::icon(dc,Glyph::wallpaper,symbolAt(p(425),p(258),p(32)),c.accent);
+        ui::label(dc,L"壁紙を追加するとここに表示されます。",{p(224),p(307),p(660),p(344)},
+            font,c.quiet,DT_CENTER|DT_SINGLELINE|DT_VCENTER);
+    }
+    ui::card(dc,rect,p(23),CLR_INVALID,c.line);
 }

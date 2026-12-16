@@ -10,4 +10,5 @@ Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 - メインプロセスが異常終了したときは、ガードが対象の Explorer ウィンドウを照合して復旧します。ガードも停止した場合は単独の復旧コマンドを実行します。OS の作業領域が残った場合は、復旧とアプリ終了の後にエクスプローラーを再起動するか、サインアウトして戻ってください。
 - 設定破損時はアプリを終了し、DesktopExtension.exe --safe-mode --settings を使います。設定フォルダーに settings.json.bak がある場合は、別の場所へコピーしてから「一般」でインポートします。破損した設定は settings.json.invalid-* として保持します。
 - ポータブル版は、終了、単独復旧、タスクバーの表示確認、展開先の削除の順で取り除けます。設定フォルダーは %LOCALAPPDATA%\DesktopExtension です。壁紙の原本は参照元に残ります。
+- 永続通知履歴を有効にした場合、同じフォルダーに notification-history.dat ができます。設定で永続履歴を無効化すると、そのファイルを削除します。標準通知はこの操作で削除されません。
 - 署名済みパッケージではアプリ内の復旧と終了を先に行い、Windows の「インストールされているアプリ」で削除します。MSIX のデータ仮想化と削除後の復元は未検証です。
