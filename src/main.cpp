@@ -640,7 +640,8 @@ void App::reconnect() {
     log(L"Explorer handles changed");
     restoreTaskbar(); shellHidden=false;
     registered=false; reservedRect={}; reserve();
-    if (cfg.hideTaskbar&&!temporaryTray) taskbar(true);
+    // An exited guard is left to the periodic check, which shows the tray instead of replacing the guard.
+    if (cfg.hideTaskbar&&!temporaryTray&&(!guard||recovery.healthy())) taskbar(true);
     if (wallpaper&&!video.empty()&&(!wallpaper->active()||!wallpaper->reconnect(screen.rcMonitor))) {
         auto path=video; startVideo(path);
     }

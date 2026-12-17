@@ -249,6 +249,9 @@ int runGuard(DWORD pid, ULONGLONG created) {
         CloseHandle(owner);
         return 2;
     }
+    // Windows ends processes from high shutdown levels to low, and they start at 0x280. Below that, the
+    // guard comes after the app and other programs, so a session end one of them cancels should leave it.
+    if (!SetProcessShutdownParameters(0x100, SHUTDOWN_NORETRY)) log(L"Guard shutdown order unchanged");
     SetEvent(ready);
     CloseHandle(ready);
     HANDLE wait[]{owner, pulse};

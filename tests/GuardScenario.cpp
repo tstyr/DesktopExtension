@@ -100,6 +100,9 @@ void checkSessionEnd() {
     hidden = true; pending = false; temporaryTray = false;
     guardExited();
     require(temporaryTray && !hidden, "an exited guard did not show the tray");
+    temporaryTray = false;
+    guardExited();
+    require(temporaryTray, "an exited guard with nothing hidden did not record the shown tray");
     // Hidden again while the query is still unanswered: nothing would guard that tray.
     hidden = true; pending = true; temporaryTray = false;
     guardExited();
