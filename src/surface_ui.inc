@@ -54,7 +54,11 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         InvalidateRect(hwnd,nullptr,FALSE);
         app.clearTip(hwnd);
     }
-    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.clearTip(hwnd);
+    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN){
+        app.clearTip(hwnd);
+        if(GetParent(hwnd)==app.bar)
+            SendMessageW(app.bar,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    }
     if(msg==WM_NCDESTROY){
         app.clearTip(hwnd);
         RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);

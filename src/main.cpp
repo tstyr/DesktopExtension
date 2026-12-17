@@ -661,7 +661,7 @@ void App::mainCommand(int id) {
     case 2: launchTarget(L"shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"); break;
     default:{
         const auto selected=modulePanels[id-1];
-        setPanel(selected==requestedPanel?Panel::closed:selected,id);
+        setPanel(id==selectedModule?Panel::closed:selected,id);
         break;
     }
     }

@@ -176,7 +176,7 @@ int checkDropdown(const std::wstring& path) {
         bool faded=false,cropped=false;
         const bool settled=waitFor([&]{
             RECT bounds{},clip{};
-            if(!IsWindowVisible(detail)||!IsWindowVisible(GetDlgItem(detail,control))||!GetWindowRect(detail,&bounds))return false;
+            if(!IsWindowVisible(detail)||(control&&!IsWindowVisible(GetDlgItem(detail,control)))||!GetWindowRect(detail,&bounds))return false;
             BYTE opacity{};
             DWORD key{},flags{};
             if(!GetLayeredWindowAttributes(detail,&key,&opacity,&flags)||!(flags&LWA_ALPHA))return false;
@@ -197,7 +197,17 @@ int checkDropdown(const std::wstring& path) {
     result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");
     const bool escape=reverse&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
     result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");
-    return escape?0:11;
+    const bool monitor=escape&&click(4)&&opened(0);
+    // CPU/RAM and Clock share the monitor pane, but each has its own selection.
+    const auto clock=GetDlgItem(bar,5);
+    DWORD_PTR handled{};
+    const bool switchMonitor=monitor&&SendMessageTimeoutW(bar,WM_COMMAND,MAKEWPARAM(5,BN_CLICKED),
+        reinterpret_cast<LPARAM>(clock),SMTO_ABORTIFHUNG,1000,&handled)&&opened(0);
+    const bool closeMonitor=switchMonitor&&click(5)&&waitFor([&]{return !IsWindowVisible(detail);});
+    const bool reopenControl=closeMonitor&&click(7)&&opened(113);
+    result<<L"Switch CPU/RAM to Clock, close with Clock, and open Control Center: "
+          <<(reopenControl?L"PASS\n":L"FAIL\n");
+    return reopenControl?0:11;
 }
 struct SurfaceLocation {
     const wchar_t* className;

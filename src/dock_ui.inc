@@ -403,8 +403,9 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     }
     if(onBar&&id>=1&&id<=9){
         const bool open=id==selectedModule;
-        if(open||pressed||focused||isHover)
-            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed||focused?c.hover:c.raised,open?c.accent:focused?c.focus:CLR_INVALID);
+        const bool focusVisible=focused&&!(SendMessageW(bar,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);
+        if(open||pressed||focusVisible||isHover)
+            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed||focusVisible?c.hover:c.raised,open?c.accent:focusVisible?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
             if(id==3&&art)drawArtwork(dc,symbolAt(p(5),p(5),p(22)));
