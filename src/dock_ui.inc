@@ -1,7 +1,5 @@
 namespace {
 constexpr int dockPreviewDelay=280;
-constexpr int dockLabelHeight=29;
-constexpr int dockLabelRadius=11;
 
 std::wstring dockAppName(const std::wstring& path) {
     ComPtr<IPropertyStore> properties;
@@ -99,7 +97,8 @@ void App::refreshWindows() {
     policy();
     refreshDockVisibility();
     if(!sameSlots)updateDockHover();
-    else if(preview&&IsWindowVisible(preview)&&previewSource!=dockPreviewSource())showDockPreview();
+    else if((IsWindowVisible(preview)||IsWindowVisible(dockTip.window))&&previewSource!=dockPreviewSource())
+        showDockPreview();
 }
 void App::layoutDock() {
     if(!dock)return;
@@ -213,6 +212,7 @@ void App::contextDock(int at) {
 void App::closePreview() {
     dockPreviewDue=0;
     if(bar)KillTimer(bar,dockPreviewTimer);
+    hideTip(dockTip);
     if(preview&&IsWindowVisible(preview))ShowWindow(preview,SW_HIDE);
     if(thumbnail){DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;}
     previewSource=nullptr;
@@ -232,23 +232,24 @@ void App::showDockPreview() {
     if(!GetWindowRect(dockChildren[dockHover],&anchor))return;
     const auto source=dockPreviewSource();
     closePreview();
-    if(!preview)preview=window(previewClass,L"Dock プレビュー",WS_POPUP,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST);
-    if(!preview)return;
-
+    if(source&&!preview)preview=window(previewClass,L"Dock プレビュー",WS_POPUP,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST);
     previewSource=source;
-    previewTitle=windowText(dockChildren[dockHover]);
-    const int screenWidth=width(screen.rcMonitor);
-    const int imageWidth=std::min(p(244),screenWidth),imageHeight=p(116);
-    if(source&&SUCCEEDED(DwmRegisterThumbnail(preview,source,&thumbnail))){
+    dockTip.text=windowText(dockChildren[dockHover]);
+    const int availableWidth=width(screen.rcMonitor)-2*p(9);
+    const int w=std::min(p(244),availableWidth),imageHeight=p(116),h=imageHeight+p(10);
+    const int centerX=anchor.left+width(anchor)/2;
+    RECT capture{};
+    if(source&&preview&&w>0&&SUCCEEDED(DwmRegisterThumbnail(preview,source,&thumbnail))){
         SIZE natural{};
         if(SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail,&natural))&&natural.cx>0&&natural.cy>0){
-            const auto ratio=std::min(static_cast<double>(std::max(1,imageWidth-p(12)))/natural.cx,
+            const auto ratio=std::min(static_cast<double>(std::max(1,w-p(12)))/natural.cx,
                 static_cast<double>(imageHeight)/natural.cy);
             const int iw=std::max(1,static_cast<int>(natural.cx*ratio)),ih=std::max(1,static_cast<int>(natural.cy*ratio));
-            const int left=(imageWidth-iw)/2,top=p(5)+(imageHeight-ih)/2;
+            const int left=(w-iw)/2,top=p(5)+(imageHeight-ih)/2;
+            capture={left,top,left+iw,top+ih};
             DWM_THUMBNAIL_PROPERTIES props{};
             props.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY;
-            props.fVisible=TRUE;props.opacity=255;props.rcDestination={left,top,left+iw,top+ih};
+            props.fVisible=TRUE;props.opacity=255;props.rcDestination=capture;
             if(FAILED(DwmUpdateThumbnailProperties(thumbnail,&props))){
                 DwmUnregisterThumbnail(thumbnail);
                 thumbnail=nullptr;
@@ -258,15 +259,19 @@ void App::showDockPreview() {
             thumbnail=nullptr;
         }
     }
-    const int labelWidth=std::clamp(ui::textWidth(previewTitle,smallFont)+p(24),p(56),p(290));
-    const int w=thumbnail?imageWidth:std::min(labelWidth,screenWidth);
-    const int h=p(dockLabelHeight)+(thumbnail?imageHeight+p(10):0);
-    const int x=std::clamp(static_cast<int>(anchor.left+anchor.right-w)/2,
-        static_cast<int>(screen.rcMonitor.left),static_cast<int>(screen.rcMonitor.right)-w);
-    const int y=static_cast<int>(anchor.top)-h-p(13);
-    crop(preview,w,h,p(dockLabelRadius));
+    if(!thumbnail){
+        placeTip(dockTip,centerX,anchor.top-p(tooltipHeight)-p(13),availableWidth);
+        return;
+    }
+    const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+p(9),
+        static_cast<int>(screen.rcMonitor.right)-w-p(9));
+    const int y=anchor.top-h-p(13);
+    crop(preview,w,h,p(11));
     SetWindowPos(preview,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(preview,nullptr,FALSE);
+    // The compositor draws the thumbnail above the host's paint surface.
+    const int labelY=y+std::max(p(5),static_cast<int>(capture.bottom)-p(5)-p(tooltipHeight));
+    placeTip(dockTip,x+w/2,labelY,w-p(16));
 }
 void App::drawDock(HDC dc,RECT rect) {
     fill(dc,rect,dockGlass?paintKey:palette().base);
