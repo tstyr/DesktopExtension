@@ -3,6 +3,7 @@
 #include "recovery.h"
 #include "data_profile.h"
 #include "services.h"
+#include "notice_view.h"
 #include "weather.h"
 #include "widget.h"
 #include "design.h"
@@ -224,6 +225,7 @@ private:
     RadioStatus radio;
     std::vector<AudioStream> audio;
     std::vector<Notice> visibleNotices;
+    NoticeMode shownNoticeMode{};
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
     bool filePending{},fileUnavailable{},indexReady{},toolClosing{};
@@ -387,7 +389,7 @@ private:
     bool overDropdown(POINT position) const;
     int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar||panel==Panel::weather?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
-    void panelWidgets();
+    void panelWidgets(bool refresh=false);
     void mainCommand(int id);
     void panelCommand(int id,int event);
     void drawBar(HDC dc,RECT rect);
@@ -585,7 +587,7 @@ void App::display() {
     for (auto& item:barItems) if(item.button) SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
     for (HWND ctrl:dockChildren) SendMessageW(ctrl,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
     if (tool) buildTool();
-    if (panel!=Panel::closed) panelWidgets();
+    if (panel!=Panel::closed) panelWidgets(true);
     for (auto handle:oldFonts) if(handle) DeleteObject(handle);
     MONITORINFOEXW mi{}; mi.cbSize=sizeof(mi); GetMonitorInfoW(monitor,&mi);
     DEVMODEW mode{}; mode.dmSize=sizeof(mode); EnumDisplaySettingsW(mi.szDevice,ENUM_CURRENT_SETTINGS,&mode);

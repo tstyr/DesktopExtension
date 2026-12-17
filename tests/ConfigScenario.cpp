@@ -1,5 +1,6 @@
 #include "../src/services.h"
 #include "../src/data_profile.h"
+#include "../src/history.h"
 
 #include <cstdio>
 #include <fstream>
@@ -44,6 +45,32 @@ void checkConfig(const dx::fs::path& directory) {
     writeFixture(fixture, "{");
     require(!dx::Config::importFrom(fixture, roundTrip), "invalid JSON was accepted");
     require(roundTrip.light && roundTrip.city == legacy.city, "failed import overwrote the current settings");
+}
+
+// In memory only: load, save and eraseFile would reach the real profile.
+void checkHistoryRemoval() {
+    FILETIME clock{};
+    GetSystemTimeAsFileTime(&clock);
+    const auto now = static_cast<long long>((static_cast<ULONGLONG>(clock.dwHighDateTime) << 32) | clock.dwLowDateTime);
+
+    dx::NoticeHistory history;
+    std::vector<dx::NoticeKey> removed;
+    for (unsigned id = 1; id <= 500; ++id) {
+        history.entries.push_back({id, now, L"app", L"title", L"", L""});
+        if (id > 1) removed.emplace_back(id, now);
+    }
+    removed.emplace_back(2u, now);
+    history.remove(removed);
+    require(history.entries.size() == 1 && history.entries.front().id == 1, "batch removal kept or lost the wrong entries");
+    require(history.ignored.size() == 499, "removed notices must be ignored exactly once");
+    require(!history.accept({2, now, L"app", L"title", L"", L""}), "a removed notice was accepted again");
+    require(history.accept({2, now + 1, L"app", L"title", L"", L""}), "a reused id was rejected");
+
+    std::vector<dx::NoticeKey> more;
+    for (unsigned id = 1001; id <= 1600; ++id) more.emplace_back(id, now);
+    history.remove(more);
+    require(history.ignored.size() == 1000 && history.ignored.back() == more.back(),
+        "the ignored list must keep its newest 1000 entries");
 }
 
 std::string readFixture(const dx::fs::path& path) {
@@ -100,7 +127,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         winrt::init_apartment();
         if (profiles) checkProfiles(argv[1]);
-        else checkConfig(argv[1]);
+        else { checkConfig(argv[1]); checkHistoryRemoval(); }
         winrt::uninit_apartment();
     } catch (const winrt::hresult_error& error) {
         std::fprintf(stderr, "ConfigScenario: WinRT error 0x%08lX\n",

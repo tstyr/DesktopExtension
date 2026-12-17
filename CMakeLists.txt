@@ -4,7 +4,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 add_executable(DesktopExtension WIN32
   src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
-  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
+  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/notice_view.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(DesktopExtension PRIVATE /W4 /permissive- /utf-8 /EHsc)
@@ -38,6 +38,14 @@ if(BUILD_TESTING)
   set_property(TARGET CapsuleMotionScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_test(NAME capsule-motion COMMAND CapsuleMotionScenario)
   set_tests_properties(capsule-motion PROPERTIES TIMEOUT 30)
+
+  add_executable(NoticeViewScenario tests/NoticeViewScenario.cpp src/notice_view.cpp)
+  target_compile_features(NoticeViewScenario PRIVATE cxx_std_20)
+  target_compile_definitions(NoticeViewScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(NoticeViewScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET NoticeViewScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_test(NAME notice-view COMMAND NoticeViewScenario)
+  set_tests_properties(notice-view PROPERTIES TIMEOUT 30)
 
   add_executable(DataScenario tests/DataScenario.cpp src/system_data.cpp)
   target_compile_features(DataScenario PRIVATE cxx_std_20)

@@ -17,10 +17,11 @@ bool NoticeHistory::accept(const Notice& notice) const {
     const auto key=std::pair{notice.id,notice.time};
     return notice.time>=oldest()&&std::find(ignored.begin(),ignored.end(),key)==ignored.end();
 }
-void NoticeHistory::remove(unsigned id,long long time) {
-    std::erase_if(entries,[&](const auto& entry){return entry.id==id&&entry.time==time;});
-    const auto key=std::pair{id,time};
-    if(std::find(ignored.begin(),ignored.end(),key)==ignored.end())ignored.push_back(key);
+void NoticeHistory::remove(const std::vector<NoticeKey>& keys) {
+    for(const auto& key:keys){
+        std::erase_if(entries,[&](const auto& entry){return entry.id==key.first&&entry.time==key.second;});
+        if(std::find(ignored.begin(),ignored.end(),key)==ignored.end())ignored.push_back(key);
+    }
     prune();
 }
 void NoticeHistory::prune() {

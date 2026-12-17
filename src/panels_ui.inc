@@ -1,4 +1,22 @@
-void App::panelWidgets() {
+void App::panelWidgets(bool refresh) {
+    const auto rowShown=[&](LRESULT at) {
+        RECT item{},view{};
+        return GetClientRect(list,&view)&&SendMessageW(list,LB_GETITEMRECT,at,reinterpret_cast<LPARAM>(&item))!=LB_ERR&&
+            item.top>=0&&item.top<view.bottom;
+    };
+    // A refresh of the open notification list reads its state before the controls are destroyed.
+    const bool refreshList=refresh&&panel==Panel::notice&&list&&GetDlgCtrlID(list)==detail+40;
+    const int focusId=refresh&&GetParent(GetFocus())==dropdown?GetDlgCtrlID(GetFocus()):0;
+    std::optional<NoticeKey> selected;
+    int top{},selectedRow{-1}; // selectedRow: rows below the top, only while the selection is in view
+    if(refreshList){
+        top=static_cast<int>(SendMessageW(list,LB_GETTOPINDEX,0,0));
+        const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        if(at>=0&&static_cast<size_t>(at)<visibleNotices.size()){
+            selected=NoticeKey{visibleNotices[at].id,visibleNotices[at].time};
+            if(rowShown(at))selectedRow=static_cast<int>(at)-top;
+        }
+    }
     for(auto ctrl:panelChildren)DestroyWindow(ctrl);
     panelChildren.clear();list=nullptr;slider=nullptr;
     const int inset=dropdownInset()?26:0;
@@ -36,17 +54,21 @@ void App::panelWidgets() {
     }
     case Panel::notice:{
         visibleNotices.clear(); noticeIds.clear();
-        if(!snapshot.notificationEnabled||snapshot.access!=1){
+        shownNoticeMode=noticeMode(snapshot);
+        if(shownNoticeMode!=NoticeMode::list){
             add(snapshot.notificationEnabled?L"再接続":L"通知連携を有効にする",4,22,166,221);
             add(L"Windows の通知設定",5,22,214,177);
             add(L"通知アクセスの設定",18,208,214,177);
             break;
         }
-        visibleNotices=history?std::vector<Notice>(snapshot.recent.begin(),snapshot.recent.end()):snapshot.notices;
-        std::stable_sort(visibleNotices.begin(),visibleNotices.end(),[](const auto& a,const auto& b){return a.app<b.app;});
+        visibleNotices=noticeRows(snapshot,history);
         selection(40,18,105,423,214,L"通知の一覧");
         for(const auto& notice:visibleNotices){row(notice.app+L" "+notice.title);noticeIds.push_back(notice.id);}
-        if(!noticeIds.empty())SendMessageW(list,LB_SETCURSEL,0,0);
+        const int at=noticeSelection(visibleNotices,refreshList,selected);
+        SendMessageW(list,LB_SETCURSEL,at,0);
+        // The saved scroll position wins, unless other rows pushed a selection that was in view out of it.
+        SendMessageW(list,LB_SETTOPINDEX,std::min(top,static_cast<int>(visibleNotices.size())-1),0);
+        if(at>=0&&selectedRow>=0&&!rowShown(at))SendMessageW(list,LB_SETTOPINDEX,std::max(0,at-selectedRow),0);
         add(history?L"現在の通知":L"履歴",6,21,329,102);
         EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,329,138),!visibleNotices.empty());
         EnableWindow(add(history?L"履歴を消去":L"表示分を閉じる",24,278,329,147),!visibleNotices.empty());
@@ -107,6 +129,7 @@ void App::panelWidgets() {
         break;
     default:break;
     }
+    if(focusId)if(const auto control=GetDlgItem(dropdown,focusId))SetFocus(control);
 }
 void App::updateMediaControls() {
     const auto& media=snapshot.media;
@@ -179,11 +202,13 @@ void App::panelCommand(int id,int event) {
     if(id==6){history=!history;panelWidgets();layoutDropdown();}
     if((id==7||id==24)&&services&&list){
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        std::vector<NoticeKey> removed;
         for(size_t i=0;i<visibleNotices.size();++i){
             if(id!=24&&static_cast<LRESULT>(i)!=at)continue;
-            if(history)services->removeFromHistory(visibleNotices[i].id,visibleNotices[i].time);
+            if(history)removed.emplace_back(visibleNotices[i].id,visibleNotices[i].time);
             else services->removeNotification(visibleNotices[i].id);
         }
+        if(!removed.empty())services->removeFromHistory(removed);
     }
     if(id==8){
         float volume{};bool mute{};

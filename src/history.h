@@ -8,7 +8,7 @@ struct NoticeHistory {
     bool load();
     bool save() const;
     bool accept(const Notice& notice) const;
-    void remove(unsigned id,long long time);
+    void remove(const std::vector<NoticeKey>& keys);
     void prune();
     static void eraseFile();
 };
