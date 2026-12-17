@@ -71,7 +71,7 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
 enum class ControlPage {overview,output,mixer,network,radio};
-constexpr int controlTrackLeft=24,controlTrackWidth=322;
+constexpr int controlTrackLeft=126,controlTrackWidth=236;
 struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};

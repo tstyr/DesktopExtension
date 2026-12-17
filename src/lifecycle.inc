@@ -325,8 +325,6 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
             }else if(item.CtlType==ODT_LISTBOX){
                 drawList(item,hwnd);
-            }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems){
-                drawGridItem(item);
             }else{
                 auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
                 auto* sample=trace?trace->currentFrame():nullptr;
@@ -334,7 +332,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 bufferedPaint(item.hDC,item.rcItem,[&](HDC output){
                     auto frame=item;
                     frame.hDC=output;
-                    drawButton(frame,hwnd);
+                    if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
+                        drawGridItem(frame);
+                    else drawButton(frame,hwnd);
                 });
                 if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
             }

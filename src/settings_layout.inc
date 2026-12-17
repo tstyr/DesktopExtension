@@ -222,7 +222,7 @@ void App::layoutSettings() {
     if(const auto dc=GetDC(tool)){
         const auto previous=SelectObject(dc,font);
         TEXTMETRICW text{};
-        if(GetTextMetricsW(dc,&text))searchHeight=text.tmHeight+p(2);
+        if(GetTextMetricsW(dc,&text))searchHeight=text.tmHeight;
         SelectObject(dc,previous);
         ReleaseDC(tool,dc);
     }
@@ -363,24 +363,35 @@ LRESULT CALLBACK App::settingLabelSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT
         auto& pane=app.settingsBody;
         const auto& c=app.palette();
         PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);
-        RECT area{};GetClientRect(hwnd,&area);
+        RECT client{};GetClientRect(hwnd,&client);
         POINT origin{};MapWindowPoints(hwnd,pane.window,&origin,1);
         const bool grouped=std::any_of(pane.sections.begin(),pane.sections.end(),[&](const RECT& group){return PtInRect(&group,origin)!=FALSE;});
-        ui::fill(dc,area,grouped?c.card:c.base);
-        area.left+=app.p(5);area.right-=app.p(3);
-        const auto text=windowText(hwnd);
-        const HFONT font=key?app.smallFont:app.font;
-        auto previous=SelectObject(dc,font);
-        RECT measured=area;
-        DrawTextW(dc,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
-        SelectObject(dc,previous);
-        if(height(measured)<=app.p(25))surfaceText(dc,text,area,font,key?c.quiet:c.text);
-        else {
-            area.top+=std::max(0,(height(area)-height(measured))/2);
-            ui::label(dc,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
-        }
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,client,grouped?c.card:c.base);
+            auto area=client;
+            area.left+=app.p(5);area.right-=app.p(3);
+            const auto text=windowText(hwnd);
+            const HFONT font=key?app.smallFont:app.font;
+            auto previous=SelectObject(output,font);
+            RECT measured=area;
+            DrawTextW(output,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+            SelectObject(output,previous);
+            if(height(measured)<=app.p(25))surfaceText(output,text,area,font,key?c.quiet:c.text);
+            else{
+                area.top+=std::max(0,(height(area)-height(measured))/2);
+                ui::label(output,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
+            }
+        });
         EndPaint(hwnd,&ps);
         return 0;
+    }
+    if(msg==WM_SETTEXT&&IsWindowVisible(hwnd)){
+        // The native STATIC normally repaints outside WM_PAINT after setting text.
+        SendMessageW(hwnd,WM_SETREDRAW,FALSE,0);
+        const auto result=DefSubclassProc(hwnd,msg,w,l);
+        SendMessageW(hwnd,WM_SETREDRAW,TRUE,0);
+        InvalidateRect(hwnd,nullptr,FALSE);
+        return result;
     }
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingLabelSkin,key);
     return DefSubclassProc(hwnd,msg,w,l);

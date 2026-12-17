@@ -93,14 +93,16 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         const auto& c=app.palette();
         const auto parent=GetParent(hwnd);
         const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
-        ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
-            parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
-        const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
-        const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
-        const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
-        ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
-        if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
-            ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,area,controlRow||parent==app.settingsBody.window?c.card:
+                parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
+            const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
+            const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
+            const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
+            ui::progress(output,track,value,c,IsWindowEnabled(hwnd));
+            if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
+                ui::card(output,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        });
         EndPaint(hwnd,&ps);return 0;
     }
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
@@ -334,21 +336,21 @@ void App::drawPanelContent(HDC dc,RECT area) {
     if(panel==Panel::control){
         if(controlPage==ControlPage::overview){
             text(L"コントロール",20,45,290,30,heading,c.text);
-            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(221)}),p(13),c.card);
-            ui::card(dc,dropdownContent({p(18),p(228),p(412),p(297)}),p(12),c.card);
-            ui::card(dc,dropdownContent({p(18),p(304),p(412),p(385)}),p(12),c.card);
-            ui::fill(dc,dropdownContent({p(37),p(344),p(392),p(344)+1}),c.line);
-            text(L"音量",49,156,80,28,bold,c.text);
-            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(28),p(162),p(15))),c.quiet);
+            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(196)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(203),p(412),p(247)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(254),p(412),p(335)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(294),p(392),p(294)+1}),c.line);
+            text(L"音量",53,155,36,37,bold,c.text);
+            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(29),p(166),p(16))),c.quiet);
             int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
-            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",301,155,46,27,smallFont,c.quiet);
+            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",91,155,35,37,smallFont,c.quiet);
             if(radio.brightness>=0){
-                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(28),p(238),p(15))),c.quiet);
-                text(L"明るさ",49,232,80,28,bold,c.text);
+                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(217),p(16))),c.quiet);
+                text(L"明るさ",53,206,71,37,bold,c.text);
             }
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(393),p(16))),c.quiet);
-                text(radio.battery,48,388,190,28,smallFont,c.quiet);
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(343),p(16))),c.quiet);
+                text(radio.battery,48,338,190,28,smallFont,c.quiet);
             }
         }else{
             const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":
