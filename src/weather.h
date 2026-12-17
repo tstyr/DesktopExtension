@@ -4,9 +4,26 @@
 #include <optional>
 
 namespace dx {
+enum class WeatherCondition { clear,partlyCloudy,cloudy,rain,snow,storm,fog };
+
+inline std::optional<WeatherCondition> weatherCondition(std::optional<int> code) {
+    if(!code)return {};
+    switch(*code){
+    case 0:case 1:return WeatherCondition::clear;
+    case 2:return WeatherCondition::partlyCloudy;
+    case 3:return WeatherCondition::cloudy;
+    case 45:case 48:return WeatherCondition::fog;
+    case 51:case 53:case 55:case 56:case 57:case 61:case 63:case 65:case 66:case 67:
+    case 80:case 81:case 82:return WeatherCondition::rain;
+    case 71:case 73:case 75:case 77:case 85:case 86:return WeatherCondition::snow;
+    case 95:case 96:case 99:return WeatherCondition::storm;
+    default:return {};
+    }
+}
+
 struct WeatherReading {
     std::optional<int> temperature, code, rain;
-    bool daylight{true};
+    std::optional<bool> daylight;
 };
 struct HourlyWeather {
     std::wstring time;
@@ -17,7 +34,7 @@ struct DailyWeather {
     std::optional<int> high, low, code, rain;
 };
 struct Forecast {
-    std::wstring place, current, updated;
+    std::wstring place, current, updated, condition;
     WeatherReading observation;
     std::vector<HourlyWeather> hours;
     std::vector<DailyWeather> days;

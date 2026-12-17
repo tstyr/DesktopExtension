@@ -11,12 +11,8 @@ void App::updateWidgets() {
 }
 void App::serviceChanged(WPARAM reason) {
     if(reason==4&&weather){
-        const bool hadWeather=!forecast.current.empty();
         forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
-        if(panel==Panel::weather){
-            if(hadWeather!=!forecast.current.empty())layoutDropdown();
-            else InvalidateRect(dropdown,nullptr,FALSE);
-        }
+        if(panel==Panel::weather)layoutDropdown();
         if(tool&&toolType==Tool::settings&&page==8&&GetFocus()!=cityEdit)buildTool();
         return;
     }
@@ -209,6 +205,8 @@ void App::shutdown() {
     WTSUnRegisterSessionNotification(bar);
     UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
     services.reset();weather.reset();thumbs.reset();widgets.clear();wallpaper.reset();
+    weatherArt.reset();weatherChart.reset();
+    if(weatherTemperatureFont){DeleteObject(weatherTemperatureFont);weatherTemperatureFont=nullptr;}
     spectrum.setEnabled(false);
     art.reset();artStream.Reset();
     tracker.stop();closePreview();
@@ -391,6 +389,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             }else contextDock(std::max(0,GetDlgCtrlID(reinterpret_cast<HWND>(w))-dockId));
             return 0;
         }
+        break;
+    case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:
+        if(hwnd==dropdown&&weatherWheel(msg,w,l))return 0;
         break;
     case WM_COMMAND:{
         int id=LOWORD(w),event=HIWORD(w);
@@ -589,6 +590,8 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
+        if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
+            weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
         if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
             POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
             RECT area{};
@@ -603,6 +606,11 @@ int App::run() {
         if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
             tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
+            if(panel==Panel::weather&&(msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd))&&
+                (msg.wParam==VK_LEFT||msg.wParam==VK_RIGHT)){
+                scrollWeatherHours(msg.wParam==VK_LEFT?-1:1);
+                continue;
+            }
             if(msg.wParam==VK_ESCAPE){
                 if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
                 else if(inTool)closeTool();

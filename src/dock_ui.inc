@@ -405,6 +405,15 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     };
     RECT cardBox=r;
     InflateRect(&cardBox,-p(2),-p(2));
+    if(onDropdown&&panel==Panel::weather){
+        if(isHover||pressed||focused)
+            ui::card(dc,cardBox,p(9),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        const bool arrow=id==detail+weatherEarlier||id==detail+weatherLater;
+        const auto text=arrow?(id==detail+weatherEarlier?L"‹":L"›"):caption.c_str();
+        ui::label(dc,text,r,arrow?heading:smallFont,disabled?ui::mix(c.quiet,c.base,.55):c.text,
+            DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        return;
+    }
     if(onDock){
         const auto at=id-dockId;
         const auto scale=at>=0&&static_cast<size_t>(at)<magnification.size()?magnification[at]:0.0;

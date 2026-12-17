@@ -3,17 +3,6 @@ std::wstring weatherValue(std::optional<int> value,const wchar_t* unit) {
     return value?std::to_wstring(*value)+unit:L"—";
 }
 
-std::optional<Glyph> weatherSymbol(std::optional<int> code,bool daylight=true) {
-    if(!code)return {};
-    if(*code<=1)return daylight?Glyph::brightness:Glyph::moon;
-    if(*code==2)return daylight?Glyph::partlyCloudy:Glyph::cloud;
-    if(*code==3)return Glyph::cloud;
-    if(*code<=48)return Glyph::fog;
-    if(*code<=67||(*code>=80&&*code<=82))return Glyph::drizzle;
-    if(*code<=86)return Glyph::snow;
-    return Glyph::storm;
-}
-
 std::wstring_view weatherWeekday(const std::wstring& date) {
     using namespace std::chrono;
     unsigned y{},m{},d{};
@@ -23,114 +12,231 @@ std::wstring_view weatherWeekday(const std::wstring& date) {
     constexpr std::array names{L"日",L"月",L"火",L"水",L"木",L"金",L"土"};
     return names[weekday{sys_days{day}}.c_encoding()];
 }
+
+std::wstring_view weatherDayName(const Forecast& forecast,int day) {
+    if(forecast.updated.compare(0,10,forecast.days.front().date)==0){
+        if(day==0)return L"今日";
+        if(day==1)return L"明日";
+    }
+    return weatherWeekday(forecast.days[day].date);
+}
+
+std::wstring_view weatherMessage(const Forecast& forecast,const std::wstring& city) {
+    if(city.empty())return L"天気の設定から市区町村を選んでください。";
+    return forecast.busy?L"予報を取得しています…":L"予報を取得できませんでした。";
+}
+}
+
+int App::weatherY(int position,int panelHeight) const {
+    constexpr int top=130,bottom=411,span=bottom-top;
+    if(position<=top)return p(position);
+    const int available=std::clamp(panelHeight-p(weatherPanelHeight-span),1,p(span));
+    return p(top)+MulDiv(position-top,available,span);
+}
+
+RECT App::weatherHours(RECT area) const {
+    return {p(weatherPanelInset),weatherY(151,height(area)),area.right-p(weatherPanelInset),weatherY(249,height(area))};
+}
+
+int App::weatherHourCount(RECT area) const {
+    if(forecast.current.empty())return 0;
+    const int fitted=std::max(1,(width(weatherHours(area))-2*p(7))/p(69));
+    return std::min(fitted,static_cast<int>(forecast.hours.size())+1);
+}
+
+void App::layoutWeatherHours(RECT area) {
+    const int count=weatherHourCount(area);
+    const int limit=count?static_cast<int>(forecast.hours.size())+1-count:0;
+    weatherHourOffset=std::clamp(weatherHourOffset,0,limit);
+    const auto earlier=GetDlgItem(dropdown,detail+weatherEarlier);
+    const auto later=GetDlgItem(dropdown,detail+weatherLater);
+    const int right=area.right-p(weatherPanelInset);
+    const int top=weatherY(126,height(area));
+    for(const auto& [button,x]:{std::pair{earlier,right-p(56)},std::pair{later,right-p(28)}}){
+        SetWindowPos(button,nullptr,x,top,0,0,SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
+        ShowWindow(button,limit?SW_SHOWNA:SW_HIDE);
+    }
+    const bool earlierEnabled=weatherHourOffset>0,laterEnabled=weatherHourOffset<limit;
+    if(GetFocus()==earlier&&!earlierEnabled&&laterEnabled){EnableWindow(later,TRUE);SetFocus(later);}
+    if(GetFocus()==later&&!laterEnabled&&earlierEnabled){EnableWindow(earlier,TRUE);SetFocus(earlier);}
+    EnableWindow(earlier,earlierEnabled);
+    EnableWindow(later,laterEnabled);
+}
+
+void App::scrollWeatherHours(int step) {
+    if(panel!=Panel::weather||requestedPanel!=Panel::weather||!IsWindowVisible(dropdown))return;
+    RECT area{};GetClientRect(dropdown,&area);
+    const int count=weatherHourCount(area);
+    if(!count)return;
+    const int next=std::clamp(weatherHourOffset+step,0,static_cast<int>(forecast.hours.size())+1-count);
+    if(next==weatherHourOffset)return;
+    weatherHourOffset=next;
+    layoutWeatherHours(area);
+    describeWeather();
+    const auto row=weatherHours(area);
+    InvalidateRect(dropdown,&row,FALSE);
+}
+
+bool App::weatherWheel(UINT message,WPARAM value,LPARAM position) {
+    if(panel!=Panel::weather||requestedPanel!=Panel::weather||!IsWindowVisible(dropdown))return false;
+    RECT area{};GetClientRect(dropdown,&area);
+    const auto row=weatherHours(area);
+    POINT cursor{GET_X_LPARAM(position),GET_Y_LPARAM(position)};
+    if(!ScreenToClient(dropdown,&cursor)||!PtInRect(&row,cursor)||weatherHourCount(area)==0)return false;
+    weatherWheelRemainder+=(message==WM_MOUSEWHEEL?-1:1)*GET_WHEEL_DELTA_WPARAM(value);
+    const int step=weatherWheelRemainder/WHEEL_DELTA;
+    weatherWheelRemainder%=WHEEL_DELTA;
+    if(step)scrollWeatherHours(step);
+    return true;
+}
+
+void App::describeWeather() {
+    constexpr DWORD clientObject=static_cast<DWORD>(OBJID_CLIENT);
+    if(panel!=Panel::weather){
+        if(weatherAccessibility){
+            const MSAAPROPID properties[]{PROPID_ACC_NAME,PROPID_ACC_DESCRIPTION};
+            weatherAccessibility->ClearHwndProps(dropdown,clientObject,CHILDID_SELF,properties,2);
+        }
+        return;
+    }
+    if(!weatherAccessibility&&FAILED(CoCreateInstance(CLSID_AccPropServices,nullptr,CLSCTX_INPROC_SERVER,
+        IID_PPV_ARGS(&weatherAccessibility))))return;
+    std::wstring description;
+    if(forecast.current.empty())description=weatherMessage(forecast,cfg.city);
+    else {
+        description=forecast.place+L"、現在 "+forecast.current+L"。";
+        RECT area{};GetClientRect(dropdown,&area);
+        const int count=weatherHourCount(area);
+        description+=L"時間別予報。";
+        for(int hour=weatherHourOffset;hour<weatherHourOffset+count;++hour){
+            const auto& reading=hour?forecast.hours[hour-1].reading:forecast.observation;
+            description+=(hour?forecast.hours[hour-1].time:L"現在")+L" "+weatherValue(reading.temperature,L"度")+
+                L"、降水確率 "+weatherValue(reading.rain,L"パーセント")+L"。";
+        }
+        description+=L"週間予報。";
+        for(int day=0;day<static_cast<int>(forecast.days.size());++day){
+            const auto& entry=forecast.days[day];
+            description+=entry.date+L" "+std::wstring(weatherDayName(forecast,day))+L"、最高気温 "+
+                weatherValue(entry.high,L"度")+L"、最低気温 "+weatherValue(entry.low,L"度")+L"、降水確率 "+
+                weatherValue(entry.rain,L"パーセント")+L"。";
+        }
+        description+=(forecast.stale?L"前回 ":L"更新 ")+forecast.updated;
+    }
+    weatherAccessibility->SetHwndPropStr(dropdown,clientObject,CHILDID_SELF,PROPID_ACC_NAME,L"天気");
+    weatherAccessibility->SetHwndPropStr(dropdown,clientObject,CHILDID_SELF,PROPID_ACC_DESCRIPTION,description.c_str());
+    NotifyWinEvent(EVENT_OBJECT_DESCRIPTIONCHANGE,dropdown,OBJID_CLIENT,CHILDID_SELF);
 }
 
 void App::drawWeather(HDC dc,RECT area) {
-    const auto& c=palette();
+    const auto c=palette();
     const bool light=lightTheme();
-    const auto warm=contrast?c.text:light?RGB(163,66,20):RGB(255,171,111);
-    const auto cool=contrast?c.text:light?RGB(24,91,148):RGB(135,201,250);
-    const auto sun=contrast?c.text:light?RGB(150,98,19):RGB(248,196,94);
-    const auto tile=ui::mix(c.card,c.base,light?.56:.42);
-    const auto condition=[&](std::optional<int> code,bool day,RECT icon){
-        const auto symbol=weatherSymbol(code,day);
-        if(!symbol){ui::icon(dc,Glyph::minus,icon,c.quiet);return;}
-        const auto color=(*symbol==Glyph::brightness||*symbol==Glyph::partlyCloudy||*symbol==Glyph::storm)?sun:
-            (*symbol==Glyph::moon||*symbol==Glyph::drizzle||*symbol==Glyph::snow)?cool:c.quiet;
-        ui::icon(dc,*symbol,icon,color);
-    };
-    const int left=p(14),right=area.right-p(14);
-    ui::card(dc,{left,p(14),left+p(40),p(54)},p(12),c.card,c.line);
-    condition(forecast.observation.code,forecast.observation.daylight,symbolAt(left+p(8),p(22),p(24)));
-    surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,{left+p(51),p(12),right,p(44)},heading,c.text);
-    if(forecast.current.empty()){
-        const auto message=cfg.city.empty()?L"天気の設定から市区町村を選んでください。":
-            forecast.busy?L"予報を取得しています…":L"予報を取得できませんでした。";
-        surfaceText(dc,message,{left+p(2),p(58),right-p(2),p(87)},font,c.quiet);
-        return;
-    }
-    surfaceText(dc,forecast.current,{left+p(51),p(42),right,p(62)},smallFont,c.text);
-
-    // Leave room for the footer on a short work area without changing the overall scale of the window.
-    const int dataHeight=std::clamp(height(area)-p(114),1,p(294));
-    const auto y=[&](int position){return p(64)+MulDiv(position-64,dataHeight,294);};
+    const auto warm=contrast?c.text:light?RGB(162,66,27):RGB(255,178,117);
+    const auto cool=contrast?c.text:light?RGB(24,91,145):RGB(140,204,251);
+    const auto precipitation=contrast?c.text:light?RGB(0,109,105):RGB(121,218,205);
+    const auto y=[&](int value){return weatherY(value,height(area));};
     const auto label=[&](std::wstring_view value,int x,int r,int top,int bottom,HFONT face,COLORREF color,UINT align=DT_LEFT){
         ui::label(dc,value,{x,y(top),r,y(bottom)},face,color,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|align);
     };
-    const auto centeredIcon=[&](int x,int top,int size){return symbolAt(x-p(size)/2,y(top),p(size));};
-
-    ui::card(dc,{left,y(67),right,y(186)},p(16),c.card,c.line);
-    label(L"時間別予報",left+p(10),right-p(10),72,97,bold,c.text);
-    const auto hourWidth=right-left-p(14);
-    const auto hourCount=std::min(static_cast<int>(forecast.hours.size())+1,std::clamp(hourWidth/p(49),1,9));
-    ui::icon(dc,Glyph::droplet,symbolAt(right-p(76),y(78),p(12)),cool);
-    label(L"降水確率",right-p(64),right-p(10),74,96,smallFont,c.quiet,DT_RIGHT);
-    for(int i=0;i<hourCount;++i){
-        const int x=left+p(7)+hourWidth*i/hourCount,r=left+p(7)+hourWidth*(i+1)/hourCount;
-        const auto& reading=i?forecast.hours[i-1].reading:forecast.observation;
-        ui::card(dc,{x+p(2),y(101),r-p(2),y(178)},p(10),i?tile:ui::mix(tile,c.accent,.10),i?CLR_INVALID:c.line);
-        label(i?std::wstring_view(forecast.hours[i-1].time):L"現在",x,r,105,122,smallFont,i?c.quiet:c.accent,DT_CENTER);
-        condition(reading.code,reading.daylight,centeredIcon((x+r)/2,123,20));
-        label(weatherValue(reading.temperature,L"°"),x,r,143,163,bold,c.text,DT_CENTER);
-        label(weatherValue(reading.rain,L"%"),x,r,161,176,smallFont,cool,DT_CENTER);
+    const int left=p(weatherPanelInset),right=area.right-p(weatherPanelInset);
+    const int dayCount=static_cast<int>(std::min<size_t>(7,forecast.days.size()));
+    if(forecast.current.empty()){
+        label(L"天気",left,right,16,47,heading,c.text);
+        label(weatherMessage(forecast,cfg.city),left,right,53,89,font,c.quiet);
+        return;
     }
-
-    ui::card(dc,{left,y(195),right,y(358)},p(16),c.card,c.line);
-    label(L"週間予報",left+p(10),right-p(10),200,225,bold,c.text);
-    label(L"最高",right-p(106),right-p(68),202,223,smallFont,warm,DT_CENTER);
-    label(L"最低",right-p(59),right-p(21),202,223,smallFont,cool,DT_CENTER);
-    const auto updated=(forecast.stale?L"前回 ":L"更新 ")+forecast.updated;
-    if(right-left>=p(365))ui::label(dc,updated,{left+p(109),height(area)-p(37),right-p(111),height(area)-p(9)},
-        smallFont,c.quiet,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
-    const auto dayCount=static_cast<int>(forecast.days.size());
-    if(!dayCount){label(L"週間予報を取得できませんでした。",left+p(10),right-p(10),240,265,font,c.quiet);return;}
-
-    const int dayWidth=right-left-p(16);
-    const auto dayLeft=[&](int day){return left+p(8)+dayWidth*day/dayCount;};
-    const auto dayCenter=[&](int day){return (dayLeft(day)+dayLeft(day+1))/2;};
-    const auto isToday=forecast.updated.substr(0,10)==forecast.days.front().date;
-    std::optional<int> minTemperature,maxTemperature;
-    for(int i=0;i<dayCount;++i){
-        const auto& day=forecast.days[i];
-        const int x=dayLeft(i),r=dayLeft(i+1);
-        const auto weekday=isToday&&i==0?L"今日":isToday&&i==1?L"明日":weatherWeekday(day.date);
-        label(weekday,x,r,228,245,smallFont,isToday&&i==0?c.accent:c.text,DT_CENTER);
-        auto date=day.date.substr(5);
-        date[2]=L'/';
-        label(date,x,r,245,260,smallFont,c.quiet,DT_CENTER);
-        condition(day.code,true,centeredIcon(dayCenter(i),260,21));
-        label(weatherValue(day.high,L"°"),x,r,280,299,bold,warm,DT_CENTER);
-        label(weatherValue(day.low,L"°"),x,r,322,341,bold,cool,DT_CENTER);
-        label(weatherValue(day.rain,L"%"),x,r,340,354,smallFont,cool,DT_CENTER);
-        for(const auto reading:{day.high,day.low})if(reading){
-            minTemperature=std::min(minTemperature.value_or(*reading),*reading);
-            maxTemperature=std::max(maxTemperature.value_or(*reading),*reading);
+    if(!weatherArt)weatherArt=std::make_unique<WeatherArt>();
+    const auto current=weatherIcon(forecast.observation.code,forecast.observation.daylight);
+    const bool sunny=current==WeatherIcon::clear||current==WeatherIcon::partlyCloudy;
+    const auto wash=ui::mix(ui::mix(c.base,c.card,.60),ui::mix(sunny?warm:cool,c.accent,.22),light?.10:.13);
+    if(!contrast)ui::card(dc,{left,p(13),right,p(121)},p(23),wash);
+    const int artSize=std::min(p(96),std::max(p(28),(right-left)/3));
+    const int artLeft=right-artSize-p(18);
+    const int textLeft=left+p(15),textRight=artLeft-p(9);
+    label(forecast.place,textLeft,textRight,21,43,font,c.text);
+    label(weatherValue(forecast.observation.temperature,L"°"),textLeft,textRight,43,89,weatherTemperatureFont,c.text);
+    auto details=forecast.condition;
+    const bool hasToday=dayCount&&forecast.updated.compare(0,10,forecast.days.front().date)==0;
+    if(hasToday){
+        const auto& today=forecast.days.front();
+        std::wstring range;
+        if(today.high)range=L"最高 "+weatherValue(today.high,L"°");
+        if(today.low){
+            if(!range.empty())range+=L"　";
+            range+=L"最低 "+weatherValue(today.low,L"°");
+        }
+        if(!range.empty()){
+            const auto combined=details.empty()?range:details+L"　"+range;
+            if(details.empty()||ui::textWidth(combined,smallFont)+p(2)<=textRight-textLeft)details=combined;
         }
     }
-    if(minTemperature&&maxTemperature){
-        const int span=std::max(6,*maxTemperature-*minTemperature+2);
-        const double middle=(*maxTemperature+*minTemperature)/2.0;
-        const auto chartY=[&](int value){return static_cast<float>((y(300)+y(322))/2.0-(value-middle)*(y(322)-y(300))/span);};
-        const auto color=[](COLORREF value){return Gdiplus::Color(GetRValue(value),GetGValue(value),GetBValue(value));};
-        Gdiplus::Graphics graph(dc);
-        graph.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        const auto drawSeries=[&](std::optional<int> DailyWeather::*field,COLORREF tint,bool dashed){
-            Gdiplus::Pen line(color(tint),static_cast<float>(p(2)));
-            if(dashed)line.SetDashStyle(Gdiplus::DashStyleDash);
-            Gdiplus::SolidBrush dot(color(tint)),outline(color(c.card));
-            std::optional<Gdiplus::PointF> previous;
-            const float radius=static_cast<float>(p(2));
-            for(int i=0;i<dayCount;++i){
-                const auto value=forecast.days[i].*field;
-                if(!value){previous.reset();continue;}
-                const Gdiplus::PointF point{static_cast<float>(dayCenter(i)),chartY(*value)};
-                if(previous)graph.DrawLine(&line,*previous,point);
-                graph.FillEllipse(&outline,point.X-radius-1,point.Y-radius-1,2*radius+2,2*radius+2);
-                graph.FillEllipse(&dot,point.X-radius,point.Y-radius,2*radius,2*radius);
-                previous=point;
-            }
-        };
-        drawSeries(&DailyWeather::high,warm,false);
-        drawSeries(&DailyWeather::low,cool,true);
+    label(details,textLeft,textRight,89,110,smallFont,c.quiet);
+    weatherArt->draw(dc,symbolAt(artLeft,p(19)+(p(96)-artSize)/2,artSize),current,c,light,contrast);
+
+    const auto rainLabel=[&](std::optional<int> rain,int x,int r,int top,int bottom){
+        const auto value=weatherValue(rain,L"%");
+        const int textWidth=ui::textWidth(value,smallFont)+p(2);
+        const int glyphSize=std::min(p(11),y(bottom)-y(top));
+        const int groupWidth=glyphSize+p(2)+textWidth;
+        if(!rain||glyphSize<=1||groupWidth>r-x){
+            label(value,x,r,top,bottom,smallFont,rain?precipitation:c.quiet,DT_CENTER);
+            return;
+        }
+        const int start=x+(r-x-groupWidth)/2;
+        ui::icon(dc,Glyph::droplet,symbolAt(start,(y(top)+y(bottom)-glyphSize)/2,glyphSize),precipitation);
+        label(value,start+glyphSize+p(2),start+groupWidth,top,bottom,smallFont,precipitation);
+    };
+    const auto condition=[&](std::optional<int> code,std::optional<bool> day,int x,int top,int size){
+        const int scaled=y(top+size)-y(top);
+        weatherArt->draw(dc,symbolAt(x-scaled/2,y(top),scaled),weatherIcon(code,day),c,light,contrast);
+    };
+
+    const auto row=weatherHours(area);
+    const auto strip=ui::mix(c.base,c.card,.62);
+    if(!contrast)ui::card(dc,row,p(19),strip);
+    const int count=weatherHourCount(area);
+    const int inset=p(7),tileGap=p(1),hourWidth=width(row)-2*inset;
+    label(L"時間別",row.left+inset+tileGap,right-p(58),128,151,bold,c.text);
+    for(int column=0;column<count;++column){
+        const int hour=weatherHourOffset+column;
+        const int x=row.left+inset+hourWidth*column/count,r=row.left+inset+hourWidth*(column+1)/count;
+        const auto& reading=hour?forecast.hours[hour-1].reading:forecast.observation;
+        if(!hour)ui::card(dc,{x+tileGap,y(155),r-tileGap,y(245)},p(17),
+            contrast?c.base:ui::mix(c.raised,c.accent,.13),contrast?c.text:CLR_INVALID);
+        label(hour?std::wstring_view(forecast.hours[hour-1].time):L"現在",x,r,159,178,smallFont,hour?c.quiet:c.text,DT_CENTER);
+        condition(reading.code,reading.daylight,(x+r)/2,178,25);
+        label(weatherValue(reading.temperature,L"°"),x,r,203,222,bold,c.text,DT_CENTER);
+        rainLabel(reading.rain,x,r,222,240);
     }
+
+    const int headingLeft=row.left+inset+tileGap;
+    label(L"週間",headingLeft,right,260,283,bold,c.text);
+    if(!dayCount)label(L"週間予報を取得できませんでした。",headingLeft,right,291,317,smallFont,c.quiet);
+    std::array<WeatherChartSample,7> samples{};
+    const bool showDates=right-left>=p(380);
+    for(int i=0;i<dayCount;++i){
+        const auto& day=forecast.days[i];
+        const int x=left+width(row)*i/dayCount,r=left+width(row)*(i+1)/dayCount,center=(x+r)/2;
+        label(weatherDayName(forecast,i),x,r,285,304,smallFont,i==0&&hasToday?c.accent:c.text,DT_CENTER);
+        if(showDates){
+            auto date=day.date.substr(5);
+            date[2]=L'/';
+            label(date,x,r,303,317,smallFont,c.quiet,DT_CENTER);
+        }
+        condition(day.code,true,center,318,24);
+        label(weatherValue(day.high,L"°"),x,r,342,362,bold,warm,DT_CENTER);
+        label(weatherValue(day.low,L"°"),x,r,386,405,bold,cool,DT_CENTER);
+        rainLabel(day.rain,x,r,405,422);
+        samples[i]={center,day.high,day.low};
+    }
+    if(dayCount){
+        if(!weatherChart)weatherChart=std::make_unique<WeatherChart>();
+        weatherChart->draw(dc,samples,y(363),y(386),p(10)/4.f,warm,cool,c.base,contrast);
+    }
+
+    const auto updated=(forecast.stale?L"前回 ":L"更新 ")+forecast.updated;
+    const int footer=height(area)-p(weatherFooterOffset);
+    if(right-left>=p(375)){
+        ui::label(dc,updated,{left+p(99),footer,right-p(110),footer+p(26)},smallFont,c.quiet,
+            DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+    }else label(updated,left+p(56),right-p(4),260,283,smallFont,c.quiet,DT_RIGHT);
 }
