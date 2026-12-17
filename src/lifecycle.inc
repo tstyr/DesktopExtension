@@ -77,7 +77,11 @@ void App::timer(UINT_PTR id) {
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
         const bool minuteChanged=clock!=currentClock;
         if(secondaryVisible||minuteChanged||panel==Panel::monitor)measureBar();
-        if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
+        if(panel==Panel::calendar){
+            updateCalendarClocks();
+            if(minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
+        }
+        if(IsWindowVisible(clockTip.window))showClockTip();
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         updateSpectrumActivity();
@@ -212,8 +216,10 @@ void App::shutdown() {
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
-    dockTip.surface.reset();
-    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
+    for(auto* tip:{&dockTip,&clockTip}){
+        tip->surface.reset();
+        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
+    }
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
@@ -275,10 +281,16 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             if(hwnd==dropdown)drawDropdown(dc,rect);
             if(hwnd==dock)drawDock(dc,rect);
             if(hwnd==tool)drawTool(dc,rect);
-            if(hwnd==dockTip.window){
-                ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
-                ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
-                    DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            if(hwnd==dockTip.window||hwnd==clockTip.window){
+                const auto& tip=hwnd==dockTip.window?dockTip:clockTip;
+                ui::fill(dc,rect,tip.glass?paintKey:materialFor(true).tone);
+                const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
+                for(size_t i=0;i<tip.lines.size();++i){
+                    if(tip.lines[i].empty())continue;
+                    const int offset=i==0?0:p(19);
+                    ui::label(dc,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
+                        DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+                }
             }
             if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
             if(hwnd==preview){
@@ -367,7 +379,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window||hwnd==clockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;

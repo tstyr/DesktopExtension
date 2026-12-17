@@ -246,7 +246,7 @@ void App::showDockPreview() {
         if(previewImage)SetWindowLongPtrW(previewImage,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(preview));
     }
     previewSource=source;
-    dockTip.text=windowText(dockChildren[dockHover]);
+    dockTip.lines[0]=windowText(dockChildren[dockHover]);
     const int availableWidth=width(screen.rcMonitor)-2*p(9);
     const int inset=p(5),outerRadius=p(11),innerRadius=std::max(0,outerRadius-inset);
     const int w=std::min(p(244),availableWidth),imageHeight=p(116),h=imageHeight+2*inset;

@@ -106,9 +106,9 @@ void rounded(HDC dc,RECT r,int radius,COLORREF c,bool outline=false) {
     DeleteObject(brush); DeleteObject(pen);
 }
 void crop(HWND window,int w,int h,int radius) { ui::clipSurface(window,w,h,radius); }
-std::wstring clockText() {
+std::wstring clockText(const SYSTEMTIME* local=nullptr) {
     wchar_t time[64]{};
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,0,nullptr,L"HH':'mm",time,64);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,0,local,L"HH':'mm",time,64);
     return time;
 }
 std::wstring pct(int value) { return value<0?L"—":std::to_wstring(value)+L"%"; }
@@ -145,8 +145,13 @@ struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
 struct Tooltip {
     HWND window{};
     ui::GlassSurface surface;
-    std::wstring text;
+    std::array<std::wstring,2> lines;
     bool glass{};
+};
+struct AdditionalClock {
+    std::wstring zoneId,name,time;
+    DYNAMIC_TIME_ZONE_INFORMATION zone{};
+    bool valid{};
 };
 struct BarItem { HWND button{}; int pos{},size{}; };
 enum class SettingsColumns { single, equal, action, slider, gallery };
@@ -180,7 +185,14 @@ private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
-    Tooltip dockTip;
+    Tooltip dockTip,clockTip;
+    bool clockHoverTracking{};
+    std::array<AdditionalClock,2> additionalClocks;
+    bool refreshAdditionalClocks();
+    int additionalClockCount() const;
+    void updateCalendarClocks();
+    void showClockTip();
+    void layoutClockTip();
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
@@ -530,6 +542,7 @@ void App::material() {
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
     syncTip(dockTip);
+    syncTip(clockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
@@ -678,6 +691,7 @@ void App::layoutBar() {
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
     alignDropdown();
+    if(clockTip.window&&IsWindowVisible(clockTip.window))layoutClockTip();
     updateSpectrumActivity();
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
@@ -785,7 +799,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();hideTip(clockTip);setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();

@@ -68,6 +68,7 @@ Config interpret(const JsonObject& json) {
     c.showMetrics = json.GetNamedBoolean(L"showMetrics", c.showMetrics);
     c.showMedia = json.GetNamedBoolean(L"showMedia", c.showMedia);
     c.showNotifications = json.GetNamedBoolean(L"showNotifications", c.showNotifications);
+    c.showAdditionalClocks = json.GetNamedBoolean(L"showAdditionalClocks", c.showAdditionalClocks);
     c.game = json.GetNamedString(L"pauseExecutable", L"");
     c.keepPlaying = json.GetNamedString(L"continueExecutable", L"");
     c.video = json.GetNamedString(L"video", L"");
@@ -109,6 +110,7 @@ std::string serialize(const Config& c) {
     json.SetNamedValue(L"widgetOpacity", JsonValue::CreateNumberValue(c.widgetOpacity));
     flag(L"reduceMotion", c.reduceMotion); flag(L"showMetrics", c.showMetrics); flag(L"showMedia", c.showMedia);
     flag(L"showNotifications", c.showNotifications);
+    flag(L"showAdditionalClocks", c.showAdditionalClocks);
     text(L"pauseExecutable", c.game); text(L"continueExecutable", c.keepPlaying);
     text(L"video", c.video); text(L"image", c.image); text(L"city", c.city);
     json.SetNamedValue(L"gallery", strings(c.gallery));
