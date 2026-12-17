@@ -166,7 +166,7 @@ void App::drawBar(HDC dc,RECT area) {
     const auto& c=palette();
     ui::fill(dc,area,barGlass?paintKey:c.base);
     if(!barGlass)ui::card(dc,area,currentBarRadius(),CLR_INVALID,c.line);
-    if(mediaMorph>0)drawMediaMorph(dc,area);
+    if(motion.current().media>0)drawMediaMorph(dc,area);
     if(panel==Panel::closed||height(area)<p(57))return;
     if(panel!=Panel::fresh&&panel!=Panel::media&&panel!=Panel::control)
         ui::fill(dc,{p(21),p(41),area.right-p(21),p(41)+1},c.line);
