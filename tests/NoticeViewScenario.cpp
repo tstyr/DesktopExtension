@@ -54,6 +54,8 @@ void checkRebuild() {
     require(shown.size() == 3 && shown[0].id == 2 && shown[1].id == 3 && shown[2].id == 1,
         "rows must be grouped by app and keep their order within an app");
     require(dx::noticeSelection(shown, true, false, {}) == -1, "a refresh from the permission buttons must not select a row");
+    require(dx::noticeSelection(shown, true, false, dx::NoticeKey{shown[0].id, shown[0].time}) == -1,
+        "without a list shown before there is no selection to keep");
     const auto history = dx::noticeRows(snapshot, true);
     require(history.size() == 1 && history[0].id == 4, "history mode must list the history");
 
