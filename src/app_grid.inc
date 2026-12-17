@@ -30,7 +30,7 @@ void App::filterGrid() {
     const auto query=windowText(find);
     if(query!=latestSearch)gridPage=0;
     latestSearch=query;
-    const auto folder=gridFolders.empty()?std::wstring{}:gridFolders.back().target;
+    const auto folder=gridFolders.empty()?std::wstring{}:gridFolders.back().item.target;
     const auto prefix=folder+L"\\";
     gridMatches.clear();
     {
@@ -103,30 +103,37 @@ void App::showGridPage(int offset) {
     }
     index.work.notify_one();
 }
+void App::showGridLocation(int targetPage,std::wstring query) {
+    gridPage=targetPage;
+    // Updating the edit box synchronously filters the grid through EN_CHANGE.
+    latestSearch=std::move(query);
+    if(windowText(find)!=latestSearch)SetWindowTextW(find,latestSearch.c_str());
+    else filterGrid();
+    SetFocus(find);
+}
 void App::openGridItem(size_t at) {
     if(at>=results.size())return;
     const auto item=results[at];
     if(item.kind==AppKind::folder){
         // A search can reach a folder several levels below the current view.
-        gridFolders.clear();
-        {
+        const auto current=gridFolders.empty()?std::wstring{}:gridFolders.back().item.target;
+        std::vector<GridFolder> opened{{item}};
+        auto parent=item.group;
+        if(!equal(parent,current)){
             std::lock_guard lock(index.mutex);
-            auto parent=item.group;
-            while(!parent.empty()){
+            while(!parent.empty()&&!equal(parent,current)){
                 const auto found=std::find_if(index.menu.begin(),index.menu.end(),[&](const AppItem& entry){
                     return entry.kind==AppKind::folder&&equal(entry.target,parent);
                 });
                 if(found==index.menu.end())break;
-                gridFolders.push_back(*found);
+                opened.push_back({*found});
                 parent=found->group;
             }
         }
-        std::reverse(gridFolders.begin(),gridFolders.end());
-        gridFolders.push_back(item);
-        gridPage=0;
-        if(!latestSearch.empty())SetWindowTextW(find,L"");
-        else filterGrid();
-        SetFocus(find);
+        opened.back().parentPage=gridPage;
+        opened.back().parentQuery=latestSearch;
+        for(auto folder=opened.rbegin();folder!=opened.rend();++folder)gridFolders.push_back(std::move(*folder));
+        showGridLocation(0,{});
         return;
     }
     std::erase_if(recentApps,[&](const auto& prior){return equal(prior.target,item.target);});
@@ -137,11 +144,10 @@ void App::openGridItem(size_t at) {
 }
 void App::leaveGridFolder() {
     if(gridFolders.empty())return;
+    const int parentPage=gridFolders.back().parentPage;
+    auto parentQuery=std::move(gridFolders.back().parentQuery);
     gridFolders.pop_back();
-    gridPage=0;
-    if(!latestSearch.empty())SetWindowTextW(find,L"");
-    else filterGrid();
-    SetFocus(find);
+    showGridLocation(parentPage,std::move(parentQuery));
 }
 void App::drawGridItem(const DRAWITEMSTRUCT& item) {
     auto r=item.rcItem;
