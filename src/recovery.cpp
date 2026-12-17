@@ -109,6 +109,14 @@ bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup) {
     fs::path old = path; old += L".bak";
     if (ok && backup && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
         ok = ReplaceFileW(path.c_str(), temp.c_str(), old.c_str(), 0, nullptr, nullptr) != FALSE;
+        // A partial failure can leave the original under the backup name and nothing at path.
+        if (!ok && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+            if (!ok) {
+                CopyFileW(old.c_str(), path.c_str(), TRUE);
+                return false; // Keep the temporary file: it holds the only copy of the new data.
+            }
+        }
     } else if (ok) {
         ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
     }
