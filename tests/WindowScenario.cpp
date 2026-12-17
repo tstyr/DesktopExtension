@@ -143,6 +143,15 @@ int checkBarControls(const std::wstring& path) {
                << bounds.bottom - bounds.top << (laidOut ? L" PASS\n" : L" FAIL\n");
         pass = pass && laidOut;
     }
+    // The bar is color keyed, so without its input backing the empty parts let clicks through.
+    const LONG middle = (barBounds.left + barBounds.right) / 2;
+    for (const POINT point : {POINT{middle, barBounds.top + 1}, POINT{middle, barBounds.bottom - 2}}) {
+        const auto hit = WindowFromPoint(point);
+        const auto type = windowClass(hit);
+        const bool solid = GetAncestor(hit, GA_ROOT) == bar || type == L"DesktopExtension.MaterialInput";
+        result << L"Top bar input at " << point.x << L"," << point.y << L": " << type << (solid ? L" PASS\n" : L" FAIL\n");
+        pass = pass && solid;
+    }
     return pass ? 0 : 10;
 }
 int checkAppGridIcons(const std::wstring& path) {

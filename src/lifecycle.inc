@@ -72,7 +72,7 @@ void App::timer(UINT_PTR id) {
         }
         if(guard){
             recovery.heartbeat();
-            if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
+            if(!recovery.healthy()){recovery.stop();guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
         if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);
@@ -171,6 +171,8 @@ void App::init() {
     ShowWindow(bar,SW_SHOWNOACTIVATE);
     // display() measured the bar before its child buttons were created.
     layoutBar();
+    // layoutBar() skips the backing when the hidden measure already set this geometry.
+    syncSurface(bar);
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
@@ -534,7 +536,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    measureBar();layoutBar();layoutDropdown();layoutDock();
+                    // layoutBar() skips the backing when the geometry is unchanged, as for an opacity change.
+                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();layoutDock();
                 }
                 return 0;
             }
@@ -786,7 +789,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     if(args.size()==1&&args[0]==L"--restore-windows"){
         auto existing=FindWindowW(barClass,nullptr);
         if(existing)PostMessageW(existing,restoreMessage,0,0);
-        return restoreTaskbar(true)?0:3;
+        return restoreTaskbar(true,10000)?0:3;
     }
     if(args.size()==2&&args[0]==L"--open"){
         auto existing=FindWindowW(barClass,nullptr);
@@ -818,7 +821,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         }
         startup.single=CreateMutexW(nullptr,TRUE,instanceMutex);
         if(!startup.single||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
-        if(!restoreTaskbar()){log(L"Recovery journal unavailable; startup halted");return 3;}
+        if(!restoreTaskbar(false,10000)){log(L"Recovery journal unavailable; startup halted");return 3;}
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
         Gdiplus::GdiplusStartupInput gdiplus{};
