@@ -271,22 +271,24 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
-        PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
-        if(hwnd==bar)drawBar(dc,rect);
-        if(hwnd==dropdown)drawDropdown(dc,rect);
-        if(hwnd==dock)drawDock(dc,rect);
-        if(hwnd==tool)drawTool(dc,rect);
-        if(hwnd==dockTip.window){
-            ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
-            ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
-                DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-        }
-        if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
-        if(hwnd==preview){
-            const auto material=materialFor(true);
-            ui::fill(dc,rect,material.tone);
-            ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
-        }
+        PAINTSTRUCT drawing{};HDC screenDc=BeginPaint(hwnd,&drawing);RECT client{};GetClientRect(hwnd,&client);
+        ui::buffered(screenDc,client,[&](HDC dc,const RECT& rect){
+            if(hwnd==bar)drawBar(dc,rect);
+            if(hwnd==dropdown)drawDropdown(dc,rect);
+            if(hwnd==dock)drawDock(dc,rect);
+            if(hwnd==tool)drawTool(dc,rect);
+            if(hwnd==dockTip.window){
+                ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
+                ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
+                    DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            }
+            if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
+            if(hwnd==preview){
+                const auto material=materialFor(true);
+                ui::fill(dc,rect,material.tone);
+                ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
+            }
+        });
         EndPaint(hwnd,&drawing);return 0;
     }
     case WM_MEASUREITEM:
@@ -313,17 +315,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 area.left+=p(11);area.right-=p(8);
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
             }else if(item.CtlType==ODT_LISTBOX){
+                // Not buffered: icons scaled off screen come out with different edges.
                 drawList(item,hwnd);
-            }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems){
-                drawGridItem(item);
-            }else if(hwnd==dock){
-                auto frame=item;
-                const auto buffer=BeginBufferedPaint(item.hDC,&item.rcItem,BPBF_COMPATIBLEBITMAP,nullptr,&frame.hDC);
-                if(buffer){
-                    drawButton(frame,hwnd);
-                    EndBufferedPaint(buffer,TRUE);
-                }else drawButton(item,hwnd);
-            }else drawButton(item,hwnd);
+            }else ui::buffered(item.hDC,item.rcItem,[&](HDC dc,const RECT& area){
+                auto frame=item;frame.hDC=dc;frame.rcItem=area;
+                if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
+                    drawGridItem(frame);
+                else drawButton(frame,hwnd);
+            });
             return TRUE;
         }
         break;
@@ -577,7 +576,6 @@ int App::run() {
     }
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
-    const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
     LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);motionFrequency=frequency.QuadPart;
     init();
     MSG msg{};
@@ -665,7 +663,6 @@ int App::run() {
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();
-    if(bufferedPaint)BufferedPaintUnInit();
     if(frameClock){CloseHandle(frameClock);frameClock=nullptr;}
     return static_cast<int>(msg.wParam);
 }

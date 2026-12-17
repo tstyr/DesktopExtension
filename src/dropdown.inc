@@ -40,7 +40,7 @@ void App::layoutDropdown() {
     switch(panel){
     case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
-    case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
+    case Panel::control:size={430,controlPage==ControlPage::overview?371:340};break;
     case Panel::monitor:size={422,278};break;
     case Panel::calendar:size={316,298};break;
     case Panel::wallpaper:size={480,312};break;
