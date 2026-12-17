@@ -334,7 +334,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar&&id>0&&id<=9){mainCommand(id);return 0;}
         if(hwnd==bar&&id>=detail&&id<detail+80){panelCommand(id-detail,event);return 0;}
         if(hwnd==dock&&id>=dockId){selectDock(id-dockId);return 0;}
-        if(hwnd==tool&&id>=nav&&id<nav+static_cast<int>(pages.size())){page=id-nav;buildTool();return 0;}
+        if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
+            // Rebuilding the controls also sends button focus notifications.
+            if(event==BN_CLICKED){
+                page=id-nav;
+                buildTool();
+            }
+            return 0;
+        }
         if(hwnd==tool&&id>=setting){settingsCommand(id-setting,event);return 0;}
         break;
     }
