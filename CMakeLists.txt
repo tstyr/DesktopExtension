@@ -5,7 +5,8 @@ add_executable(DesktopExtension WIN32
   src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp
   src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
-  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
+  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/config_effects.cpp
+  src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(DesktopExtension PRIVATE /W4 /permissive- /utf-8 /EHsc)
@@ -76,7 +77,7 @@ if(BUILD_TESTING)
   target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
   add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp
-    src/recovery.cpp src/recovery_journal.cpp)
+    src/recovery.cpp src/recovery_journal.cpp src/config_effects.cpp)
   target_compile_features(ConfigScenario PRIVATE cxx_std_20)
   target_compile_definitions(ConfigScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ConfigScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -87,6 +88,15 @@ if(BUILD_TESTING)
   add_test(NAME config-profile-isolation COMMAND ConfigScenario
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
   set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
+
+  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/glass.cpp src/app.manifest)
+  target_compile_features(ControlInputScenario PRIVATE cxx_std_20)
+  target_compile_definitions(ControlInputScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(ControlInputScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET ControlInputScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(ControlInputScenario PRIVATE user32 comctl32 gdi32)
+  add_test(NAME control-input COMMAND ControlInputScenario)
+  set_tests_properties(control-input PROPERTIES TIMEOUT 30)
 endif()
 
 

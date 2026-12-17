@@ -25,6 +25,8 @@ void App::serviceChanged(WPARAM reason) {
     const bool cancelSeek=panel==Panel::media&&slider&&GetCapture()==slider&&
         (timelineChanged||next.media.item!=snapshot.media.item||!next.media.canSeek());
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
+    // The bell's caption follows the notice count, but its badge is drawn from unread.
+    if(next.unread!=snapshot.unread)InvalidateRect(barItems[5].button,nullptr,FALSE);
     snapshot=std::move(next);
     if(cancelSeek)ReleaseCapture();
     if(artChanged){
@@ -159,13 +161,6 @@ void App::init() {
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
-    if(cfg.pins.empty()){
-        wchar_t windows[MAX_PATH]{};
-        if(GetWindowsDirectoryW(windows,MAX_PATH)) {
-            cfg.pins.push_back((fs::path(windows)/L"explorer.exe").wstring());
-            cfg.pins.push_back((fs::path(windows)/L"system32"/L"notepad.exe").wstring());
-        }
-    }
     material();
     measureBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);
@@ -432,14 +427,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_CONTEXTMENU:
-        if(hwnd==bar||hwnd==dock){
-            if(hwnd==bar){
+        if(hwnd==bar||hwnd==dropdown||hwnd==dock){
+            if(hwnd!=dock){
                 const auto menu=CreatePopupMenu();
                 AppendMenuW(menu,MF_STRING,1,L"設定");
                 AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
                 AppendMenuW(menu,MF_STRING,3,L"終了");
-                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(bar);
-                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+                // An open panel owns its menu and so keeps keyboard focus. The notification popup takes no focus
+                // and may time out under the menu, so the bar owns that one.
+                const auto owner=hwnd==dropdown&&panel!=Panel::fresh?dropdown:bar;
+                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(owner);
+                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,owner,nullptr);
                 DestroyMenu(menu);
                 if(choice==1)showTool(Tool::settings);
                 if(choice==2)taskbar(false,true);
@@ -461,7 +459,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
         if(hwnd==dropdown&&id>=detail&&id<detail+80){
-            if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
+            if((id<detail+40&&buttonPressed(event))||id>=detail+40)panelCommand(id-detail,event);
             return 0;
         }
         if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
@@ -540,8 +538,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    // layoutBar() skips the backing when the geometry is unchanged, as for an opacity change.
-                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();layoutDock();
+                    // layoutBar() and layoutDropdown() skip the backing when the geometry is unchanged,
+                    // as for an opacity or corner change.
+                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();syncSurface(dropdown);layoutDock();
                 }
                 return 0;
             }
@@ -551,8 +550,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             const int id=GetDlgCtrlID(ctrl);
             const auto code=LOWORD(w);
             if(panel==Panel::media&&ctrl==slider){
-                if(GetCapture()!=slider&&(code==TB_LINEUP||code==TB_LINEDOWN||code==TB_PAGEUP||
-                    code==TB_PAGEDOWN||code==TB_TOP||code==TB_BOTTOM))commitMediaSeek();
+                if(GetCapture()!=slider&&seekRequested(code))commitMediaSeek();
             }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
                 if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
