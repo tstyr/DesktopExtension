@@ -163,7 +163,13 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     case Glyph::close:line({6,6},{18,18});line({18,6},{6,18});break;
     case Glyph::check:poly({{5,12},{10,17},{19,7}});break;
     case Glyph::palette:ell(11.5f,11.5f,8.1f,7.5f);dot(7,12,1);dot(9,8,1);dot(14,7.5f,1);dot(16,11,1);break;
-    case Glyph::settings:ell(12,12,3.2f,3.2f);for(float a=0;a<6.27f;a+=0.7854f)line({12+5.5f*cosf(a),12+5.5f*sinf(a)},{12+8.8f*cosf(a),12+8.8f*sinf(a)});break;
+    case Glyph::settings:
+        poly({{10.4f,3},{13.6f,3},{14,5.5f},{15.2f,6},{17.2f,4.5f},{19.5f,6.8f},{18,8.8f},{18.5f,10},
+            {21,10.4f},{21,13.6f},{18.5f,14},{18,15.2f},{19.5f,17.2f},{17.2f,19.5f},{15.2f,18},{14,18.5f},
+            {13.6f,21},{10.4f,21},{10,18.5f},{8.8f,18},{6.8f,19.5f},{4.5f,17.2f},{6,15.2f},{5.5f,14},
+            {3,13.6f},{3,10.4f},{5.5f,10},{6,8.8f},{4.5f,6.8f},{6.8f,4.5f},{8.8f,6},{10,5.5f},{10.4f,3}});
+        ell(12,12,3,3);
+        break;
     case Glyph::shield:poly({{12,3},{20,6},{20,12},{17,17},{12,21},{7,17},{4,12},{4,6},{12,3}});poly({{8.5f,11},{11,14},{16,9}});break;
     case Glyph::info:ell(12,12,8.5f,8.5f);dot(12,8,1);line({12,11},{12,16});break;
     case Glyph::folder:poly({{3,18},{3,6},{10,6},{12,8},{21,8},{21,18},{3,18}});break;
