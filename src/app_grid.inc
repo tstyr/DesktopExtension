@@ -57,9 +57,9 @@ void App::showGridPage() {
         const auto tile=gridButtons[at];
         if(at<results.size()){
             if(windowText(tile)!=results[at].name)SetWindowTextW(tile,results[at].name.c_str());
-            ShowWindow(tile,SW_SHOWNA);
+            if(!IsWindowVisible(tile))ShowWindow(tile,SW_SHOWNA);
             InvalidateRect(tile,nullptr,FALSE);
-        }else{
+        }else if(IsWindowVisible(tile)){
             if(focus==tile)SetFocus(find);
             ShowWindow(tile,SW_HIDE);
         }

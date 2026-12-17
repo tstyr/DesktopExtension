@@ -30,14 +30,15 @@ DockImages::Image DockImages::decode(IWICBitmapSource* source) {
         }
     }
     if(IsRectEmpty(&visible))return {};
-    auto result=std::make_unique<Gdiplus::Bitmap>(w,h,PixelFormat32bppPARGB);
-    Gdiplus::Rect bounds(0,0,w,h);
+    const int visibleWidth=width(visible),visibleHeight=height(visible);
+    auto result=std::make_unique<Gdiplus::Bitmap>(visibleWidth,visibleHeight,PixelFormat32bppPARGB);
+    Gdiplus::Rect bounds(0,0,visibleWidth,visibleHeight);
     Gdiplus::BitmapData surface{};
     if(result->LockBits(&bounds,Gdiplus::ImageLockModeWrite,PixelFormat32bppPARGB,&surface)!=Gdiplus::Ok)return {};
-    for(UINT y=0;y<h;++y)std::memcpy(static_cast<BYTE*>(surface.Scan0)+static_cast<std::ptrdiff_t>(y)*surface.Stride,
-        bytes.data()+static_cast<size_t>(y)*w*4,static_cast<size_t>(w)*4);
+    for(int y=0;y<visibleHeight;++y)std::memcpy(static_cast<BYTE*>(surface.Scan0)+static_cast<std::ptrdiff_t>(y)*surface.Stride,
+        bytes.data()+(static_cast<size_t>(visible.top+y)*w+visible.left)*4,static_cast<size_t>(visibleWidth)*4);
     result->UnlockBits(&surface);
-    return {std::move(result),visible,0};
+    return {std::move(result),{0,0,visibleWidth,visibleHeight},0};
 }
 DockImages::Image DockImages::load(const std::wstring& target) {
     SHFILEINFOW details{};
