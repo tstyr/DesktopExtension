@@ -57,6 +57,15 @@ if(BUILD_TESTING)
   add_test(NAME config-profile-isolation COMMAND ConfigScenario
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
   set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
+
+  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/app.manifest)
+  target_compile_features(ControlInputScenario PRIVATE cxx_std_20)
+  target_compile_definitions(ControlInputScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(ControlInputScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET ControlInputScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(ControlInputScenario PRIVATE user32 comctl32)
+  add_test(NAME control-input COMMAND ControlInputScenario)
+  set_tests_properties(control-input PROPERTIES TIMEOUT 30)
 endif()
 
 

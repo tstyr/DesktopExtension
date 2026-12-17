@@ -13,6 +13,7 @@
 #include "system_data.h"
 #include "audio_spectrum.h"
 #include "thumbnails.h"
+#include "control_input.h"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <commdlg.h>

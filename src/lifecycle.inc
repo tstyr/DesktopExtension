@@ -435,7 +435,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
         if(hwnd==dropdown&&id>=detail&&id<detail+80){
-            if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
+            if((id<detail+40&&buttonPressed(event))||id>=detail+40)panelCommand(id-detail,event);
             return 0;
         }
         if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
