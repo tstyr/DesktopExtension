@@ -628,15 +628,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_QUERYENDSESSION:
         if(hwnd==bar){
             const bool wasHidden=shellHidden;
-            restoreTaskbar();
-            querySessionEnd(shellHidden,sessionRehide);
+            querySessionEnd(shellHidden,sessionRehide,[]{return restoreTaskbar();});
             if(wasHidden)layoutDock();
         }
         return TRUE;
     case WM_ENDSESSION:
         if(hwnd!=bar)return 0;
         if(w)saveDirtyConfig(); // The process ends without shutdown().
-        else if(cancelSessionEnd(shellHidden,sessionRehide,temporaryTray)){restoreTaskbar();taskbar(true);}
+        else cancelSessionEnd(shellHidden,sessionRehide,temporaryTray,[]{return restoreTaskbar();},[this]{taskbar(true);});
         return 0;
     case WM_CLOSE:
         if(hwnd==bar){

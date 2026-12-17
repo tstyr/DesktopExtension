@@ -48,22 +48,39 @@ void checkGuardRestart() {
 }
 
 void checkSessionEnd() {
-    // The query takes no restore result, so a failed restore is recorded like a successful one.
+    // Fakes for restoreTaskbar() and taskbar(true): a failed restore leaves the journal, which refuses a hide.
+    bool journal = false, restoreFails = false;
+    int restores = 0, hides = 0;
+    const auto restore = [&] {
+        ++restores;
+        if (!restoreFails) journal = false;
+        return !restoreFails;
+    };
+    const auto hide = [&] { if (!journal) ++hides; };
+
     bool hidden = true, pending = false;
-    dx::querySessionEnd(hidden, pending);
-    require(!hidden && pending, "a hidden taskbar was not recorded at query time");
-    dx::querySessionEnd(hidden, pending);
+    journal = restoreFails = true;
+    dx::querySessionEnd(hidden, pending, restore);
+    require(restores == 1 && !hidden && pending, "a failed restore at query time was not recorded for hiding again");
+    dx::querySessionEnd(hidden, pending, restore);
     require(pending, "a repeated query dropped the pending hide");
-    require(dx::cancelSessionEnd(hidden, pending, false) && !pending, "a cancelled session end did not hide again");
-    require(!dx::cancelSessionEnd(hidden, pending, false), "a cancelled session end hid twice");
+    restoreFails = false;
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(hides == 1 && !pending, "a cancelled session end did not restore and then hide again");
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(hides == 1, "a cancelled session end hid twice");
 
+    restores = hides = 0;
     pending = true;
-    require(!dx::cancelSessionEnd(false, pending, true) && !pending, "a show request did not suppress the hide");
+    dx::cancelSessionEnd(false, pending, true, restore, hide);
+    require(!restores && !hides && !pending, "a show request did not suppress the hide");
     pending = true;
-    require(!dx::cancelSessionEnd(true, pending, false) && !pending, "a new hide was restored and hidden again");
+    dx::cancelSessionEnd(true, pending, false, restore, hide);
+    require(!restores && !hides && !pending, "a new hide was restored and hidden again");
 
-    dx::querySessionEnd(hidden, pending);
-    require(!dx::cancelSessionEnd(hidden, pending, false), "a shown taskbar was hidden after a cancel");
+    dx::querySessionEnd(hidden, pending, restore);
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(!hides, "a shown taskbar was hidden after a cancel");
 }
 }
 
