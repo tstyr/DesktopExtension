@@ -1,17 +1,44 @@
+namespace {
+constexpr int dockPreviewDelay=280;
+constexpr int dockLabelHeight=29;
+constexpr int dockLabelRadius=11;
+
+std::wstring dockAppName(const std::wstring& path) {
+    ComPtr<IPropertyStore> properties;
+    if(SUCCEEDED(SHGetPropertyStoreFromParsingName(path.c_str(),nullptr,GPS_DEFAULT,IID_PPV_ARGS(&properties)))){
+        PROPVARIANT value{};
+        std::wstring name;
+        if(SUCCEEDED(properties->GetValue(PKEY_FileDescription,&value))&&value.vt==VT_LPWSTR&&value.pwszVal)
+            name=value.pwszVal;
+        PropVariantClear(&value);
+        if(!name.empty())return name;
+    }
+    return fs::path(path).stem().wstring();
+}
+
+double dockMagnification(int at,int hover) {
+    if(hover<0)return 0;
+    const int distance=std::abs(at-hover);
+    return distance==0?1:distance==1?.39:0;
+}
+}
+
 void App::refreshWindows() {
     tracker.refresh();
     std::vector<DockItem> next;
-    auto add=[&](const std::wstring& exe,const std::wstring& title,HWND hwnd) {
+    auto add=[&](const std::wstring& exe,HWND hwnd) {
         if(exe.empty()) return;
         auto key=std::find_if(next.begin(),next.end(),[&](auto& item){return equal(item.exe,exe);});
         if(key==next.end()){
-            if(next.size()>=14)return;
-            next.push_back({exe,title,{}});key=std::prev(next.end());
+            next.push_back({exe,{},{}});
+            key=std::prev(next.end());
         }
-        if(hwnd)key->windows.push_back(hwnd);
+        if(hwnd&&std::find(key->windows.begin(),key->windows.end(),hwnd)==key->windows.end())
+            key->windows.push_back(hwnd);
     };
-    for(auto& pin:cfg.pins)add(pin,filename(pin),nullptr);
-    for(auto& record:tracker.entries())add(record.path,record.title,record.hwnd);
+    for(const auto& pin:cfg.pins)add(pin,nullptr);
+    const auto pinnedCount=next.size();
+    for(const auto& record:tracker.entries())add(record.path,record.hwnd);
     struct MinimizedContext { decltype(add)& insert; } context{add};
     EnumWindows([](HWND hwnd,LPARAM args)->BOOL {
         if(!IsWindowVisible(hwnd)||!IsIconic(hwnd)||GetWindow(hwnd,GW_OWNER)||
@@ -20,26 +47,59 @@ void App::refreshWindows() {
         DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));
         if(pid!=GetCurrentProcessId()&&!cloaked){
             auto title=windowText(hwnd);
-            if(!title.empty())reinterpret_cast<MinimizedContext*>(args)->insert(processPath(hwnd),title,hwnd);
+            if(!title.empty())reinterpret_cast<MinimizedContext*>(args)->insert(processPath(hwnd),hwnd);
         }
         return TRUE;
     },reinterpret_cast<LPARAM>(&context));
-    const bool same=next.size()==dockItems.size()&&std::equal(next.begin(),next.end(),dockItems.begin(),
-        [](auto& a,auto& b){return equal(a.exe,b.exe)&&a.windows==b.windows;});
+    // Keep surviving unpinned apps ahead of newly discovered apps, independent of window Z-order.
+    auto insertion=next.begin()+pinnedCount;
+    for(const auto& old:dockItems){
+        const auto found=std::find_if(insertion,next.end(),[&](const auto& item){return equal(item.exe,old.exe);});
+        if(found!=next.end()){
+            std::rotate(insertion,found,found+1);
+            ++insertion;
+        }
+    }
+    if(next.size()>14)next.resize(14);
+    const bool sameSlots=dockChildren.size()==next.size()+1&&next.size()==dockItems.size()&&
+        std::equal(next.begin(),next.end(),dockItems.begin(),[](const auto& a,const auto& b){return equal(a.exe,b.exe);});
+    const auto foreground=GetForegroundWindow();
+    if(sameSlots){
+        for(size_t i=0;i<next.size();++i){
+            const auto& old=dockItems[i];
+            auto& item=next[i];
+            item.name=old.name;
+            const bool wasActive=std::find(old.windows.begin(),old.windows.end(),dockForeground)!=old.windows.end();
+            const bool isActive=std::find(item.windows.begin(),item.windows.end(),foreground)!=item.windows.end();
+            if(wasActive!=isActive||old.windows.empty()!=item.windows.empty())
+                InvalidateRect(dockChildren[i+1],nullptr,FALSE);
+        }
+    }else{
+        for(auto& item:next){
+            const auto old=std::find_if(dockItems.begin(),dockItems.end(),[&](const auto& entry){return equal(entry.exe,item.exe);});
+            item.name=old==dockItems.end()?dockAppName(item.exe):old->name;
+        }
+    }
+    dockForeground=foreground;
     dockItems=std::move(next);
-    if (!same||dockChildren.empty()) {
-        closePreview();
+    if(!sameSlots){
+        hoverDock(-1);
+        magnifyStart=0;
+        magnification.clear();
+        magnifyFrom.clear();
         for (HWND hwnd:dockChildren)DestroyWindow(hwnd);
         dockChildren.clear();
         dockChildren.push_back(button(dock,L"アプリ一覧",dockId,0,0,0));
         for(size_t i=0;i<dockItems.size();++i){
-            dockChildren.push_back(button(dock,dockItems[i].title.c_str(),dockId+1+static_cast<int>(i),0,0,0));
+            dockChildren.push_back(button(dock,dockItems[i].name.c_str(),dockId+1+static_cast<int>(i),0,0,0));
             icon(dockItems[i].exe);
         }
         layoutDock();
     }
     policy();
     refreshDockVisibility();
+    if(!sameSlots)updateDockHover();
+    else if(preview&&IsWindowVisible(preview)&&previewSource!=dockPreviewSource())showDockPreview();
 }
 void App::layoutDock() {
     if(!dock)return;
@@ -69,11 +129,9 @@ void App::refreshDockVisibility() {
             if(!IsWindowVisible(dock))dockOffset=p(65);
             ShowWindow(dock,SW_SHOWNOACTIVATE);
             layoutDock();
-        } else {hover=-1;closePreview();}
-        BOOL animation=TRUE;
-        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animation,0);
+        } else hoverDock(-1);
         dockFrom=dockOffset;dockTo=show?0.0:static_cast<double>(p(68));dockStart=ticks();
-        if(cfg.reduceMotion||!animation||full){
+        if(!dockMotionEnabled()||full){
             dockOffset=dockTo;dockStart=0;
             if(!show){ShowWindow(dock,SW_HIDE);dockSurface.hide();}else layoutDock();
         }else SetTimer(bar,dockTimer,10,nullptr);
@@ -112,6 +170,7 @@ public:
 };
 }
 void App::selectDock(int at) {
+    closePreview();
     if(at==0){showTool(Tool::apps);return;}
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
@@ -127,6 +186,7 @@ void App::selectDock(int at) {
     if(choice>0&&static_cast<size_t>(choice)<=item.windows.size())activate(item.windows[choice-1]);
 }
 void App::contextDock(int at) {
+    closePreview();
     if(at==0){showTool(Tool::settings);return;}
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
@@ -151,43 +211,111 @@ void App::contextDock(int at) {
     if(choice){dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);refreshWindows();}
 }
 void App::closePreview() {
+    dockPreviewDue=0;
+    if(bar)KillTimer(bar,dockPreviewTimer);
+    if(preview&&IsWindowVisible(preview))ShowWindow(preview,SW_HIDE);
     if(thumbnail){DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;}
-    if(preview)ShowWindow(preview,SW_HIDE);
-    previewSurface.hide();
+    previewSource=nullptr;
 }
-void App::dockPreview(int at) {
+HWND App::dockPreviewSource() const {
+    if(dockHover<=0||static_cast<size_t>(dockHover)>dockItems.size())return nullptr;
+    const auto& windows=dockItems[dockHover-1].windows;
+    const auto canPreview=[](HWND hwnd){return IsWindowVisible(hwnd)&&!IsIconic(hwnd);};
+    if(previewSource&&std::find(windows.begin(),windows.end(),previewSource)!=windows.end()&&canPreview(previewSource))
+        return previewSource;
+    const auto found=std::find_if(windows.begin(),windows.end(),canPreview);
+    return found==windows.end()?nullptr:*found;
+}
+void App::showDockPreview() {
+    if(dockHover<0||static_cast<size_t>(dockHover)>=dockChildren.size()||!dockShown||dockMenuOpen||GetCapture())return;
+    RECT anchor{};
+    if(!GetWindowRect(dockChildren[dockHover],&anchor))return;
+    const auto source=dockPreviewSource();
     closePreview();
-    if(--at<0||static_cast<size_t>(at)>=dockItems.size()||dockItems[at].windows.empty())return;
-    auto& item=dockItems[at];
     if(!preview)preview=window(previewClass,L"Dock プレビュー",WS_POPUP,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST);
     if(!preview)return;
-    previewTitle=item.title;
-    int w=p(244),h=p(144);
-    auto source=item.windows.front();
-    if(!IsIconic(source)&&SUCCEEDED(DwmRegisterThumbnail(preview,source,&thumbnail))){
-        SIZE natural{}; DwmQueryThumbnailSourceSize(thumbnail,&natural);
-        const auto ratio=std::min(static_cast<double>(w-p(12))/std::max(1L,natural.cx),
-            static_cast<double>(h-p(28))/std::max(1L,natural.cy));
-        const int iw=static_cast<int>(natural.cx*ratio),ih=static_cast<int>(natural.cy*ratio);
-        DWM_THUMBNAIL_PROPERTIES props{};
-        props.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY;
-        props.fVisible=TRUE;props.opacity=255;props.rcDestination={(w-iw)/2,p(5),(w+iw)/2,p(5)+ih};
-        if(FAILED(DwmUpdateThumbnailProperties(thumbnail,&props))){DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;}
+
+    previewSource=source;
+    previewTitle=windowText(dockChildren[dockHover]);
+    const int screenWidth=width(screen.rcMonitor);
+    const int imageWidth=std::min(p(244),screenWidth),imageHeight=p(116);
+    if(source&&SUCCEEDED(DwmRegisterThumbnail(preview,source,&thumbnail))){
+        SIZE natural{};
+        if(SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail,&natural))&&natural.cx>0&&natural.cy>0){
+            const auto ratio=std::min(static_cast<double>(std::max(1,imageWidth-p(12)))/natural.cx,
+                static_cast<double>(imageHeight)/natural.cy);
+            const int iw=std::max(1,static_cast<int>(natural.cx*ratio)),ih=std::max(1,static_cast<int>(natural.cy*ratio));
+            const int left=(imageWidth-iw)/2,top=p(5)+(imageHeight-ih)/2;
+            DWM_THUMBNAIL_PROPERTIES props{};
+            props.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY;
+            props.fVisible=TRUE;props.opacity=255;props.rcDestination={left,top,left+iw,top+ih};
+            if(FAILED(DwmUpdateThumbnailProperties(thumbnail,&props))){
+                DwmUnregisterThumbnail(thumbnail);
+                thumbnail=nullptr;
+            }
+        }else{
+            DwmUnregisterThumbnail(thumbnail);
+            thumbnail=nullptr;
+        }
     }
-    if(!thumbnail)h=p(34);
-    POINT cursor{};GetCursorPos(&cursor);
-    int x=std::clamp(static_cast<int>(cursor.x)-w/2,static_cast<int>(screen.rcMonitor.left),static_cast<int>(screen.rcMonitor.right)-w);
-    SetWindowPos(preview,HWND_TOPMOST,x,dockRect.top-h-p(5),w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    crop(preview,w,h,p(13));syncSurface(preview);InvalidateRect(preview,nullptr,FALSE);
+    const int labelWidth=std::clamp(ui::textWidth(previewTitle,smallFont)+p(24),p(56),p(290));
+    const int w=thumbnail?imageWidth:std::min(labelWidth,screenWidth);
+    const int h=p(dockLabelHeight)+(thumbnail?imageHeight+p(10):0);
+    const int x=std::clamp(static_cast<int>(anchor.left+anchor.right-w)/2,
+        static_cast<int>(screen.rcMonitor.left),static_cast<int>(screen.rcMonitor.right)-w);
+    const int y=static_cast<int>(anchor.top)-h-p(13);
+    crop(preview,w,h,p(dockLabelRadius));
+    SetWindowPos(preview,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    InvalidateRect(preview,nullptr,FALSE);
 }
 void App::drawDock(HDC dc,RECT rect) {
     fill(dc,rect,dockGlass?paintKey:palette().base);
     if(!dockGlass)rounded(dc,rect,p(24),palette().line,true);
 }
+bool App::dockMotionEnabled() const {
+    BOOL animation=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animation,0);
+    return animation&&!cfg.reduceMotion;
+}
+void App::updateDockHover() {
+    int at=-1;
+    POINT point{};
+    if(!exiting&&dockShown&&!dockMenuOpen&&GetCursorPos(&point)){
+        const auto hit=WindowFromPoint(point);
+        if(hit&&(hit==dock||GetParent(hit)==dock||dockSurface.isInputWindow(hit))){
+            ScreenToClient(dock,&point);
+            const auto child=ChildWindowFromPointEx(dock,point,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
+            if(child&&child!=dock){
+                const int slot=GetDlgCtrlID(child)-dockId;
+                if(slot>=0&&static_cast<size_t>(slot)<dockChildren.size()&&dockChildren[slot]==child)
+                    at=slot;
+            }
+        }
+    }
+    hoverDock(at);
+}
 void App::hoverDock(int at) {
-    if(sourceHover==at)return;
-    sourceHover=at;
+    if(at==dockHover)return;
+    closePreview();
+    const auto old=dockHover;
+    dockHover=at;
+    if(old>=0)InvalidateRect(dockChildren[old],nullptr,FALSE);
+    if(at>=0){
+        InvalidateRect(dockChildren[at],nullptr,FALSE);
+        dockPreviewDue=ticks()+dockPreviewDelay;
+        SetTimer(bar,dockPreviewTimer,dockPreviewDelay,nullptr);
+    }
     if(magnification.size()!=dockChildren.size())magnification.assign(dockChildren.size(),0);
+    if(full||!dockMotionEnabled()){
+        magnifyStart=0;
+        for(size_t i=0;i<magnification.size();++i){
+            const auto target=dockMagnification(static_cast<int>(i),at);
+            if(magnification[i]==target)continue;
+            magnification[i]=target;
+            InvalidateRect(dockChildren[i],nullptr,FALSE);
+        }
+        return;
+    }
     magnifyFrom=magnification;
     magnifyStart=ticks();
     SetTimer(bar,dockTimer,10,nullptr);
@@ -209,10 +337,9 @@ void App::animateDock() {
         const auto age=now-magnifyStart;
         const auto blend=ui::ease(static_cast<double>(age)/ui::hoverDuration);
         for(size_t i=0;i<magnification.size()&&i<dockChildren.size();++i){
-            const int distance=std::abs(static_cast<int>(i)-sourceHover);
-            const double ending=sourceHover<0?0:distance==0?1:distance==1?.39:0;
+            const double ending=dockMagnification(static_cast<int>(i),dockHover);
             const auto value=magnifyFrom[i]+(ending-magnifyFrom[i])*blend;
-            if(std::abs(value-magnification[i])>.009||age>=ui::hoverDuration){
+            if(std::abs(value-magnification[i])>.009||(age>=ui::hoverDuration&&value!=magnification[i])){
                 magnification[i]=value;InvalidateRect(dockChildren[i],nullptr,FALSE);
             }
         }
@@ -230,7 +357,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool onSettingsBody=onTool&&ownParent==settingsBody.window;
     const bool isNav=onTool&&id>=nav&&id<nav+static_cast<int>(pages.size());
     const bool selected=isNav&&id==nav+page;
-    const bool isHover=GetPropW(item.hwndItem,buttonHover)!=nullptr;
+    const bool isHover=onDock?GetDlgCtrlID(item.hwndItem)-dockId==dockHover:GetPropW(item.hwndItem,buttonHover)!=nullptr;
     const bool pressed=(item.itemState&ODS_SELECTED)!=0;
     const bool focused=(item.itemState&ODS_FOCUS)!=0;
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
@@ -250,7 +377,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     if(onDock){
         const auto at=id-dockId;
         const auto scale=at>=0&&static_cast<size_t>(at)<magnification.size()?magnification[at]:0.0;
-        const int size=std::clamp(p(ui::dockIcon)+static_cast<int>(p(ui::dockIconHover-ui::dockIcon)*scale),p(14),std::max(p(14),width(r)-p(3)));
+        const int size=std::clamp(p(ui::dockIcon)+static_cast<int>(std::lround(p(ui::dockIconHover-ui::dockIcon)*scale)),p(14),std::max(p(14),width(r)-p(3)));
         const int mid=width(r)/2,bottom=height(r)-p(2);
         if(at==0){
             const int box=std::min(p(38),width(r)-p(3));
@@ -263,9 +390,8 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
                 if(auto appIcon=icon(app.exe))DrawIconEx(dc,iconArea.left,iconArea.top,appIcon,size,size,0,nullptr,DI_NORMAL);
                 else centered(Glyph::apps,p(21),c.quiet);
             }
-            const auto active=GetForegroundWindow();
             const bool running=!app.windows.empty();
-            const bool front=std::find(app.windows.begin(),app.windows.end(),active)!=app.windows.end();
+            const bool front=std::find(app.windows.begin(),app.windows.end(),dockForeground)!=app.windows.end();
             if(running)ui::card(dc,{mid-p(front?6:2),bottom-p(4),mid+p(front?6:2),bottom},p(2),front?c.accent:c.quiet);
         }
         return;
