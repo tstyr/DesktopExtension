@@ -1,0 +1,34 @@
+name: "互換性・復旧"
+description: "Explorer、全画面、モニター、スリープ復帰に関わる問題を報告する"
+title: "[互換性・復旧] "
+body:
+  - type: markdown
+    attributes:
+      value: "タスクバーが戻らない重大障害や情報漏えいは、先に[非公開の報告手順](https://github.com/tstyr/DesktopExtension/blob/main/SECURITY.md)を確認してください。"
+  - type: textarea
+    id: environment
+    attributes:
+      label: "対象の Windows 環境"
+      description: "DesktopExtension の版、Windows ビルド、GPU、画面数、各画面の DPI・Hz を記載してください。"
+  - type: textarea
+    id: steps
+    attributes:
+      label: "再現手順"
+      description: "操作前の状態、再現手順、発生頻度を記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: shell
+    attributes:
+      label: "Explorer・DWM との互換性とタスクバー"
+      description: "再起動の有無、標準タスクバーの状態、作業領域や描画・入力への影響を記載してください。"
+  - type: textarea
+    id: scenarios
+    attributes:
+      label: "全画面アプリ・マルチモニター・スリープ復帰"
+      description: "該当する場面と、全画面の種類や画面の配置、復帰前後の違いを記載してください。"
+  - type: textarea
+    id: recovery
+    attributes:
+      label: "復旧コマンドの実行結果"
+      description: "--restore-windows、ホットキー、通常終了など、実施した手順とタスクバー・作業領域が戻ったかを記載してください。"

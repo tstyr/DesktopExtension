@@ -1,0 +1,41 @@
+name: "UI・UX 改善"
+description: "画面の見た目、操作、入力やアニメーションの改善を提案する"
+title: "[UI] "
+body:
+  - type: markdown
+    attributes:
+      value: "添付前に認証情報、通知本文、個人設定、個人パス、不要な位置情報を伏せてください。"
+  - type: textarea
+    id: screen
+    attributes:
+      label: "対象画面と現在の問題"
+      description: "画面までの操作と、現状の見た目や操作の問題を記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "デザイン・操作上の改善案"
+      description: "表示と入力の変更、キーボード操作への影響を記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: "参考画像"
+      description: "現状の実画面や参考画像を添付できます。出典を示し、個人情報を伏せてください。"
+  - type: textarea
+    id: motion
+    attributes:
+      label: "アニメーションの期待動作"
+      description: "開始と終了、操作の割り込み、動きの抑制時に期待する挙動を記載してください。"
+  - type: textarea
+    id: appearance
+    attributes:
+      label: "DPI とライト・ダークへの影響"
+      description: "確認対象の DPI、混在 DPI、ライト・ダーク双方への影響を記載してください。"
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "完了条件"
+      description: "変更前後の画面や操作で何を確認すれば完了かを記載してください。"

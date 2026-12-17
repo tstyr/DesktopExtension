@@ -21,12 +21,24 @@ if(BUILD_TESTING)
   target_compile_options(WindowScenario PRIVATE /W4 /utf-8)
   set_property(TARGET WindowScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_link_libraries(WindowScenario PRIVATE user32 shell32 gdi32)
+  add_test(NAME window-geometry COMMAND WindowScenario check-geometry "${CMAKE_CURRENT_BINARY_DIR}/geometry-$<CONFIG>.txt")
+
   add_executable(DataScenario tests/DataScenario.cpp src/system_data.cpp)
   target_compile_features(DataScenario PRIVATE cxx_std_20)
   target_compile_definitions(DataScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(DataScenario PRIVATE /W4 /utf-8 /EHsc)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
+
+  add_executable(ConfigScenario tests/ConfigScenario.cpp src/services.cpp src/history.cpp src/recovery.cpp)
+  target_compile_features(ConfigScenario PRIVATE cxx_std_20)
+  target_compile_definitions(ConfigScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(ConfigScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET ConfigScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(ConfigScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject crypt32)
+  add_test(NAME config-data COMMAND ConfigScenario "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigScenario/$<CONFIG>")
+
+  set_tests_properties(window-geometry config-data PROPERTIES TIMEOUT 30)
 endif()
 
 
