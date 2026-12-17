@@ -152,19 +152,24 @@ void App::drawWeather(HDC dc,RECT area) {
     const int artSize=std::min(p(96),std::max(p(28),(right-left)/3));
     const int artLeft=right-artSize-p(18);
     const int textLeft=left+p(15),textRight=artLeft-p(9);
-    label(forecast.place,textLeft,textRight,17,40,font,c.text);
-    label(weatherValue(forecast.observation.temperature,L"°"),textLeft,textRight,36,88,weatherTemperatureFont,c.text);
-    label(forecast.condition,textLeft,textRight,88,107,smallFont,c.quiet);
+    label(forecast.place,textLeft,textRight,21,43,font,c.text);
+    label(weatherValue(forecast.observation.temperature,L"°"),textLeft,textRight,43,89,weatherTemperatureFont,c.text);
+    auto details=forecast.condition;
     const bool hasToday=dayCount&&forecast.updated.compare(0,10,forecast.days.front().date)==0;
-    if(hasToday&&right-left>=p(340)){
+    if(hasToday){
         const auto& today=forecast.days.front();
-        if(today.high||today.low){
-            std::wstring summary;
-            if(today.high)summary=L"最高 "+weatherValue(today.high,L"°");
-            if(today.low){if(!summary.empty())summary+=L"   ";summary+=L"最低 "+weatherValue(today.low,L"°");}
-            label(summary,textLeft+p(113),textRight,89,107,smallFont,c.quiet);
+        std::wstring range;
+        if(today.high)range=L"最高 "+weatherValue(today.high,L"°");
+        if(today.low){
+            if(!range.empty())range+=L"　";
+            range+=L"最低 "+weatherValue(today.low,L"°");
+        }
+        if(!range.empty()){
+            const auto combined=details.empty()?range:details+L"　"+range;
+            if(details.empty()||ui::textWidth(combined,smallFont)+p(2)<=textRight-textLeft)details=combined;
         }
     }
+    label(details,textLeft,textRight,89,110,smallFont,c.quiet);
     weatherArt->draw(dc,symbolAt(artLeft,p(19)+(p(96)-artSize)/2,artSize),current,c,light,contrast);
 
     const auto rainLabel=[&](std::optional<int> rain,int x,int r,int top,int bottom){
@@ -185,26 +190,27 @@ void App::drawWeather(HDC dc,RECT area) {
         weatherArt->draw(dc,symbolAt(x-scaled/2,y(top),scaled),weatherIcon(code,day),c,light,contrast);
     };
 
-    label(L"時間別",left+p(4),right-p(58),127,151,bold,c.text);
     const auto row=weatherHours(area);
     const auto strip=ui::mix(c.base,c.card,.62);
     if(!contrast)ui::card(dc,row,p(19),strip);
     const int count=weatherHourCount(area);
-    const int inset=p(7),hourWidth=width(row)-2*inset;
+    const int inset=p(7),tileGap=p(1),hourWidth=width(row)-2*inset;
+    label(L"時間別",row.left+inset+tileGap,right-p(58),128,151,bold,c.text);
     for(int column=0;column<count;++column){
         const int hour=weatherHourOffset+column;
         const int x=row.left+inset+hourWidth*column/count,r=row.left+inset+hourWidth*(column+1)/count;
         const auto& reading=hour?forecast.hours[hour-1].reading:forecast.observation;
-        if(!hour)ui::card(dc,{x+p(1),y(155),r-p(1),y(245)},p(17),
+        if(!hour)ui::card(dc,{x+tileGap,y(155),r-tileGap,y(245)},p(17),
             contrast?c.base:ui::mix(c.raised,c.accent,.13),contrast?c.text:CLR_INVALID);
-        label(hour?std::wstring_view(forecast.hours[hour-1].time):L"現在",x,r,158,177,smallFont,hour?c.quiet:c.text,DT_CENTER);
-        condition(reading.code,reading.daylight,(x+r)/2,179,25);
-        label(weatherValue(reading.temperature,L"°"),x,r,207,229,bold,c.text,DT_CENTER);
-        rainLabel(reading.rain,x,r,229,245);
+        label(hour?std::wstring_view(forecast.hours[hour-1].time):L"現在",x,r,159,178,smallFont,hour?c.quiet:c.text,DT_CENTER);
+        condition(reading.code,reading.daylight,(x+r)/2,178,25);
+        label(weatherValue(reading.temperature,L"°"),x,r,203,222,bold,c.text,DT_CENTER);
+        rainLabel(reading.rain,x,r,222,240);
     }
 
-    label(L"週間",left+p(4),right,260,283,bold,c.text);
-    if(!dayCount)label(L"週間予報を取得できませんでした。",left+p(4),right,291,317,smallFont,c.quiet);
+    const int headingLeft=row.left+inset+tileGap;
+    label(L"週間",headingLeft,right,260,283,bold,c.text);
+    if(!dayCount)label(L"週間予報を取得できませんでした。",headingLeft,right,291,317,smallFont,c.quiet);
     std::array<WeatherChartSample,7> samples{};
     const bool showDates=right-left>=p(380);
     for(int i=0;i<dayCount;++i){
