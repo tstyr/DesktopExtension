@@ -5,6 +5,8 @@
 #include <optional>
 
 namespace dx {
+// Explorer and Notepad. Used for first run, reset and files without a pins key; a saved [] stays empty.
+std::vector<std::wstring> defaultPins();
 struct Config {
     bool notificationAccess{}, persistNotices{}, glass{true}, light{}, wallAccent{}, dockAlways{}, hideTaskbar{true}, saver{}, reserveTop{true};
     bool weatherBar{}, clockWidget{}, statsWidget{}, weatherWidget{}, widgetTransparent{};
@@ -14,12 +16,13 @@ struct Config {
     bool showMetrics{true}, showMedia{true}, showNotifications{true}, reduceMotion{};
     bool showAdditionalClocks{true};
     std::wstring game, keepPlaying, video, image, city;
-    std::vector<std::wstring> pins, gallery, favorites;
+    std::vector<std::wstring> pins{defaultPins()}, gallery, favorites;
     std::vector<int> modules{1, 2, 3, 9, 4, 5, 6, 7, 8};
     static Config load(bool safe);
     bool save() const;
     bool exportTo(const fs::path& path) const;
-    static bool importFrom(const fs::path& path, Config& config);
+    // userFile: a file picked by the user must contain at least one settings key.
+    static bool importFrom(const fs::path& path, Config& config, bool userFile=false);
 };
 struct Notice {
     unsigned id{};

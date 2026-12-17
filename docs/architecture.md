@@ -9,7 +9,7 @@
 | App Core | [main.cpp](../src/main.cpp)、[lifecycle.inc](../src/lifecycle.inc)、[common.h](../src/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
 | トップバー・メディア・コントロールセンター | [main.cpp](../src/main.cpp)、[dropdown.inc](../src/dropdown.inc)、[surface_ui.inc](../src/surface_ui.inc)、[panels_ui.inc](../src/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
 | Dock | [dock_ui.inc](../src/dock_ui.inc)、[icon_images.cpp](../src/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
-| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp)、[config_effects.cpp](../src/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
 | テーマ・描画・アニメーション | [design.h](../src/design.h)、[design.cpp](../src/design.cpp)、[glass.h](../src/glass.h)、[glass.cpp](../src/glass.cpp)、[main.cpp](../src/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
 | 通知・メディアサービス | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[history.cpp](../src/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
 | 壁紙・ウィジェット | [desktop.cpp](../src/desktop.cpp)、[thumbnails.cpp](../src/thumbnails.cpp)、[widget.cpp](../src/widget.cpp)、[weather.cpp](../src/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |

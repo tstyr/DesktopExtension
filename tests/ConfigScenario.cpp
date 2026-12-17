@@ -1,4 +1,5 @@
 #include "../src/services.h"
+#include "../src/config_effects.h"
 #include "../src/data_profile.h"
 
 #include <cstdio>
@@ -52,6 +53,68 @@ std::string readFixture(const dx::fs::path& path) {
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
+void checkStoredValues(const dx::fs::path& directory) {
+    const auto fixture = directory / "input.json";
+    const auto exported = directory / "exported.json";
+
+    dx::Config current;
+    current.city = L"keep";
+    for (const auto json : {R"({})", R"({"name":"other-tool","version":"1.0"})"}) {
+        writeFixture(fixture, json);
+        require(!dx::Config::importFrom(fixture, current, true), "a file without any setting was imported");
+        require(current.city == L"keep", "a rejected import overwrote the current settings");
+        dx::Config stored;
+        require(dx::Config::importFrom(fixture, stored), "startup loading of settings.json changed");
+    }
+    for (const auto json : {R"({"schemaVersion":1})", R"({"light":true})"}) {
+        writeFixture(fixture, json);
+        require(dx::Config::importFrom(fixture, current, true), "a settings file was rejected");
+    }
+
+    for (const auto [stored, loaded] : {std::pair{32, 32}, std::pair{40, 32}, std::pair{10, 16}}) {
+        dx::Config corner;
+        corner.corner = stored;
+        require(corner.exportTo(exported) && dx::Config::importFrom(exported, corner), "corner fixture failed");
+        require(corner.corner == loaded, "corner radius does not match the 16..32 slider");
+    }
+
+    const dx::Config defaults;
+    require(defaults.pins.size() == 2 && defaults.pins[0].ends_with(L"explorer.exe") &&
+        defaults.pins[1].ends_with(L"notepad.exe"), "first run and reset must have the default pins");
+    dx::Config pins;
+    writeFixture(fixture, R"({"light":true})");
+    require(dx::Config::importFrom(fixture, pins) && pins.pins == defaults.pins, "file without pins lost the defaults");
+    writeFixture(fixture, R"({"pins":[]})");
+    require(dx::Config::importFrom(fixture, pins) && pins.pins.empty(), "removed pins came back");
+    require(pins.exportTo(exported) && dx::Config::importFrom(exported, pins) && pins.pins.empty(),
+        "removed pins came back after saving");
+}
+
+void checkEffects() {
+    const dx::Config defaults;
+    const auto none = dx::configEffects(defaults, defaults);
+    require(!none.history && !none.eraseHistory && !none.notifications && !none.display && !none.reserve &&
+        !none.hideTaskbar && !none.clocks, "unchanged settings must not re-apply anything");
+
+    dx::Config active;
+    active.persistNotices = active.notificationAccess = true;
+    active.uiScale = 120;
+    active.reserveTop = active.hideTaskbar = active.showAdditionalClocks = false;
+
+    const auto reset = dx::configEffects(active, defaults);
+    require(reset.history && reset.eraseHistory, "reset must stop saving history, after asking");
+    require(reset.notifications, "reset must stop reading notifications");
+    require(reset.display && reset.reserve && reset.hideTaskbar && reset.clocks, "reset left the old layout");
+
+    const auto enable = dx::configEffects(defaults, active);
+    require(enable.history && !enable.eraseHistory && enable.notifications, "import must start history and access");
+    require(enable.display && enable.reserve && !enable.hideTaskbar && enable.clocks, "import left the old layout");
+
+    dx::Config face;
+    face.face = L"Meiryo UI";
+    require(dx::configEffects(defaults, face).display, "a font change must rebuild fonts");
+}
+
 void checkProfiles(const dx::fs::path& directory) {
     using dx::DataProfile;
     std::vector<std::wstring> normal{L"--settings"}, development{L"--dev-profile", L"--settings"};
@@ -100,7 +163,11 @@ int wmain(int argc, wchar_t** argv) {
     try {
         winrt::init_apartment();
         if (profiles) checkProfiles(argv[1]);
-        else checkConfig(argv[1]);
+        else {
+            checkConfig(argv[1]);
+            checkStoredValues(argv[1]);
+            checkEffects();
+        }
         winrt::uninit_apartment();
     } catch (const winrt::hresult_error& error) {
         std::fprintf(stderr, "ConfigScenario: WinRT error 0x%08lX\n",

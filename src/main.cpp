@@ -3,6 +3,7 @@
 #include "recovery.h"
 #include "data_profile.h"
 #include "services.h"
+#include "config_effects.h"
 #include "weather.h"
 #include "widget.h"
 #include "design.h"

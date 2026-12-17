@@ -162,13 +162,6 @@ void App::init() {
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
-    if(cfg.pins.empty()){
-        wchar_t windows[MAX_PATH]{};
-        if(GetWindowsDirectoryW(windows,MAX_PATH)) {
-            cfg.pins.push_back((fs::path(windows)/L"explorer.exe").wstring());
-            cfg.pins.push_back((fs::path(windows)/L"system32"/L"notepad.exe").wstring());
-        }
-    }
     material();
     measureBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);

@@ -304,6 +304,7 @@ void App::settingsCommand(int id,int event) {
     }
     if(event!=BN_CLICKED)return;
     bool changed=false,rebuild=true;
+    ConfigEffects effects;
     switch(id){
     case 1:showTool(Tool::search);return;
     case 2:showTool(Tool::apps);return;
@@ -312,17 +313,39 @@ void App::settingsCommand(int id,int event) {
         if(!path.empty()&&!cfg.exportTo(path))MessageBoxW(tool,L"設定を書き出せませんでした。",L"設定",MB_OK|MB_ICONWARNING);
         return;
     }
-    case 4:{
-        auto path=selectFile(tool,L"DesktopExtension 設定\0*.json\0");
-        if(path.empty())return;
-        changed=Config::importFrom(path,cfg);
-        if(!changed)MessageBoxW(tool,L"設定ファイルを読み込めませんでした。",L"設定",MB_OK|MB_ICONWARNING);
-        else {material();startVideo(cfg.video);if(!cfg.hideTaskbar)taskbar(false);}
+    case 4:case 5:{
+        Config next;
+        if(id==4){
+            auto path=selectFile(tool,L"DesktopExtension 設定\0*.json\0");
+            if(path.empty())return;
+            if(!Config::importFrom(path,next,true)){
+                MessageBoxW(tool,L"設定ファイルを読み込めませんでした。",L"設定",MB_OK|MB_ICONWARNING);return;
+            }
+        }else if(MessageBoxW(tool,L"機能設定と外観を初期化します。壁紙の原本は保持されます。",L"初期化",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
+        // Stopping persistence deletes the saved history: confirm as toggle 46 does, otherwise keep saving.
+        if(services&&configEffects(cfg,next).eraseHistory&&
+            MessageBoxW(tool,L"保存した通知履歴を削除しますか？\n「キャンセル」の場合は永続履歴の保存を続けます。",L"永続履歴",
+                MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDOK)next.persistNotices=true;
+        if(exiting)return;
+        effects=configEffects(cfg,next);cfg=std::move(next);changed=true;
+        // Safe mode never autosaves, so an explicit replacement (docs/recovery.md) is written here.
+        if(safe&&!exercise&&reviewAssets.empty()&&!cfg.save())
+            MessageBoxW(tool,L"設定を保存できませんでした。",L"設定",MB_OK|MB_ICONWARNING);
+        if(services){
+            if(effects.history)services->persistHistory(cfg.persistNotices);
+            if(effects.notifications){
+                if(cfg.notificationAccess)services->requestNotifications();
+                else services->stopNotifications();
+            }
+        }
+        if(!safe)refreshWallpaperTint();
+        material();
+        if(!safe||cfg.video.empty())startVideo(cfg.video);
+        // Reset leaves the standard taskbar visible; only an imported file newly hides it.
+        if(id==5||!cfg.hideTaskbar)taskbar(false);
+        else if(effects.hideTaskbar)taskbar(true);
         break;
     }
-    case 5:
-        if(MessageBoxW(tool,L"機能設定と外観を初期化します。壁紙の原本は保持されます。",L"初期化",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
-        cfg=Config{};taskbar(false);startVideo({});material();changed=true;break;
     case 6:case 7:cfg.glass=id==6;material();changed=true;break;
     case 8:case 9:case 57:cfg.systemTheme=id==57;if(id!=57)cfg.light=id==8;material();changed=true;break;
     case 10:cfg.reduceMotion=!cfg.reduceMotion;changed=true;break;
@@ -414,12 +437,16 @@ void App::settingsCommand(int id,int event) {
     default:return;
     }
     if(changed){
-        if(id==63)updateCalendarClocks();
+        if(id==63||effects.clocks)updateCalendarClocks();
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
-        if(id==47||id==52){display();layoutSettings();}
-        else if(rebuild)buildTool();
+        // display() also rebuilds the tool window and reserves the work area.
+        if(id==47||id==52||effects.display){display();layoutSettings();}
+        else{
+            if(effects.reserve)reserve();
+            if(rebuild)buildTool();
+        }
     }
 }
 void App::galleryGrid() {
