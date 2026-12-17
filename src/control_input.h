@@ -2,8 +2,20 @@
 #include <windows.h>
 #include <commctrl.h>
 
-// Which common-control notification codes stand for one physical input.
+// How physical input maps onto the controls of a window.
 namespace dx {
+// The topmost shown, enabled child at a screen point, or null. The glass input window receives the
+// pointer exactly where the content is color-keyed, and ChildWindowFromPointEx counts those pixels
+// as outside the content, so the lookup goes by the children's rectangles.
+inline HWND childAt(HWND parent, POINT screen) {
+    for (auto child = GetWindow(parent, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+        RECT bounds{};
+        if ((GetWindowLongPtrW(child, GWL_STYLE) & WS_VISIBLE) && IsWindowEnabled(child) &&
+            GetWindowRect(child, &bounds) && PtInRect(&bounds, screen)) return child;
+    }
+    return nullptr;
+}
+
 // A BS_NOTIFY button reports the second press of a double-click as BN_DOUBLECLICKED and sends
 // nothing on its release, so each code is one press. Focus notifications are not presses.
 constexpr bool buttonPressed(int code) { return code == BN_CLICKED || code == BN_DOUBLECLICKED; }
