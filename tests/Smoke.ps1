@@ -70,7 +70,7 @@ try {
             Start-Sleep -Milliseconds 250
         }while($deadline.Elapsed.TotalSeconds -lt 8)
         if(Test-Path -LiteralPath $report){Get-Content -LiteralPath $report}
-        if($probe.ExitCode -ne 0){throw 'The top-bar controls did not appear after startup without media'}
+        if($probe.ExitCode -ne 0){throw 'The top bar was not laid out or let clicks through after startup without media'}
         'PASS: controls laid out after startup without media'
         if($Case -eq 'Dropdown'){
             $detailReport = Join-Path $dest 'Dropdown-controls.txt'
