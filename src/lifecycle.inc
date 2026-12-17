@@ -205,6 +205,10 @@ void App::init() {
     initialized=true;
     if(closeRequested)PostMessageW(bar,WM_CLOSE,0,0);
 }
+void App::saveDirtyConfig() {
+    if(safe||exercise||!reviewAssets.empty()||!dirtyConfig)return;
+    if(cfg.save())dirtyConfig=false; else log(L"Settings save failed");
+}
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
@@ -231,7 +235,7 @@ void App::shutdown() {
     if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
-    if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
+    saveDirtyConfig();
     if(tool)DestroyWindow(tool);
     if(dropdown)DestroyWindow(dropdown);
     if(preview)DestroyWindow(preview); // Also destroys the owned thumbnail window.
@@ -630,7 +634,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         return TRUE;
     case WM_ENDSESSION:
-        if(hwnd==bar&&!w&&cancelSessionEnd(shellHidden,sessionRehide,temporaryTray)){restoreTaskbar();taskbar(true);}
+        if(hwnd!=bar)return 0;
+        if(w)saveDirtyConfig(); // The process ends without shutdown().
+        else if(cancelSessionEnd(shellHidden,sessionRehide,temporaryTray)){restoreTaskbar();taskbar(true);}
         return 0;
     case WM_CLOSE:
         if(hwnd==bar){

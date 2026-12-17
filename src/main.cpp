@@ -368,6 +368,7 @@ private:
     HWND button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h=33);
     void init();
     void shutdown();
+    void saveDirtyConfig();
     void display();
     void material();
     void reserve();
