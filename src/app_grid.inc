@@ -26,6 +26,7 @@ void App::positionGrid() {
 }
 void App::filterGrid() {
     if(gridButtons.empty())return;
+    gridWheelRemainder=0;
     const auto query=windowText(find);
     if(query!=latestSearch)gridPage=0;
     latestSearch=query;
@@ -44,11 +45,13 @@ void App::filterGrid() {
     }
     showGridPage();
 }
-void App::showGridPage() {
+void App::showGridPage(int offset) {
     const auto pageSize=gridButtons.size();
     if(!pageSize)return;
     const int pageCount=std::max(1,static_cast<int>((gridMatches.size()+pageSize-1)/pageSize));
-    gridPage=std::clamp(gridPage,0,pageCount-1);
+    const int nextPage=std::clamp(gridPage+offset,0,pageCount-1);
+    if(offset&&nextPage==gridPage)return;
+    gridPage=nextPage;
     const auto first=static_cast<size_t>(gridPage)*pageSize;
     const auto last=std::min(first+pageSize,gridMatches.size());
     results.assign(gridMatches.begin()+first,gridMatches.begin()+last);
