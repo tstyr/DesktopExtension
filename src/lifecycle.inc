@@ -525,8 +525,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             const int id=GetDlgCtrlID(ctrl);
             const auto code=LOWORD(w);
             if(panel==Panel::media&&ctrl==slider){
-                if(GetCapture()!=slider&&(code==TB_LINEUP||code==TB_LINEDOWN||code==TB_PAGEUP||
-                    code==TB_PAGEDOWN||code==TB_TOP||code==TB_BOTTOM))commitMediaSeek();
+                if(GetCapture()!=slider&&seekRequested(code))commitMediaSeek();
             }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
                 if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }

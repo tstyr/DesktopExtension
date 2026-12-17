@@ -11,6 +11,7 @@
 // so nothing is ever shown and no desktop state is read or changed.
 namespace {
 std::vector<int> buttonCodes;
+std::vector<int> scrollCodes;
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -22,6 +23,10 @@ void require(bool condition, const char* message) {
 LRESULT CALLBACK parentProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_COMMAND && l) {
         buttonCodes.push_back(HIWORD(w));
+        return 0;
+    }
+    if (message == WM_HSCROLL && l) {
+        scrollCodes.push_back(LOWORD(w));
         return 0;
     }
     return DefWindowProcW(window, message, w, l);
@@ -54,10 +59,36 @@ void checkButtonPresses(HWND parent) {
     require(!buttonCodes.empty() && presses() == 0, "focus notifications must not press the button");
     DestroyWindow(button);
 }
+
+void checkSeekRequests(HWND parent) {
+    const auto slider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_NOTICKS,
+        0, 0, 280, 31, parent, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
+    require(slider != nullptr, "trackbar creation failed");
+    SendMessageW(slider, TBM_SETRANGE, FALSE, MAKELPARAM(0, 1000));
+    SendMessageW(slider, TBM_SETLINESIZE, 0, 10);
+    SendMessageW(slider, TBM_SETPAGESIZE, 0, 100);
+    // Returns how many seeks one input asks for, starting from the middle of the track.
+    const auto seeks = [&](auto input) {
+        SendMessageW(slider, TBM_SETPOS, TRUE, 500);
+        scrollCodes.clear();
+        input();
+        require(SendMessageW(slider, TBM_GETPOS, 0, 0) != 500, "the input must move the thumb");
+        return std::count_if(scrollCodes.begin(), scrollCodes.end(), dx::seekRequested);
+    };
+    for (const int notch : {WHEEL_DELTA, -WHEEL_DELTA})
+        require(seeks([&] { SendMessageW(slider, WM_MOUSEWHEEL, MAKEWPARAM(0, notch), 0); }) == 1,
+            "one wheel notch must seek once");
+    for (const WPARAM key : {VK_LEFT, VK_RIGHT, VK_PRIOR, VK_NEXT, VK_HOME, VK_END})
+        require(seeks([&] {
+            SendMessageW(slider, WM_KEYDOWN, key, 0);
+            SendMessageW(slider, WM_KEYUP, key, 0);
+        }) == 1, "one key press must seek once");
+    DestroyWindow(slider);
+}
 }
 
 int main() {
-    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+    INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     require(InitCommonControlsEx(&controls) != FALSE, "common controls are unavailable");
     WNDCLASSW type{};
     type.hInstance = GetModuleHandleW(nullptr);
@@ -68,6 +99,7 @@ int main() {
         HWND_MESSAGE, nullptr, type.hInstance, nullptr);
     require(parent != nullptr, "message-only window creation failed");
     checkButtonPresses(parent);
+    checkSeekRequests(parent);
     DestroyWindow(parent);
     return 0;
 }
