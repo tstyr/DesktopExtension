@@ -59,8 +59,13 @@ public:
 private:
     std::shared_ptr<State> state_;
 };
-enum class AppKind { application,settings,file };
-struct AppItem { std::wstring name, target; AppKind kind{AppKind::application}; };
+enum class AppKind { application,settings,file,folder };
+struct AppItem {
+    std::wstring name, target;
+    AppKind kind{AppKind::application};
+    std::wstring group;
+};
+std::vector<AppItem> startMenuApps(std::vector<AppItem> apps);
 std::vector<AppItem> installedApps();
 void launchTarget(const std::wstring& target);
 HICON targetIcon(const std::wstring& target);

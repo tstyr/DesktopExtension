@@ -15,9 +15,7 @@ std::wstring dockAppName(const std::wstring& path) {
 }
 
 double dockMagnification(int at,int hover) {
-    if(hover<0)return 0;
-    const int distance=std::abs(at-hover);
-    return distance==0?1:distance==1?.39:0;
+    return at==hover?1.0:0.0;
 }
 }
 
@@ -107,12 +105,12 @@ void App::layoutDock() {
     const int bottom=(shellHidden?screen.rcMonitor.bottom:displayInfo.rcWork.bottom)-p(8);
     const int count=std::max(1,static_cast<int>(dockChildren.size()));
     const int slot=std::clamp((width(screen.rcMonitor)-p(42))/count,p(25),p(58));
-    const int w=p(22)+slot*count,h=p(67),x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2;
+    const int w=2*p(11)+slot*count,h=p(67),x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2;
     dockRect={x,bottom-h,x+w,bottom};
     SetWindowPos(dock,HWND_TOPMOST,x,bottom-h+static_cast<int>(dockOffset),w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
     crop(dock,w,h,p(22));
     for(int i=0;i<static_cast<int>(dockChildren.size());++i)
-        SetWindowPos(dockChildren[i],nullptr,p(10)+i*slot,p(3),slot,h-p(7),SWP_NOACTIVATE|SWP_NOZORDER);
+        SetWindowPos(dockChildren[i],nullptr,p(11)+i*slot,p(3),slot,h-p(7),SWP_NOACTIVATE|SWP_NOZORDER);
     syncSurface(dock);
     InvalidateRect(dock,nullptr,FALSE);
 }
@@ -170,7 +168,12 @@ public:
 }
 void App::selectDock(int at) {
     closePreview();
-    if(at==0){showTool(Tool::apps);return;}
+    if(at==0){
+        if(tool&&toolType==Tool::apps)closeTool();
+        else showTool(Tool::apps);
+        return;
+    }
+    if(tool&&toolType==Tool::apps)closeTool();
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
     if(item.windows.empty()){launchTarget(item.exe);return;}
@@ -179,14 +182,18 @@ void App::selectDock(int at) {
     for(size_t i=0;i<item.windows.size();++i)
         menu.add(static_cast<UINT>(1+i),windowText(item.windows[i]));
     POINT point{};GetCursorPos(&point);
+    hoverDock(-1);
     dockMenuOpen=true;SetForegroundWindow(dock);
     const int choice=TrackPopupMenu(menu.get(),TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,point.x,dockRect.top,0,dock,nullptr);
+    PostMessageW(dock,WM_NULL,0,0);
     dockMenuOpen=false;
     if(choice>0&&static_cast<size_t>(choice)<=item.windows.size())activate(item.windows[choice-1]);
+    refreshDockVisibility();
 }
 void App::contextDock(int at) {
     closePreview();
     if(at==0){showTool(Tool::settings);return;}
+    if(tool&&toolType==Tool::apps)closeTool();
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
     auto pin=std::find_if(cfg.pins.begin(),cfg.pins.end(),[&](auto& value){return equal(value,item.exe);});
@@ -213,6 +220,7 @@ void App::closePreview() {
     dockPreviewDue=0;
     if(bar)KillTimer(bar,dockPreviewTimer);
     hideTip(dockTip);
+    if(previewImage&&IsWindowVisible(previewImage))ShowWindow(previewImage,SW_HIDE);
     if(preview&&IsWindowVisible(preview))ShowWindow(preview,SW_HIDE);
     if(thumbnail){DwmUnregisterThumbnail(thumbnail);thumbnail=nullptr;}
     previewSource=nullptr;
@@ -233,23 +241,28 @@ void App::showDockPreview() {
     const auto source=dockPreviewSource();
     closePreview();
     if(source&&!preview)preview=window(previewClass,L"Dock プレビュー",WS_POPUP,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST);
+    if(preview&&!previewImage){
+        previewImage=window(previewClass,L"Dock キャプチャ",WS_POPUP,WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW|WS_EX_TOPMOST);
+        if(previewImage)SetWindowLongPtrW(previewImage,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(preview));
+    }
     previewSource=source;
     dockTip.text=windowText(dockChildren[dockHover]);
     const int availableWidth=width(screen.rcMonitor)-2*p(9);
-    const int w=std::min(p(244),availableWidth),imageHeight=p(116),h=imageHeight+p(10);
+    const int inset=p(5),outerRadius=p(11),innerRadius=std::max(0,outerRadius-inset);
+    const int w=std::min(p(244),availableWidth),imageHeight=p(116),h=imageHeight+2*inset;
     const int centerX=anchor.left+width(anchor)/2;
     RECT capture{};
-    if(source&&preview&&w>0&&SUCCEEDED(DwmRegisterThumbnail(preview,source,&thumbnail))){
+    if(source&&previewImage&&w>2*inset&&SUCCEEDED(DwmRegisterThumbnail(previewImage,source,&thumbnail))){
         SIZE natural{};
         if(SUCCEEDED(DwmQueryThumbnailSourceSize(thumbnail,&natural))&&natural.cx>0&&natural.cy>0){
-            const auto ratio=std::min(static_cast<double>(std::max(1,w-p(12)))/natural.cx,
+            const auto ratio=std::min(static_cast<double>(w-2*inset)/natural.cx,
                 static_cast<double>(imageHeight)/natural.cy);
             const int iw=std::max(1,static_cast<int>(natural.cx*ratio)),ih=std::max(1,static_cast<int>(natural.cy*ratio));
-            const int left=(w-iw)/2,top=p(5)+(imageHeight-ih)/2;
+            const int left=(w-iw)/2,top=inset+(imageHeight-ih)/2;
             capture={left,top,left+iw,top+ih};
             DWM_THUMBNAIL_PROPERTIES props{};
             props.dwFlags=DWM_TNP_RECTDESTINATION|DWM_TNP_VISIBLE|DWM_TNP_OPACITY;
-            props.fVisible=TRUE;props.opacity=255;props.rcDestination=capture;
+            props.fVisible=TRUE;props.opacity=255;props.rcDestination={0,0,iw,ih};
             if(FAILED(DwmUpdateThumbnailProperties(thumbnail,&props))){
                 DwmUnregisterThumbnail(thumbnail);
                 thumbnail=nullptr;
@@ -266,8 +279,11 @@ void App::showDockPreview() {
     const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+p(9),
         static_cast<int>(screen.rcMonitor.right)-w-p(9));
     const int y=anchor.top-h-p(13);
-    crop(preview,w,h,p(11));
+    const int iw=width(capture),ih=height(capture);
+    crop(preview,w,h,outerRadius);
     SetWindowPos(preview,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    crop(previewImage,iw,ih,std::min(innerRadius,std::min(iw,ih)/2));
+    SetWindowPos(previewImage,HWND_TOPMOST,x+capture.left,y+capture.top,iw,ih,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     InvalidateRect(preview,nullptr,FALSE);
     // The compositor draws the thumbnail above the host's paint surface.
     const int labelY=y+std::max(p(5),static_cast<int>(capture.bottom)-p(5)-p(tooltipHeight));
@@ -320,6 +336,14 @@ void App::hoverDock(int at) {
             InvalidateRect(dockChildren[i],nullptr,FALSE);
         }
         return;
+    }
+    if(at>=0){
+        // A new hover keeps only its own icon enlarged during the transition.
+        for(size_t i=0;i<magnification.size();++i){
+            if(i==static_cast<size_t>(at)||magnification[i]==0)continue;
+            magnification[i]=0;
+            InvalidateRect(dockChildren[i],nullptr,FALSE);
+        }
     }
     magnifyFrom=magnification;
     magnifyStart=ticks();
@@ -386,8 +410,10 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         const int mid=width(r)/2,bottom=height(r)-p(2);
         if(at==0){
             const int box=std::min(p(38),width(r)-p(3));
-            ui::card(dc,{mid-box/2,(height(r)-box)/2-p(2),mid+box/2,(height(r)+box)/2-p(2)},p(11),isHover?c.hover:c.card,c.line);
-            centered(Glyph::grid,p(20),c.accent);
+            const int centerY=height(r)/2-p(3);
+            ui::card(dc,symbolAt(mid-box/2,centerY-box/2,box),p(11),isHover?c.hover:c.card,c.line);
+            const int glyph=std::min(p(20),box);
+            ui::icon(dc,Glyph::grid,symbolAt(mid-glyph/2,centerY-glyph/2,glyph),c.accent);
         }else if(at>0&&static_cast<size_t>(at)<=dockItems.size()){
             const auto& app=dockItems[at-1];
             const auto iconArea=symbolAt((width(r)-size)/2,(height(r)-size)/2-p(3),size);
@@ -476,6 +502,10 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         const int knob=x+p(enabled?19:3);
         ui::card(dc,symbolAt(knob,y+p(3),p(15)),p(8),enabled?(lightTheme()?c.card:c.base):c.card);
         return;
+    }
+    if(onTool&&toolType==Tool::apps&&id==setting+95){
+        if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),c.hover,focused?c.focus:CLR_INVALID);
+        centered(Glyph::back,p(17),tint);return;
     }
     if(onTool&&id==setting+98){
         if(isHover||pressed)ui::card(dc,cardBox,p(8),c.hover);
