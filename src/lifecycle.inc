@@ -149,14 +149,10 @@ void App::timer(UINT_PTR id) {
 void App::init() {
     auto popup=(inspection?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW)|WS_EX_TOPMOST|WS_EX_NOACTIVATE;
     bar=window(barClass,L"DesktopExtension トップバー",WS_POPUP|WS_CLIPCHILDREN,popup);
-    // Mark the profile at once: a waiting --exit can find the bar as soon as it exists.
-    const bool marked=dataProfile()!=DataProfile::development||
-        (bar&&SetPropW(bar,developmentBarProperty,reinterpret_cast<HANDLE>(1)));
     dropdown=window(dropdownClass,L"DesktopExtension 詳細",WS_POPUP|WS_CLIPCHILDREN,popup);
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
-    if(!marked){log(L"Development profile window identification failed");PostQuitMessage(2);return;}
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     refreshAdditionalClocks();
@@ -272,6 +268,16 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(hwnd==settingsNav.window)return settingsPaneMessage(settingsNav,msg,w,l);
     if(taskbarCreated&&msg==taskbarCreated){if(hwnd==bar)reconnect();return 0;}
     switch(msg){
+    case WM_NCCREATE:{
+        // Mark the development bar now: FindWindowW cannot return it yet, so a waiting --exit never sees it
+        // unmarked. bar is not assigned until CreateWindowExW returns, so identify it by class.
+        wchar_t cls[64]{};
+        if(dataProfile()==DataProfile::development&&GetClassNameW(hwnd,cls,64)&&std::wstring_view(cls)==barClass&&
+            !SetPropW(hwnd,developmentBarProperty,reinterpret_cast<HANDLE>(1))){
+            log(L"Development profile window identification failed");return FALSE; // CreateWindowExW then fails.
+        }
+        break;
+    }
     case WM_NCCALCSIZE:case WM_NCPAINT:
         if(hwnd==tool&&toolType==Tool::settings)return 0;
         break;
