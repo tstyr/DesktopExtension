@@ -1,7 +1,7 @@
 void App::panelWidgets() {
     for(auto ctrl:panelChildren)DestroyWindow(ctrl);
     panelChildren.clear();list=nullptr;slider=nullptr;
-    const int inset=panel==Panel::fresh||panel==Panel::calendar?0:26;
+    const int inset=dropdownInset()?26:0;
     const auto add=[&](const wchar_t* title,int id,int x,int y,int w,int h=34) {
         auto handle=button(dropdown,title,detail+id,x,y-inset,w,h);panelChildren.push_back(handle);return handle;
     };
@@ -22,15 +22,16 @@ void App::panelWidgets() {
     const auto row=[&](const std::wstring& value){SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));};
     switch(panel){
     case Panel::media:{
-        const auto& media=snapshot.media;
-        EnableWindow(add(L"前の曲",1,153,105,36,38),media.previous);
-        EnableWindow(add(media.playing?L"一時停止":L"再生",2,195,98,49,49),media.toggle);
-        EnableWindow(add(L"次の曲",3,252,105,36,38),media.next);
-        if(media.seek&&media.length>0){
-            auto progress=std::clamp(media.position*1000/media.length,0LL,1000LL);
-            range(30,L"再生位置",67,163,312,1000,static_cast<int>(progress));
-        }
-        if(snapshot.mediaSources.size()>1)add(L"セッション",22,330,108,95,31);
+        add(L"前の曲",1,126,135,38,38);
+        add(L"再生",2,179,130,48,48);
+        add(L"次の曲",3,242,135,38,38);
+        auto position=range(30,L"再生位置",59,180,283,mediaSliderMax,0);
+        SendMessageW(position,TBM_SETLINESIZE,0,mediaSliderMax/100);
+        SendMessageW(position,TBM_SETPAGESIZE,0,mediaSliderMax/10);
+        add(L"セッション",22,293,138,95,32);
+        mediaSecond=-1;
+        updateMediaControls();
+        updateMediaProgress();
         break;
     }
     case Panel::notice:{
@@ -88,7 +89,7 @@ void App::panelWidgets() {
         break;
     }
     case Panel::weather:
-        add(L"Open-Meteo",21,18,346,125);add(L"天気の設定",20,150,346,127);break;
+        add(L"Open-Meteo",21,14,0,102,28);add(L"天気の設定",20,122,0,106,28);break;
     case Panel::calendar:
         add(L"前の月",calendarPrevious,225,14,34,30);
         add(L"次の月",calendarNext,263,14,34,30);
@@ -100,6 +101,59 @@ void App::panelWidgets() {
         for(const auto& path:cfg.gallery)row(filename(path));
         break;
     default:break;
+    }
+}
+void App::updateMediaControls() {
+    const auto& media=snapshot.media;
+    const auto enable=[&](int id,bool enabled){
+        if(const auto control=GetDlgItem(dropdown,detail+id);control&&(IsWindowEnabled(control)!=FALSE)!=enabled)
+            EnableWindow(control,enabled);
+    };
+    enable(1,media.previous);
+    enable(2,media.toggle);
+    enable(3,media.next);
+    const auto play=GetDlgItem(dropdown,detail+2);
+    const auto caption=media.playing?L"一時停止":L"再生";
+    if(play&&windowText(play)!=caption)SetWindowTextW(play,caption);
+    if(const auto sessions=GetDlgItem(dropdown,detail+22);sessions){
+        const bool visible=(GetWindowLongPtrW(sessions,GWL_STYLE)&WS_VISIBLE)!=0;
+        const bool available=snapshot.mediaSources.size()>1;
+        if(visible!=available)ShowWindow(sessions,available?SW_SHOWNA:SW_HIDE);
+    }
+}
+long long App::mediaPosition() const {
+    const auto& media=snapshot.media;
+    if(media.canSeek()&&slider&&GetCapture()==slider)
+        return mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)));
+    if(media.canSeek()&&media.pendingPosition)return std::clamp(*media.pendingPosition,media.minSeek,media.maxSeek);
+    return media.positionNow(ticks());
+}
+long long App::mediaSeekTarget(int sliderValue) const {
+    const auto& media=snapshot.media;
+    const auto target=media.length/mediaSliderMax*sliderValue+(media.length%mediaSliderMax)*sliderValue/mediaSliderMax;
+    return std::clamp(target,media.minSeek,media.maxSeek);
+}
+void App::commitMediaSeek() {
+    const auto& media=snapshot.media;
+    if(panel==Panel::media&&requestedPanel==Panel::media&&slider&&services&&media.canSeek())
+        services->seekMedia(media.item,mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0))));
+}
+void App::updateMediaProgress(bool timelineChanged) {
+    const auto& media=snapshot.media;
+    const auto position=mediaPosition();
+    if(slider){
+        const bool seekable=media.canSeek();
+        if((IsWindowEnabled(slider)!=FALSE)!=seekable)EnableWindow(slider,seekable);
+        if(GetCapture()!=slider){
+            const auto value=mediaSliderValue(position,media.length);
+            if(SendMessageW(slider,TBM_GETPOS,0,0)!=value)SendMessageW(slider,TBM_SETPOS,TRUE,value);
+        }
+    }
+    const auto seconds=media.length>0?position/10000000:-1;
+    if(timelineChanged||seconds!=mediaSecond){
+        mediaSecond=seconds;
+        const auto timeline=dropdownContent({p(18),p(180),p(395),p(211)});
+        InvalidateRect(dropdown,&timeline,FALSE);
     }
 }
 void App::panelCommand(int id,int event) {
@@ -185,6 +239,7 @@ void App::drawDropdown(HDC dc,RECT area) {
     if(!dropdownGlass)ui::card(dc,area,p(cfg.corner),CLR_INVALID,c.line);
     if(panel==Panel::closed)return;
     if(panel==Panel::calendar){drawCalendar(dc,area);return;}
+    if(panel==Panel::weather){drawWeather(dc,area);return;}
 
     if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);
@@ -214,19 +269,5 @@ void App::drawDropdown(HDC dc,RECT area) {
         auto net=telemetry.networkAvailable?L"受信 "+std::to_wstring(static_cast<int>(telemetry.received/1024))+L" / 送信 "+
             std::to_wstring(static_cast<int>(telemetry.sent/1024))+L" KiB/s":L"通信速度  —";
         surfaceText(dc,net,dropdownContent({p(22),p(238),area.right-p(20),p(263)}),smallFont,c.quiet);
-    }
-    if(panel==Panel::weather){
-        ui::icon(dc,Glyph::cloud,dropdownContent(symbolAt(p(22),p(61),p(35))),c.accent);
-        surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,dropdownContent({p(72),p(55),area.right-p(22),p(85)}),heading,c.text);
-        const auto value=forecast.current.empty()?(forecast.busy?L"取得中":L"天気を取得できません"):forecast.current;
-        surfaceText(dc,value,dropdownContent({p(72),p(87),area.right-p(22),p(113)}),bold,c.accent);
-        surfaceText(dc,forecast.updated.empty()?L"":(forecast.stale?L"前回の取得  ":L"更新  ")+forecast.updated,
-            dropdownContent({p(22),p(113),area.right-p(22),p(142)}),smallFont,c.quiet);
-        ui::card(dc,dropdownContent({p(18),p(149),p(259),p(328)}),p(13),c.card,c.line);
-        ui::card(dc,dropdownContent({p(271),p(149),area.right-p(18),p(328)}),p(13),c.card,c.line);
-        surfaceText(dc,L"週間予報",dropdownContent({p(32),p(161),p(244),p(186)}),bold,c.text);
-        surfaceText(dc,L"時間別",dropdownContent({p(285),p(161),area.right-p(32),p(186)}),bold,c.text);
-        ui::label(dc,forecast.daily,dropdownContent({p(31),p(192),p(249),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
-        ui::label(dc,forecast.hourly,dropdownContent({p(284),p(192),area.right-p(27),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
     }
 }

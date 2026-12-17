@@ -2,6 +2,7 @@
 #include "common.h"
 #include <memory>
 #include <deque>
+#include <optional>
 
 namespace dx {
 struct Config {
@@ -28,7 +29,18 @@ struct NowPlaying {
     std::wstring title, artist, app;
     bool playing{}, toggle{}, next{}, previous{}, seek{};
     long long position{}, length{}, start{};
+    long long minSeek{}, maxSeek{};
+    ULONGLONG positionAt{};
+    double rate{1.0};
+    unsigned long long item{};
+    std::optional<long long> pendingPosition;
     std::vector<BYTE> artwork;
+
+    bool canSeek() const { return seek&&length>0&&maxSeek>minSeek; }
+    long long positionNow(ULONGLONG now) const {
+        const auto elapsed=playing&&positionAt&&now>positionAt?(now-positionAt)*10000.0*rate:0.0;
+        return elapsed>=length-position?length:position+static_cast<long long>(elapsed);
+    }
 };
 struct ServiceSnapshot {
     NowPlaying media;
@@ -53,14 +65,20 @@ public:
     void persistHistory(bool enabled);
     void markRead();
     void selectMedia(const std::wstring& source);
-    void transport(int command, long long value = 0);
+    void transport(int command);
+    void seekMedia(unsigned long long item, long long position);
     ServiceSnapshot snapshot() const;
     struct State;
 private:
     std::shared_ptr<State> state_;
 };
-enum class AppKind { application,settings,file };
-struct AppItem { std::wstring name, target; AppKind kind{AppKind::application}; };
+enum class AppKind { application,settings,file,folder };
+struct AppItem {
+    std::wstring name, target;
+    AppKind kind{AppKind::application};
+    std::wstring group;
+};
+std::vector<AppItem> startMenuApps(std::vector<AppItem> apps);
 std::vector<AppItem> installedApps();
 void launchTarget(const std::wstring& target);
 HICON targetIcon(const std::wstring& target);

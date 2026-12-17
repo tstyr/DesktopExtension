@@ -1,4 +1,5 @@
 #include "glass.h"
+#include <commctrl.h>
 #include <cstring>
 #include <windowsx.h>
 
@@ -16,9 +17,10 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 }
 LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     const auto content = reinterpret_cast<HWND>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    const bool aboveContent = GetWindowLongPtrW(hwnd, inputModeOffset) == static_cast<LONG_PTR>(SurfaceInput::aboveContent);
     const auto controlUnderPointer = [&] {
         POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        if (GetWindowLongPtrW(hwnd, inputModeOffset) == static_cast<LONG_PTR>(SurfaceInput::aboveContent)) {
+        if (aboveContent) {
             // The bar covers color-keyed pixels as well as the painted glyphs.
             ClientToScreen(hwnd, &point);
             for (auto child = GetWindow(content, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
@@ -34,20 +36,28 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     };
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg == WM_MOUSEMOVE && content) {
-        TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
-        TrackMouseEvent(&tracking);
-        PostMessageW(content, WM_SURFACE_HOVER, reinterpret_cast<WPARAM>(controlUnderPointer()), 0);
+        if (!aboveContent) {
+            TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
+            TrackMouseEvent(&tracking);
+            PostMessageW(content, WM_SURFACE_HOVER, reinterpret_cast<WPARAM>(controlUnderPointer()), 0);
+        }
         return 0;
     }
     if (msg == WM_MOUSELEAVE && content) {
-        PostMessageW(content,WM_SURFACE_HOVER,0,0);
+        if (!aboveContent) PostMessageW(content,WM_SURFACE_HOVER,0,0);
         return 0;
     }
     if (msg == WM_LBUTTONDOWN && content) {
         const auto target = controlUnderPointer();
-        wchar_t type[16]{};
+        wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
-        if (std::wstring_view(type) == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+        const std::wstring_view controlType(type);
+        if (controlType == TRACKBAR_CLASSW) {
+            // Color-keyed pixels route the press through this backing window.
+            POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            MapWindowPoints(hwnd, target, &point, 1);
+            SendMessageW(target, msg, w, MAKELPARAM(point.x, point.y));
+        } else if (controlType == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
         return 0;
     }
     if (msg == WM_LBUTTONUP && content) {

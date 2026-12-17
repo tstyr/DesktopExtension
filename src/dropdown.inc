@@ -38,14 +38,14 @@ void App::layoutDropdown() {
     if(!dropdown||panel==Panel::closed)return;
     SIZE size{};
     switch(panel){
-    case Panel::media:size={446,211};break;
+    case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
     case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
     case Panel::monitor:size={422,278};break;
     case Panel::calendar:size={316,298};break;
     case Panel::wallpaper:size={480,312};break;
-    case Panel::weather:size={482,395};break;
-    case Panel::fresh:size={416,126};break;
+    case Panel::weather:size={502,forecast.current.empty()?132:409};break;
+    case Panel::fresh:size={328,94};break;
     default:return;
     }
     RECT barBounds{};
@@ -61,6 +61,10 @@ void App::layoutDropdown() {
     if(!EqualRect(&old,&intended)){
         SetWindowPos(dropdown,HWND_TOPMOST,intended.left,intended.top,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
         syncSurface(dropdown);
+    }
+    if(panel==Panel::weather){
+        SetWindowPos(GetDlgItem(dropdown,detail+21),nullptr,p(14),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        SetWindowPos(GetDlgItem(dropdown,detail+20),nullptr,w-p(120),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     }
     ui::clipSurface(dropdown,w,h,p(cfg.corner));
     RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
@@ -168,9 +172,8 @@ bool App::overDropdown(POINT position) const {
 
 void App::changePanel(bool changingTab) {
     panel=requestedPanel;
-    panelModule=panel==Panel::fresh?6:selectedModule;
+    panelModule=panel==Panel::fresh?0:selectedModule;
     refreshRadioPanel=false;
-    clearTip();
     if(panel==Panel::calendar)changeCalendarMonth(0);
     else SetWindowTextW(dropdown,panel==Panel::monitor?L"DesktopExtension システム監視":L"DesktopExtension 詳細");
     if(panel==Panel::control){
@@ -179,6 +182,7 @@ void App::changePanel(bool changingTab) {
         if(controlPage==ControlPage::mixer)audio=audioStreams();
         requestRadios();
     }
+    if(panel==Panel::weather&&weather){weather->update(cfg.city);forecast=weather->values();}
     if(panel==Panel::notice&&services){services->markRead();snapshot.unread=0;InvalidateRect(barItems[5].button,nullptr,FALSE);}
     if(panel==Panel::media)SetTimer(bar,mediaTimer,230,nullptr);
     else KillTimer(bar,mediaTimer);

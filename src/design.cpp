@@ -134,6 +134,11 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     auto rect=[&](float x,float y,float w,float h,float r=2){
         target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x*sx,y*sy,(x+w)*sx,(y+h)*sy),r*sx,r*sy),brush.Get(),stroke);
     };
+    auto cloud=[&](float rise){
+        poly({{6.f,18.f-rise},{3.5f,16.f-rise},{3.5f,13.f-rise},{5.5f,11.f-rise},{8.f,11.f-rise},{9.f,8.f-rise},
+            {12.f,6.f-rise},{15.f,6.f-rise},{17.f,8.f-rise},{18.f,11.f-rise},{20.f,12.f-rise},{21.f,14.f-rise},
+            {20.f,17.f-rise},{18.f,18.f-rise},{6.f,18.f-rise}});
+    };
     target->BeginDraw();
     switch(glyph){
     case Glyph::search:ell(10.5f,10.5f,5.8f,5.8f);line({15,15},{20,20});break;
@@ -144,7 +149,21 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     case Glyph::bell:poly({{5,17},{7,14},{7,10},{8,7},{10,5},{14,5},{16,7},{17,10},{17,14},{19,17},{5,17}});ell(12,19.5f,1.5f,1);break;
     case Glyph::controls:poly({{3,7},{8,7}});line({13,7},{21,7});ell(10.5f,7,2.5f,2.5f);line({3,17},{11,17});line({16,17},{21,17});ell(13.5f,17,2.5f,2.5f);break;
     case Glyph::wallpaper:rect(3,4,18,16,3);ell(9,9,1.5f,1.5f);poly({{4,17},{9,13},{12,16},{16,11},{20,15}});break;
-    case Glyph::cloud:poly({{6,18},{3.5f,16},{3.5f,13},{5.5f,11},{8,11},{9,8},{12,6},{15,6},{17,8},{18,11},{20,12},{21,14},{20,17},{18,18},{6,18}});break;
+    case Glyph::cloud:cloud(0);break;
+    case Glyph::partlyCloudy:
+        poly({{4,11},{4,8},{6,6},{9,6},{11,8}});line({7.5f,2},{7.5f,4});line({2,5},{3.5f,6});line({12,4},{13.5f,2.5f});
+        poly({{8,20},{5,18},{5,15},{7,13},{10,13},{12,10},{16,9},{19,11},{20,14},{22,16},{21,19},{19,20},{8,20}});break;
+    case Glyph::moon:
+        poly({{19,16},{18,18},{15,21},{11,22},{7,20},{4,17},{3,12},{4,8},{7,5},{11,3},{10,7},
+            {11,11},{14,15},{19,16}});break;
+    case Glyph::drizzle:cloud(3);for(float x:{7.f,12.f,17.f})line({x,18},{x-1.5f,21});break;
+    case Glyph::snow:
+        line({12,3},{12,21});line({4.2f,7.5f},{19.8f,16.5f});line({4.2f,16.5f},{19.8f,7.5f});
+        poly({{9,4},{12,7},{15,4}});poly({{9,20},{12,17},{15,20}});break;
+    case Glyph::fog:cloud(4);line({5,17},{18,17});line({8,21},{21,21});break;
+    case Glyph::storm:cloud(5);poly({{13,13},{9,18},{13,18},{10,23}});break;
+    case Glyph::droplet:
+        poly({{12,3},{17.2f,10},{18,13.5f},{17,16.5f},{14.5f,19},{12,19.5f},{9.5f,19},{7,16.5f},{6,13.5f},{6.8f,10},{12,3}});break;
     case Glyph::apps:case Glyph::grid:for(float y:{4.f,13.f})for(float x:{4.f,13.f})rect(x,y,7,7,1.5f);break;
     case Glyph::wifi:{
         ComPtr<ID2D1PathGeometry> arcs;

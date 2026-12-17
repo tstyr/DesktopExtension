@@ -145,6 +145,57 @@ int checkBarControls(const std::wstring& path) {
     }
     return pass ? 0 : 10;
 }
+int checkAppGridIcons(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if(!result)return 4;
+    const auto panelClass=L"DesktopExtension.Panel";
+    const auto title=L"DesktopExtension アプリ一覧";
+    HWND tile{};
+    bool requested{};
+    const auto deadline=GetTickCount64()+8000;
+    while(GetTickCount64()<deadline){
+        if(const auto tool=FindWindowW(panelClass,title)){
+            tile=GetDlgItem(tool,500);
+            if(IsWindowVisible(tile))break;
+        }else if(!requested){
+            const auto dock=FindWindowW(L"DesktopExtension.Dock",nullptr);
+            if(IsWindowVisible(GetDlgItem(dock,1000)))
+                requested=PostMessageW(dock,WM_COMMAND,MAKEWPARAM(1000,BN_CLICKED),0)!=FALSE;
+        }
+        Sleep(20);
+    }
+    RECT area{};
+    if(!IsWindowVisible(tile)||!GetClientRect(tile,&area)){
+        result<<L"No app grid tile became visible\n";
+        return 3;
+    }
+
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth=area.right;
+    bitmap.bmiHeader.biHeight=-area.bottom;
+    bitmap.bmiHeader.biPlanes=1;
+    bitmap.bmiHeader.biBitCount=32;
+    void* pixels{};
+    const auto dc=CreateCompatibleDC(nullptr);
+    const auto image=CreateDIBSection(dc,&bitmap,DIB_RGB_COLORS,&pixels,nullptr,0);
+    const auto previous=dc&&image?SelectObject(dc,image):nullptr;
+    int ink{};
+    if(previous&&PrintWindow(tile,dc,PW_RENDERFULLCONTENT)){
+        // Sample above the label and inside the card's border.
+        const auto colors=static_cast<const DWORD*>(pixels);
+        const int top=area.bottom/5,left=area.right/4;
+        const auto background=colors[top*area.right+left]&0x00ffffff;
+        for(int y=top;y<area.bottom*2/5;++y)
+            for(int x=left;x<area.right*3/4;++x)
+                if((colors[y*area.right+x]&0x00ffffff)!=background)++ink;
+    }
+    if(previous)SelectObject(dc,previous);
+    if(image)DeleteObject(image);
+    if(dc)DeleteDC(dc);
+    result<<L"Visible pixels in the app tile icon area: "<<ink<<L"\n";
+    return ink>=8?0:12;
+}
 int checkDropdown(const std::wstring& path) {
     std::wofstream result(path.c_str());
     if(!result)return 4;
@@ -207,11 +258,35 @@ int checkDropdown(const std::wstring& path) {
         return settled&&!cropped&&!IsRectEmpty(&tab)&&std::abs(settledBounds.left-expected)<=1&&(!animations||faded);
     };
     const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
-    const bool control=click(7)&&opened(7,113);
+    const auto hoverIsQuiet=[](HWND button){
+        DWORD_PTR handled{};
+        return button&&SendMessageTimeoutW(button,WM_MOUSEMOVE,0,MAKELPARAM(10,10),SMTO_ABORTIFHUNG,1000,&handled)&&
+            !GetPropW(button,L"DesktopExtension.ButtonHover");
+    };
+    bool quietTopBar=true;
+    for(int id=1;id<=9;++id){
+        const auto button=GetDlgItem(bar,id);
+        if(!IsWindowVisible(button))continue;
+        DWORD_PTR handled{};
+        const bool quiet=hoverIsQuiet(button)&&
+            SendMessageTimeoutW(bar,dx::ui::WM_SURFACE_HOVER,reinterpret_cast<WPARAM>(button),0,SMTO_ABORTIFHUNG,1000,&handled)&&
+            !GetPropW(button,L"DesktopExtension.ButtonHover");
+        quietTopBar=quietTopBar&&quiet;
+        result<<L"Top bar module "<<id<<L" is quiet on hover: "<<(quiet?L"PASS\n":L"FAIL\n");
+    }
+    const bool control=quietTopBar&&click(7)&&opened(7,113);
     result<<L"Control area opens under its tab: "<<(control?L"PASS\n":L"FAIL\n");
-    const bool weather=control&&click(9)&&opened(9,120);
+    const bool quietControl=control&&hoverIsQuiet(GetDlgItem(bar,7))&&hoverIsQuiet(GetDlgItem(detail,113));
+    result<<L"Control and its Settings button are quiet on hover: "<<(quietControl?L"PASS\n":L"FAIL\n");
+    const bool weather=quietControl&&click(9)&&opened(9,120);
     result<<L"Weather opens under its own tab: "<<(weather?L"PASS\n":L"FAIL\n");
-    const bool closing=weather&&click(9);
+    RECT forecastBounds{},weatherSource{},weatherSettings{};
+    const bool weatherActions=weather&&GetWindowRect(detail,&forecastBounds)&&GetWindowRect(GetDlgItem(detail,121),&weatherSource)&&
+        GetWindowRect(GetDlgItem(detail,120),&weatherSettings)&&weatherSource.left>=forecastBounds.left&&
+        weatherSettings.right<=forecastBounds.right&&weatherSource.right<weatherSettings.left&&
+        weatherSource.top==weatherSettings.top&&weatherSource.bottom<forecastBounds.bottom;
+    result<<L"Weather attribution and settings fit in the footer: "<<(weatherActions?L"PASS\n":L"FAIL\n");
+    const bool closing=weatherActions&&click(9);
     Sleep(35);
     const bool reverse=closing&&click(9)&&opened(9,120);
     result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");
@@ -235,7 +310,16 @@ int checkDropdown(const std::wstring& path) {
     const bool metrics=navigation&&PostMessageW(bar,WM_APP+27,9,0)&&
         opened(4,0,L"DesktopExtension システム監視")&&!GetDlgItem(detail,134);
     result<<L"The monitor route opens system monitoring under CPU/RAM: "<<(metrics?L"PASS\n":L"FAIL\n");
-    const bool remaining=metrics&&click(3)&&opened(3,102)&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
+    const bool media=metrics&&click(3)&&opened(3,102);
+    const auto play=GetDlgItem(detail,102);
+    const bool quietMedia=media&&hoverIsQuiet(GetDlgItem(bar,3))&&hoverIsQuiet(play);
+    RECT playerBounds{},playBounds{},previousTrack{},nextTrack{};
+    const bool centered=quietMedia&&GetWindowRect(detail,&playerBounds)&&GetWindowRect(play,&playBounds)&&
+        GetWindowRect(GetDlgItem(detail,101),&previousTrack)&&GetWindowRect(GetDlgItem(detail,103),&nextTrack)&&
+        std::abs((playerBounds.left+playerBounds.right)-(playBounds.left+playBounds.right))<=2&&
+        std::abs((previousTrack.left+nextTrack.right)-(playBounds.left+playBounds.right))<=2;
+    result<<L"Media hover is quiet and transport buttons are centered: "<<(centered?L"PASS\n":L"FAIL\n");
+    const bool remaining=centered&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
     result<<L"Media, notifications and wallpaper open under their own tabs: "<<(remaining?L"PASS\n":L"FAIL\n");
     const bool escape=remaining&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
     result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");
@@ -375,6 +459,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
     if(mode==L"check-bar-controls")return checkBarControls(detail);
+    if(mode==L"check-app-grid-icons")return checkAppGridIcons(detail);
     if(mode==L"check-dropdown")return checkDropdown(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");

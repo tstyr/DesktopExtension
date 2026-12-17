@@ -11,6 +11,7 @@
 #include "glass.h"
 #include "icon_images.h"
 #include "system_data.h"
+#include "audio_spectrum.h"
 #include "thumbnails.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -23,6 +24,7 @@
 #include <wtsapi32.h>
 #include <winrt/base.h>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -48,10 +50,12 @@ unsigned routeNumber(const std::wstring& name) {
 }
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
-constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, gridIconTimer=12, tipTimer=13;
-constexpr UINT_PTR dockPreviewTimer=14;
+constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
+constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
+constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
 constexpr int tooltipHeight=29;
-constexpr int detail=100, nav=200, setting=300, dockId=1000;
+constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
+constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
@@ -123,7 +127,14 @@ void activate(HWND window) {
     if (IsIconic(window)) ShowWindowAsync(window,SW_RESTORE);
     SetForegroundWindow(window);
 }
-struct Index { std::mutex mutex; HWND owner{}; std::vector<AppItem> apps; bool ready{}; };
+struct Index {
+    std::mutex mutex;
+    std::condition_variable_any work;
+    std::vector<AppItem> apps, menu;
+    std::deque<std::wstring> pending, cachedOrder;
+    std::unordered_map<std::wstring,std::shared_ptr<const DockImages::Image>> images;
+    bool ready{}, imagesPosted{};
+};
 struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
 struct Tooltip {
     HWND window{};
@@ -161,30 +172,28 @@ public:
 private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
-    HWND tipAnchor{},underHover{};
-    Tooltip barTip,dockTip;
+    HWND dropdownHover{};
+    Tooltip dockTip;
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
-    COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID},previousAlbumTint{CLR_INVALID};
+    COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
     void refreshWallpaperTint();
     ui::Material materialFor(bool soft=false, bool media=false,float density=0) const;
     void syncSurface(HWND target);
-    void trackTip(HWND target);
-    void clearTip(HWND target=nullptr);
-    void showTip();
+    bool tracksButtonHover(HWND target) const;
     void placeTip(Tooltip& tip,int centerX,int y,int maxWidth);
     void hideTip(Tooltip& tip);
     void syncTip(Tooltip& tip);
     int currentBarRadius() const;
     HFONT hero{},mono{};
     HTHUMBNAIL thumbnail{};
+    HWND previewImage{};
     HMONITOR monitor{};
     MONITORINFO screen{sizeof(screen)};
     RECT dockRect{},reservedRect{};
     HFONT font{},bold{},heading{},smallFont{};
     HBRUSH baseBrush{},cardBrush{},clearBrush{};
     COLORREF paintKey{ui::clearInk};
-    HIMAGELIST appIcons{};
     unsigned dpi{96},taskbarCreated{};
     Recovery recovery;
     WindowTracker tracker;
@@ -199,7 +208,7 @@ private:
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
     bool filePending{},fileUnavailable{},indexReady{},toolClosing{};
-    ULONGLONG toolStart{},dockStart{},mediaAt{};
+    ULONGLONG toolStart{},dockStart{};
     RECT toolFinal{};
     double dockOffset{},dockFrom{},dockTo{};
     std::vector<double> magnification, magnifyFrom;
@@ -217,7 +226,8 @@ private:
     void refreshGalleryIcons();
     WidgetHost widgets;
     Forecast forecast;
-    std::shared_ptr<Index> index;
+    Index index;
+    std::jthread indexWorker;
     ServiceSnapshot snapshot;
     Panel panel{Panel::closed};
     Panel requestedPanel{Panel::closed};
@@ -249,20 +259,39 @@ private:
     std::vector<unsigned> noticeIds;
     std::unordered_map<std::wstring,HICON> icons;
     DockImages dockImages;
-    std::unique_ptr<Gdiplus::Bitmap> art,previousArt;
-    ComPtr<IStream> artStream,previousArtStream;
-    ULONGLONG artworkAt{};
-    bool mediaBlend{};
+    ComPtr<IStream> artStream;
+    std::unique_ptr<Gdiplus::Bitmap> art;
+    AudioSpectrum spectrum;
+    SpectrumLevels spectrumLevels{};
+    bool spectrumActive{};
+    long long mediaSecond{-1};
     int measuredMediaWidth{};
     std::wstring measuredMediaTitle;
     void loadArtwork();
+    void updateSpectrumActivity();
+    void refreshSpectrum();
+    void drawSpectrum(HDC dc,RECT bounds);
+    long long mediaPosition() const;
+    long long mediaSeekTarget(int sliderValue) const;
+    void commitMediaSeek();
+    void updateMediaControls();
+    void updateMediaProgress(bool timelineChanged=false);
     void drawMediaDetails(HDC dc,RECT area);
     ui::CapsuleMotion motion;
     std::unique_ptr<ui::CapsuleTrace> capsuleTrace,dropdownTrace;
     ULONGLONG motionTickStarted{};
     Notice newest;
     std::wstring status,video,explorer,clock;
-    int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
+    int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
+    int gridWheelRemainder{};
+    std::vector<HWND> gridButtons;
+    std::vector<AppItem> gridMatches, gridFolders;
+    void filterGrid();
+    void showGridPage(int offset=0);
+    void openGridItem(size_t at);
+    void leaveGridFolder();
+    void drawGridItem(const DRAWITEMSTRUCT& item);
+    void positionGrid();
     unsigned displayHz{60};
     HANDLE frameClock{};
     long long motionStarted{},motionLast{},motionFrequency{},frameDue{};
@@ -271,7 +300,6 @@ private:
     double largestFrame{};
     int dragDock{-1};POINT dragOrigin{};bool dragActive{};
     std::vector<std::wstring> galleryDisplayed;
-    void loadGridImages();
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
     bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
@@ -320,7 +348,7 @@ private:
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
-    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar?0:p(26);}
+    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar||panel==Panel::weather?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
@@ -339,6 +367,7 @@ private:
     void requestFiles(const std::wstring& input);
     void requestRadios();
     void drawPanelContent(HDC dc,RECT area);
+    void drawWeather(HDC dc,RECT area);
     void animateTool();
     void closeTool();
     void animateDock();
@@ -403,10 +432,7 @@ ui::Material App::materialFor(bool soft,bool media,float density) const {
     const auto c=palette();
     const bool light=lightTheme();
     auto tint=cfg.wallAccent&&wallpaperTint!=CLR_INVALID?wallpaperTint:ui::mix(c.base,c.accent,.25);
-    if(media && albumTint!=CLR_INVALID){
-        const auto t=ui::ease(static_cast<double>(ticks()-artworkAt)/ui::fadeDuration);
-        tint=previousAlbumTint==CLR_INVALID?albumTint:ui::mix(previousAlbumTint,albumTint,t);
-    }
+    if(media&&albumTint!=CLR_INVALID)tint=albumTint;
     const auto base=ui::mix(c.base,tint,media?.12:cfg.wallAccent?.045:.015);
     return {ui::mix(c.raised,tint,media?.21:.055),base,
             light?RGB(255,255,255):RGB(222,227,238),tint,light,soft||!cfg.glass,opaque,cfg.surfaceOpacity,density};
@@ -485,7 +511,6 @@ void App::material() {
     baseBrush=CreateSolidBrush(palette().base);cardBrush=CreateSolidBrush(palette().card);
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
-    syncTip(barTip);
     syncTip(dockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
@@ -582,7 +607,7 @@ void App::measureBar() {
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
-        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+62,79,207);
     }
     const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
@@ -644,6 +669,7 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
     alignDropdown();
+    updateSpectrumActivity();
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
@@ -685,12 +711,7 @@ void App::animate() {
         }
     }
     if(hasCounter)animateDropdown(frame.QuadPart);
-    if(mediaBlend){
-        if(panel==Panel::media&&dropdown)InvalidateRect(dropdown,nullptr,FALSE);
-        mediaBlend=panel==Panel::media&&ticks()-artworkAt<ui::fadeDuration;
-        if(!mediaBlend){previousArt.reset();previousArtStream.Reset();syncSurface(dropdown);}
-    }
-    if(motion.active()||dropdownMotion.started||mediaBlend)scheduleFrame();
+    if(motion.active()||dropdownMotion.started)scheduleFrame();
     else frameDue=0;
 }
 void App::mainCommand(int id) {
@@ -764,9 +785,10 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();clearTip();setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
+        updateSpectrumActivity();
         refreshDockVisibility();
     }
     if (!wallpaper||!wallpaper->loaded()) return;
@@ -779,11 +801,9 @@ void App::policy() {
     else if (wasPaused) SetTimer(bar,frameTimer,15,nullptr);
 }
 void App::loadArtwork() {
-    previousAlbumTint=albumTint;albumTint=CLR_INVALID;
-    previousArt=std::move(art);previousArtStream=std::move(artStream);artworkAt=ticks();
-    BOOL enabled=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
-    mediaBlend=panel==Panel::media&&previousArt&&!cfg.reduceMotion&&enabled;
-    if(mediaBlend)scheduleFrame();else {previousArt.reset();previousArtStream.Reset();}
+    albumTint=CLR_INVALID;
+    art.reset();
+    artStream.Reset();
     if(snapshot.media.artwork.empty())return;
     artStream.Attach(SHCreateMemStream(snapshot.media.artwork.data(),static_cast<UINT>(snapshot.media.artwork.size())));
     if(artStream){
@@ -802,7 +822,9 @@ void App::loadArtwork() {
     }
 }
 void App::drawArtwork(HDC dc,RECT r) {
-    if(!art)return;
+    if(!art||!RectVisible(dc,&r))return;
+    const auto w=art->GetWidth(),h=art->GetHeight();
+    if(!w||!h)return;
     Gdiplus::Graphics graphics(dc);
     graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
     graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
@@ -812,27 +834,17 @@ void App::drawArtwork(HDC dc,RECT r) {
     const float left=static_cast<float>(r.left),top=static_cast<float>(r.top);
     mask.AddArc(left,top,d,d,180,90);mask.AddArc(r.right-d,top,d,d,270,90);
     mask.AddArc(r.right-d,r.bottom-d,d,d,0,90);mask.AddArc(left,r.bottom-d,d,d,90,90);mask.CloseFigure();
-    const bool fade=panel==Panel::media&&!cfg.reduceMotion&&previousArt&&ticks()-artworkAt<ui::fadeDuration;
-    const auto paint=[&](Gdiplus::Bitmap& image,float alpha) {
-        const auto w=image.GetWidth(),h=image.GetHeight();
-        if(!w||!h)return;
-        const float scale=std::max(width(r)/static_cast<float>(w),height(r)/static_cast<float>(h));
-        const float x=left+(width(r)-w*scale)*.5f,y=top+(height(r)-h*scale)*.5f;
-        Gdiplus::ImageAttributes attributes;
-        attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
-        if(alpha<1){
-            Gdiplus::ColorMatrix matrix{{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,alpha,0},{0,0,0,0,1}}};
-            attributes.SetColorMatrix(&matrix);
-        }
-        Gdiplus::TextureBrush texture(&image,Gdiplus::Rect(0,0,static_cast<int>(w),static_cast<int>(h)),&attributes);
-        Gdiplus::Matrix transform(scale,0,0,scale,x,y);
-        texture.SetTransform(&transform);
-        graphics.FillPath(&texture,&mask);
-    };
-    if(fade)paint(*previousArt,1);
-    paint(*art,fade?static_cast<float>(ui::ease(static_cast<double>(ticks()-artworkAt)/ui::fadeDuration)):1.f);
+    const float scale=std::max(width(r)/static_cast<float>(w),height(r)/static_cast<float>(h));
+    const float x=left+(width(r)-w*scale)*.5f,y=top+(height(r)-h*scale)*.5f;
+    Gdiplus::ImageAttributes attributes;
+    attributes.SetWrapMode(Gdiplus::WrapModeTileFlipXY);
+    Gdiplus::TextureBrush texture(art.get(),Gdiplus::Rect(0,0,static_cast<int>(w),static_cast<int>(h)),&attributes);
+    Gdiplus::Matrix transform(scale,0,0,scale,x,y);
+    texture.SetTransform(&transform);
+    graphics.FillPath(&texture,&mask);
 }
 #include "surface_ui.inc"
+#include "weather_ui.inc"
 #include "dropdown.inc"
 #include "calendar_ui.inc"
 #include "panels_ui.inc"
