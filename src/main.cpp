@@ -164,6 +164,7 @@ struct SettingsRow {
 struct SettingsPane {
     HWND window{};
     int scroll{}, extent{}, dragOffset{-1};
+    bool scrollHover{};
     std::vector<RECT> sections, rules;
 };
 struct Motion { int x{},y{},wx{},wy{},h{},w{},duration{}; ULONGLONG start{}; };
@@ -276,9 +277,14 @@ private:
     void layoutSettings();
     void scrollSettings(SettingsPane& pane,int scroll);
     void ensureSettingVisible(HWND child);
-    RECT settingsThumb(const SettingsPane& pane) const;
+    RECT settingsScrollTrack(const SettingsPane& pane) const;
+    RECT settingsThumb(const SettingsPane& pane,RECT track) const;
+    RECT settingsEditFrame(HWND edit) const;
+    void drawSettingsEdit(HDC dc,HWND edit,const ui::Theme& theme) const;
+    bool focusSettingsEditAt(HWND parent,POINT point) const;
     LRESULT settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM l);
     static LRESULT CALLBACK settingLabelSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
+    static LRESULT CALLBACK settingsSearchSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
     std::vector<DockItem> dockItems;
     std::vector<AppItem> results;
     std::vector<unsigned> noticeIds;
