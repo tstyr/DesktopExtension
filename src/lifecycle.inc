@@ -174,6 +174,8 @@ void App::init() {
     ShowWindow(bar,SW_SHOWNOACTIVATE);
     // display() measured the bar before its child buttons were created.
     layoutBar();
+    // layoutBar() skips the backing when the hidden measure already set this geometry.
+    syncSurface(bar);
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
