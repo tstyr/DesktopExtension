@@ -722,8 +722,12 @@ std::vector<AppItem> installedApps() {
     return result;
 }
 namespace {
-void collectStartMenu(const fs::path& directory,const fs::path& group,std::vector<AppItem>& items,
-    std::vector<std::wstring>& appIds) {
+struct StartMenuShortcut {
+    AppItem item;
+    std::wstring appId;
+};
+void collectStartMenu(const fs::path& directory,const fs::path& group,std::vector<StartMenuShortcut>& shortcuts,
+    std::vector<AppItem>& folders) {
     std::error_code error;
     fs::directory_iterator entry(directory,fs::directory_options::skip_permission_denied,error),end;
     for(;!error&&entry!=end;entry.increment(error)){
@@ -739,6 +743,7 @@ void collectStartMenu(const fs::path& directory,const fs::path& group,std::vecto
         const auto target=folder?relative.wstring():path.wstring();
         const auto parent=group.wstring();
         std::wstring title=folder?path.filename().wstring():path.stem().wstring();
+        std::wstring appId;
         ComPtr<IShellItem2> item;
         if(SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&item)))){
             PWSTR value{};
@@ -746,41 +751,67 @@ void collectStartMenu(const fs::path& directory,const fs::path& group,std::vecto
             CoTaskMemFree(value);
             value=nullptr;
             if(!folder&&SUCCEEDED(item->GetString(PKEY_AppUserModel_ID,&value))&&value&&*value)
-                appIds.push_back(L"shell:AppsFolder\\"+std::wstring(value));
+                appId=L"shell:AppsFolder\\"+std::wstring(value);
             CoTaskMemFree(value);
         }
         if(folder){
-            const auto before=items.size();
-            collectStartMenu(path,relative,items,appIds);
-            if(items.size()==before)continue;
+            collectStartMenu(path,relative,shortcuts,folders);
+            const auto duplicate=std::any_of(folders.begin(),folders.end(),[&](const AppItem& prior){
+                return equal(prior.target,target);
+            });
+            if(!duplicate)folders.push_back({std::move(title),target,AppKind::folder,parent});
+        }else{
+            shortcuts.push_back({{std::move(title),target,AppKind::application,parent},std::move(appId)});
         }
-        const auto duplicate=std::find_if(items.begin(),items.end(),[&](const AppItem& prior){
-            return equal(prior.group,parent)&&(folder?prior.kind==AppKind::folder&&equal(prior.target,target):
-                prior.kind==AppKind::application&&equal(fs::path(prior.target).filename().wstring(),path.filename().wstring()));
-        });
-        if(duplicate==items.end())items.push_back({std::move(title),target,folder?AppKind::folder:AppKind::application,parent});
     }
 }
 }
 std::vector<AppItem> startMenuApps(std::vector<AppItem> apps) {
-    std::vector<AppItem> items;
-    std::vector<std::wstring> appIds;
+    std::vector<StartMenuShortcut> shortcuts;
+    std::vector<AppItem> folders;
     for(const auto* location:{&FOLDERID_Programs,&FOLDERID_CommonPrograms}){
         PWSTR directory{};
         if(SUCCEEDED(SHGetKnownFolderPath(*location,KF_FLAG_DEFAULT,nullptr,&directory))&&directory)
-            collectStartMenu(directory,{},items,appIds);
+            collectStartMenu(directory,{},shortcuts,folders);
         CoTaskMemFree(directory);
     }
-    const auto shortcutsEnd=items.size();
-    for(auto& app:apps){
-        const auto hasId=std::any_of(appIds.begin(),appIds.end(),[&](const auto& id){return equal(id,app.target);});
-        const auto hasShortcut=std::any_of(items.begin(),items.begin()+shortcutsEnd,[&](const auto& item){
-            return item.kind==AppKind::application&&equal(item.name,app.name);
+    std::stable_partition(shortcuts.begin(),shortcuts.end(),[](const StartMenuShortcut& shortcut){
+        return shortcut.item.group.empty();
+    });
+    std::vector<AppItem> items;
+    std::vector<std::wstring_view> chosenIds;
+    for(const auto& shortcut:shortcuts){
+        const bool hasId=!shortcut.appId.empty()&&std::any_of(chosenIds.begin(),chosenIds.end(),
+            [&](std::wstring_view id){return equal(id,shortcut.appId);});
+        const bool hasName=std::any_of(items.begin(),items.end(),[&](const AppItem& item){
+            return equal(item.name,shortcut.item.name);
         });
-        if(!hasId&&!hasShortcut)items.push_back(std::move(app));
+        if(!hasId&&!hasName){
+            items.push_back(shortcut.item);
+            if(!shortcut.appId.empty())chosenIds.push_back(shortcut.appId);
+        }
+    }
+    const auto shortcutCount=items.size();
+    for(auto& folder:folders){
+        const auto prefix=folder.target+L"\\";
+        const bool hasApp=std::any_of(items.begin(),items.begin()+shortcutCount,[&](const AppItem& item){
+            const std::wstring_view group=item.group;
+            return equal(group,folder.target)||(group.size()>prefix.size()&&equal(group.substr(0,prefix.size()),prefix));
+        });
+        if(hasApp)items.push_back(std::move(folder));
+    }
+    const auto menuCount=items.size();
+    for(auto& app:apps){
+        // Check all shortcuts so that a discarded copy cannot return through AppsFolder.
+        const bool hasShortcut=std::any_of(shortcuts.begin(),shortcuts.end(),[&](const StartMenuShortcut& shortcut){
+            return equal(shortcut.appId,app.target)||equal(shortcut.item.name,app.name);
+        });
+        const bool hasApp=std::any_of(items.begin()+menuCount,items.end(),[&](const AppItem& item){
+            return equal(item.target,app.target)||equal(item.name,app.name);
+        });
+        if(!hasShortcut&&!hasApp)items.push_back(std::move(app));
     }
     std::stable_sort(items.begin(),items.end(),[](const AppItem& left,const AppItem& right){
-        if((left.kind==AppKind::folder)!=(right.kind==AppKind::folder))return left.kind==AppKind::folder;
         return CompareStringEx(LOCALE_NAME_USER_DEFAULT,NORM_IGNORECASE|SORT_DIGITSASNUMBERS,left.name.c_str(),-1,
             right.name.c_str(),-1,nullptr,nullptr,0)==CSTR_LESS_THAN;
     });

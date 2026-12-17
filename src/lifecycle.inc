@@ -418,7 +418,11 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 if(event==BN_CLICKED)openGridItem(static_cast<size_t>(id-gridItemId));
                 return 0;
             }
-            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS))InvalidateRect(hwnd,nullptr,FALSE);
+            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)){
+                RECT area{};GetClientRect(hwnd,&area);
+                const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
+                InvalidateRect(hwnd,&field,FALSE);
+            }
         }
         if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
             // Rebuilding the controls also sends button focus notifications.

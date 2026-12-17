@@ -56,25 +56,33 @@ void App::showGridPage(int offset) {
     const auto last=std::min(first+pageSize,gridMatches.size());
     results.assign(gridMatches.begin()+first,gridMatches.begin()+last);
     const auto focus=GetFocus();
+    constexpr UINT visibilityFlags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOREDRAW;
     for(size_t at=0;at<pageSize;++at){
         const auto tile=gridButtons[at];
         if(at<results.size()){
             if(windowText(tile)!=results[at].name)SetWindowTextW(tile,results[at].name.c_str());
-            if(!IsWindowVisible(tile))ShowWindow(tile,SW_SHOWNA);
+            if(!IsWindowVisible(tile))SetWindowPos(tile,nullptr,0,0,0,0,visibilityFlags|SWP_SHOWWINDOW);
             InvalidateRect(tile,nullptr,FALSE);
         }else if(IsWindowVisible(tile)){
             if(focus==tile)SetFocus(find);
-            ShowWindow(tile,SW_HIDE);
+            RECT exposed{};
+            GetWindowRect(tile,&exposed);
+            MapWindowPoints(nullptr,tool,reinterpret_cast<POINT*>(&exposed),2);
+            SetWindowPos(tile,nullptr,0,0,0,0,visibilityFlags|SWP_HIDEWINDOW);
+            InvalidateRect(tool,&exposed,FALSE);
         }
     }
-    const auto back=GetDlgItem(tool,setting+95), previous=GetDlgItem(tool,setting+96), next=GetDlgItem(tool,setting+99);
-    ShowWindow(back,gridFolders.empty()?SW_HIDE:SW_SHOWNA);
+    const auto back=GetDlgItem(tool,setting+95), previous=GetDlgItem(tool,setting+96),
+        indicator=GetDlgItem(tool,setting+97), next=GetDlgItem(tool,setting+99);
+    const bool inFolder=!gridFolders.empty();
+    if((IsWindowVisible(back)!=FALSE)!=inFolder)ShowWindow(back,inFolder?SW_SHOWNA:SW_HIDE);
     if((focus==previous&&gridPage==0)||(focus==next&&gridPage==pageCount-1))SetFocus(find);
-    EnableWindow(previous,gridPage>0);
-    EnableWindow(next,gridPage+1<pageCount);
+    if((IsWindowEnabled(previous)!=FALSE)!=(gridPage>0))EnableWindow(previous,gridPage>0);
+    if((IsWindowEnabled(next)!=FALSE)!=(gridPage+1<pageCount))EnableWindow(next,gridPage+1<pageCount);
     const auto pageLabel=std::to_wstring(gridPage+1)+L" / "+std::to_wstring(pageCount);
-    SetDlgItemTextW(tool,setting+97,pageLabel.c_str());
-    InvalidateRect(tool,nullptr,FALSE);
+    if(windowText(indicator)!=pageLabel)SetWindowTextW(indicator,pageLabel.c_str());
+    // Filtering or entering a folder can change the title and the empty state.
+    if(!offset)InvalidateRect(tool,nullptr,FALSE);
 
     {
         std::lock_guard lock(index.mutex);
