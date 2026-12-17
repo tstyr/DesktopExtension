@@ -674,9 +674,16 @@ int App::run() {
                 if(!composing){openResult();continue;}
             }
         }
-        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))&&IsDialogMessageW(tool,&msg)){
-            if(toolType==Tool::settings)ensureSettingVisible(GetFocus());
-            continue;
+        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
+            const auto previousFocus=toolType==Tool::settings?GetFocus():nullptr;
+            if(IsDialogMessageW(tool,&msg)){
+                // Dialog processing also dispatches mouse messages. Only reveal newly focused controls.
+                if(toolType==Tool::settings){
+                    const auto focused=GetFocus();
+                    if(focused!=previousFocus)ensureSettingVisible(focused);
+                }
+                continue;
+            }
         }
         if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
         if(msg.hwnd!=dropdown&&IsChild(dropdown,msg.hwnd)&&IsDialogMessageW(dropdown,&msg))continue;
