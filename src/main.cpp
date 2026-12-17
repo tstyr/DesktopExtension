@@ -1,6 +1,7 @@
 #include "common.h"
 #include "desktop.h"
 #include "recovery.h"
+#include "data_profile.h"
 #include "services.h"
 #include "weather.h"
 #include "widget.h"

@@ -19,7 +19,21 @@ ctest --preset win-x64-release
 .\work\vs2022\Release\DesktopExtension.exe --keep-taskbar --settings
 ```
 
-開発版を起動する前に稼働中の DesktopExtension を終了してください。同じ Windows ユーザーのコピーは単一インスタンスと `%LOCALAPPDATA%\DesktopExtension` の設定を共有します。設定を分けて試す場合は別の Windows ユーザーを使います。ソース構造と担当範囲は [アーキテクチャ](docs/architecture.md) を参照してください。
+開発版を起動する前に稼働中の DesktopExtension を終了してください。同じ Windows セッションでは単一インスタンスを共有します。設定を隔離する場合は下の開発プロファイルを使います。ソース構造と担当範囲は [アーキテクチャ](docs/architecture.md) を参照してください。
+
+## 開発プロファイル
+
+配布版を通常終了し、開発版の起動コマンドの先頭に `--dev-profile` を指定します。初回は標準タスクバーを表示したまま確認します。
+
+```powershell
+.\work\vs2022\Release\DesktopExtension.exe --dev-profile --keep-taskbar --settings
+```
+
+開発プロファイルの設定、バックアップ、診断ログ、永続通知履歴は `%LOCALAPPDATA%\DesktopExtension.Dev` に保存します。通常起動は `%LOCALAPPDATA%\DesktopExtension` を使います。キャッシュは現行のプロセス内（シェル側のキャッシュは Windows 管理）です。先頭以外や重複したフラグは終了コード 2 で停止します。同時起動しようとした場合は単一インスタンスの制御で終了コード 4 になります。
+
+復旧ジャーナルは両プロファイルで配布版と同じ場所を使います。終了と明示復旧はどちらの版のコマンドからでも行えます。 [復旧手順](docs/recovery.md)
+
+実機では別の Windows ユーザーか合成データで、通常起動で旧設定を読み、配布版を終了してから開発プロファイルでテーマを変更し再起動します。両プロファイルの設定、バックアップ、通知履歴を比較します。専用セッションでは同時起動の拒否、開発版の通常終了と明示復旧、強制終了後のガード復旧も確認し、タスクバーと作業領域を記録します。
 
 ## Issue からマージまで
 
@@ -49,7 +63,7 @@ Codex Cloud、Codex CLI、Claude Code でこのリポジトリを開き、Issue 
 
 | 範囲 | 確認方法 |
 | --- | --- |
-| 共有 Windows CI | x64 Release と `ctest --preset win-x64-release`。100・125・150・200% 相当の形状と入力リージョン、および設定の旧形式・値の制限・読み書き・不正入力を検査します。 |
+| 共有 Windows CI | x64 Release と `ctest --preset win-x64-release`。100・125・150・200% 相当の形状と入力リージョン、設定の旧形式・値の制限・読み書き・不正入力、および合成設定データを使ったプロファイル分離を検査します。 |
 | 設定・描画・Dock | Windows 11 の対話デスクトップでライト・ダーク、該当 DPI、画面数、リサイズ、フォーカスと入力領域を確認します。PR に OS ビルド、DPI・Hz と変更前後の PNG または短い操作録画を添えます。形状の計算と実際の入力は別に記録します。 |
 | タスクバー・動画 | 対話デスクトップで `tests/Smoke.ps1 -Case Taskbar` / `-Case Video` を実行します。動画試験では H.264 素材と前面の検証ウィンドウが必要です。 |
 | Windows 機器・サービス | Explorer 再起動、標準タスクバーの非表示・復旧、実通知、実ゲームの全画面、壁紙合成、スリープ、DPI・HDR・複数モニターは実機で確認します。 `DataScenario` は OS の検索・通知・デバイス状態を調べる実機プローブです。 |
