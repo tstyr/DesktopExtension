@@ -325,21 +325,21 @@ void App::drawPanelContent(HDC dc,RECT area) {
     if(panel==Panel::control){
         if(controlPage==ControlPage::overview){
             text(L"コントロール",20,45,290,30,heading,c.text);
-            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(221)}),p(13),c.card);
-            ui::card(dc,dropdownContent({p(18),p(228),p(412),p(272)}),p(12),c.card);
-            ui::card(dc,dropdownContent({p(18),p(279),p(412),p(360)}),p(12),c.card);
-            ui::fill(dc,dropdownContent({p(37),p(319),p(392),p(319)+1}),c.line);
-            text(L"音量",49,156,80,28,bold,c.text);
-            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(28),p(162),p(15))),c.quiet);
+            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(196)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(203),p(412),p(247)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(254),p(412),p(335)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(294),p(392),p(294)+1}),c.line);
+            text(L"音量",53,155,36,37,bold,c.text);
+            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(29),p(166),p(16))),c.quiet);
             int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
-            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",301,155,46,27,smallFont,c.quiet);
+            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",91,156,38,37,smallFont,c.quiet);
             if(radio.brightness>=0){
-                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(242),p(16))),c.quiet);
-                text(L"明るさ",53,232,78,37,bold,c.text);
+                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(217),p(16))),c.quiet);
+                text(L"明るさ",53,207,71,37,bold,c.text);
             }
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(368),p(16))),c.quiet);
-                text(radio.battery,48,363,190,28,smallFont,c.quiet);
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(343),p(16))),c.quiet);
+                text(radio.battery,48,338,190,28,smallFont,c.quiet);
             }
         }else{
             const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":

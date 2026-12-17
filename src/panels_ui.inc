@@ -59,12 +59,13 @@ void App::panelWidgets() {
             float volume{};bool mute{};
             const bool audioAvailable=SUCCEEDED(defaultVolume(volume,mute));
             add(L"Wi-Fi",10,18,82,192,61);add(L"Bluetooth",11,220,82,192,61);
-            auto level=range(31,L"システム音量",24,184,322,100,static_cast<int>(volume*100));
+            // Volume and brightness share one row layout, so both sliders start and end together.
+            auto level=range(31,L"システム音量",126,157,236,100,static_cast<int>(volume*100));
             EnableWindow(level,audioAvailable);
-            EnableWindow(add(mute?L"消音解除":L"ミュート",8,361,165,41,42),audioAvailable);
-            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",126,233,270,100,radio.brightness);
-            else add(L"明るさ",12,24,231,382,38);
-            add(L"オーディオ出力",9,24,282,382,36);add(L"アプリ別音量",17,24,320,382,36);
+            EnableWindow(add(mute?L"消音解除":L"ミュート",8,366,155,38,38),audioAvailable);
+            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",126,208,236,100,radio.brightness);
+            else add(L"明るさ",12,24,206,382,38);
+            add(L"オーディオ出力",9,24,257,382,36);add(L"アプリ別音量",17,24,295,382,36);
             add(L"設定",13,375,45,34,31);
         }else if(controlPage==ControlPage::output){
             selection(42,20,100,387,171,L"出力デバイス");
