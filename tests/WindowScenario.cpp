@@ -280,7 +280,13 @@ int checkDropdown(const std::wstring& path) {
     result<<L"Control and its Settings button are quiet on hover: "<<(quietControl?L"PASS\n":L"FAIL\n");
     const bool weather=quietControl&&click(9)&&opened(9,120);
     result<<L"Weather opens under its own tab: "<<(weather?L"PASS\n":L"FAIL\n");
-    const bool closing=weather&&click(9);
+    RECT forecastBounds{},weatherSource{},weatherSettings{};
+    const bool weatherActions=weather&&GetWindowRect(detail,&forecastBounds)&&GetWindowRect(GetDlgItem(detail,121),&weatherSource)&&
+        GetWindowRect(GetDlgItem(detail,120),&weatherSettings)&&weatherSource.left>=forecastBounds.left&&
+        weatherSettings.right<=forecastBounds.right&&weatherSource.right<weatherSettings.left&&
+        weatherSource.top==weatherSettings.top&&weatherSource.bottom<forecastBounds.bottom;
+    result<<L"Weather attribution and settings fit in the footer: "<<(weatherActions?L"PASS\n":L"FAIL\n");
+    const bool closing=weatherActions&&click(9);
     Sleep(35);
     const bool reverse=closing&&click(9)&&opened(9,120);
     result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");

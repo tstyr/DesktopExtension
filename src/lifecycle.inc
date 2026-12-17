@@ -11,8 +11,12 @@ void App::updateWidgets() {
 }
 void App::serviceChanged(WPARAM reason) {
     if(reason==4&&weather){
+        const bool hadWeather=!forecast.current.empty();
         forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
-        if(panel==Panel::weather)InvalidateRect(dropdown,nullptr,FALSE);
+        if(panel==Panel::weather){
+            if(hadWeather!=!forecast.current.empty())layoutDropdown();
+            else InvalidateRect(dropdown,nullptr,FALSE);
+        }
         if(tool&&toolType==Tool::settings&&page==8&&GetFocus()!=cityEdit)buildTool();
         return;
     }
@@ -42,9 +46,9 @@ void App::serviceChanged(WPARAM reason) {
         updateMediaControls();
         updateMediaProgress(timelineChanged);
         if(artChanged||mediaDetailsChanged)InvalidateRect(dropdown,nullptr,FALSE);
-    }else if(panel!=Panel::closed){
-        if(panel==Panel::notice&&reason!=1&&!GetCapture()){panelWidgets();layoutDropdown();}
-        InvalidateRect(dropdown,nullptr,FALSE);
+    }else if(panel==Panel::notice&&reason!=1){
+        if(!GetCapture()){panelWidgets();layoutDropdown();}
+        else InvalidateRect(dropdown,nullptr,FALSE);
     }
     if(reason!=1||titleChanged)measureBar();
 }
