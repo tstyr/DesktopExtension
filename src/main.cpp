@@ -828,7 +828,11 @@ void App::applyWallpaper(const std::wstring& path) {
     if (isVideo(path)) { cfg.video=path;startVideo(path); }
     else {
         HRESULT hr=Wallpaper::staticImage(path,monitor);
-        if (FAILED(hr)) { status=L"壁紙を適用できません "+errorHex(hr);InvalidateRect(bar,nullptr,FALSE);return;}
+        if (FAILED(hr)) {
+            status=L"壁紙を適用できません "+errorHex(hr);
+            if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
+            return;
+        }
         cfg.image=path;refreshWallpaperTint();cfg.video.clear();startVideo({});
     }
     std::erase(cfg.gallery,path);cfg.gallery.insert(cfg.gallery.begin(),path);
