@@ -78,7 +78,11 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);
     if (msg == WM_NCDESTROY) RemovePropW(hwnd, lastPressed);
     if (msg == WM_CONTEXTMENU) {
-        if (content) PostMessageW(content, msg, reinterpret_cast<WPARAM>(content), l);
+        // As with a real control, the content learns which child was clicked. The position is in screen pixels.
+        if (content) {
+            const auto target = childAt(content, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            PostMessageW(content, msg, reinterpret_cast<WPARAM>(target ? target : content), l);
+        }
         return 0;
     }
     return DefWindowProcW(hwnd, msg, w, l);

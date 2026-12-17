@@ -304,9 +304,8 @@ void App::updateDockHover() {
     if(!exiting&&dockShown&&!dockMenuOpen&&GetCursorPos(&point)){
         const auto hit=WindowFromPoint(point);
         if(hit&&(hit==dock||GetParent(hit)==dock||dockSurface.isInputWindow(hit))){
-            ScreenToClient(dock,&point);
-            const auto child=ChildWindowFromPointEx(dock,point,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
-            if(child&&child!=dock){
+            // Not ChildWindowFromPointEx: the see-through part of an item counts as outside the Dock there.
+            if(const auto child=childAt(dock,point)){
                 const int slot=GetDlgCtrlID(child)-dockId;
                 if(slot>=0&&static_cast<size_t>(slot)<dockChildren.size()&&dockChildren[slot]==child)
                     at=slot;

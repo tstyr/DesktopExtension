@@ -58,8 +58,8 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_LBUTTONUP){
             const int source=std::exchange(app.dragDock,-1);
             if(std::exchange(app.dragActive,false)){
-                POINT local{};GetCursorPos(&local);ScreenToClient(app.dock,&local);
-                auto hit=ChildWindowFromPointEx(app.dock,local,CWP_SKIPINVISIBLE);
+                POINT cursor{};GetCursorPos(&cursor);
+                const auto hit=childAt(app.dock,cursor);
                 const int insertion=hit?GetDlgCtrlID(hit)-dockId:-1;
                 app.dockMenuOpen=false;
                 SendMessageW(hwnd,WM_CANCELMODE,0,0);
