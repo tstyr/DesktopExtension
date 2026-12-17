@@ -151,14 +151,19 @@ void App::setPanel(Panel next,int module,ControlPage detailPage) {
         if(controlPage==ControlPage::mixer)audio=audioStreams();
         panelWidgets();layoutDropdown();
     }
+    if(next==Panel::closed)module=0;
+    else if(!module){
+        const auto tab=std::find(modulePanels.begin()+2,modulePanels.end(),next);
+        if(tab!=modulePanels.end())module=static_cast<int>(tab-modulePanels.begin())+1;
+    }
+    const int previous=std::exchange(selectedModule,module);
+    if(previous!=module){
+        if(previous)InvalidateRect(barItems[previous-1].button,nullptr,FALSE);
+        if(module)InvalidateRect(barItems[module-1].button,nullptr,FALSE);
+    }
     if(next==requestedPanel&&!full)return;
     requestedPanel=next;
     requestedControlPage=detailPage;
-    const auto tab=std::find(modulePanels.begin()+2,modulePanels.end(),next);
-    const int previous=std::exchange(selectedModule,module?module:tab==modulePanels.end()?0:static_cast<int>(tab-modulePanels.begin())+1);
-    if(next==Panel::closed)selectedModule=0;
-    if(previous)InvalidateRect(barItems[previous-1].button,nullptr,FALSE);
-    if(selectedModule)InvalidateRect(barItems[selectedModule-1].button,nullptr,FALSE);
     dismissAfter=ticks()+300;
     if(panel==next){
         if(next!=Panel::closed)startDropdown(true);

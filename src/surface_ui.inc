@@ -47,14 +47,18 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.bar||GetParent(hwnd)==app.dropdown)app.trackTip(hwnd);
+        if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE){
         RemovePropW(hwnd,buttonHover);
         InvalidateRect(hwnd,nullptr,FALSE);
         app.clearTip(hwnd);
     }
-    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.clearTip(hwnd);
+    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN){
+        app.clearTip(hwnd);
+        if(GetParent(hwnd)==app.bar)
+            SendMessageW(app.bar,WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    }
     if(msg==WM_NCDESTROY){
         app.clearTip(hwnd);
         RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
