@@ -142,6 +142,8 @@ void App::init() {
     }
     material();
     measureBar();
+    // display() measured the bar before its child buttons were created.
+    layoutBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);
     syncSurface(bar);
     UpdateWindow(bar);

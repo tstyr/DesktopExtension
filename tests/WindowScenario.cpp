@@ -119,6 +119,28 @@ int checkGeometry(const std::wstring& path) {
     }
     return all ? 0 : 6;
 }
+int checkBarControls(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if (!result) return 4;
+    const auto bar = FindWindowW(L"DesktopExtension.Bar", nullptr);
+    RECT barBounds{};
+    if (!bar || !IsWindowVisible(bar) || !GetWindowRect(bar, &barBounds)) {
+        result << L"Top bar is not visible\n";
+        return 3;
+    }
+
+    bool pass = true;
+    for (const int id : {5, 7}) { // The clock and control center are always present.
+        const auto button = GetDlgItem(bar, id);
+        RECT bounds{}, inside{};
+        const bool visible = button && IsWindowVisible(button) && GetWindowRect(button, &bounds);
+        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds);
+        result << L"Top bar button " << id << L": " << bounds.right - bounds.left << L"x"
+               << bounds.bottom - bounds.top << (laidOut ? L" PASS\n" : L" FAIL\n");
+        pass = pass && laidOut;
+    }
+    return pass ? 0 : 10;
+}
 struct SurfaceLocation {
     const wchar_t* className;
     HWND window{};
@@ -226,6 +248,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
+    if(mode==L"check-bar-controls")return checkBarControls(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");
     if(mode==L"locate-settings")return locateActiveSettings(detail);
