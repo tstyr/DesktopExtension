@@ -406,14 +406,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_CONTEXTMENU:
-        if(hwnd==bar||hwnd==dock){
-            if(hwnd==bar){
+        if(hwnd==bar||hwnd==dropdown||hwnd==dock){
+            if(hwnd!=dock){
                 const auto menu=CreatePopupMenu();
                 AppendMenuW(menu,MF_STRING,1,L"設定");
                 AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
                 AppendMenuW(menu,MF_STRING,3,L"終了");
-                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(bar);
-                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+                // An open panel owns its menu and so keeps keyboard focus. The notification popup takes no focus
+                // and may time out under the menu, so the bar owns that one.
+                const auto owner=hwnd==dropdown&&panel!=Panel::fresh?dropdown:bar;
+                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(owner);
+                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,owner,nullptr);
                 DestroyMenu(menu);
                 if(choice==1)showTool(Tool::settings);
                 if(choice==2)taskbar(false,true);
