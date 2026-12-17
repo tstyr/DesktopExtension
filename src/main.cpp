@@ -427,16 +427,20 @@ void App::refreshWallpaperTint() {
 }
 void App::syncSurface(HWND target) {
     if(target==bar&&barGlass&&IsWindowVisible(bar)){
-        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),true)){
-            barGlass=false;InvalidateRect(bar,nullptr,FALSE);log(L"Capsule backing unavailable; clipped opaque fallback");
+        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),ui::SurfaceInput::aboveContent)){
+            barGlass=false;
+            barSurface.hide();
+            SetLayeredWindowAttributes(bar,0,255,LWA_ALPHA);
+            RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            log(L"Capsule backing unavailable; clipped opaque fallback");
         }
     }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
-        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),true,dropdownAlpha())){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),ui::SurfaceInput::behindContent,dropdownAlpha())){
             dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
             RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         }
     }else if(target==dock&&dockGlass&&IsWindowVisible(dock)){
-        if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),true)){
+        if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),ui::SurfaceInput::behindContent)){
             dockGlass=false;InvalidateRect(dock,nullptr,FALSE);log(L"Dock backing unavailable; clipped opaque fallback");
         }
     }
@@ -559,6 +563,7 @@ void App::reconnect() {
     }
 }
 void App::measureBar() {
+    constexpr int iconButtonWidth=44;
     const auto previous=barItems;
     const auto& media=snapshot.media;
     clock=clockText();
@@ -568,9 +573,9 @@ void App::measureBar() {
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
-        measuredMediaWidth=media.title.empty()?36:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
     }
-    const std::array<int,9> spans{36,36,measuredMediaWidth,99,86,48,36,36,108};
+    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
@@ -620,7 +625,7 @@ void App::layoutBar() {
         int x=item.pos+(w-motion.wx)/2;
         const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
         const bool newlyVisible=visible&&!IsWindowVisible(item.button);
-        SetWindowPos(item.button,nullptr,x,p(3),item.size,p(ui::capsuleHeight-6),
+        SetWindowPos(item.button,nullptr,x,0,item.size,h,
             SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }

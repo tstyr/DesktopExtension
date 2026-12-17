@@ -1,11 +1,13 @@
 #include "glass.h"
 #include <cstring>
+#include <windowsx.h>
 
 namespace dx::ui {
 namespace {
 constexpr wchar_t layerClass[] = L"DesktopExtension.Material";
 constexpr wchar_t inputClass[] = L"DesktopExtension.MaterialInput";
 constexpr wchar_t pressedButton[] = L"DesktopExtension.PressedButton";
+constexpr int inputModeOffset = 0;
 LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
@@ -15,9 +17,18 @@ LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
 LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     const auto content = reinterpret_cast<HWND>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     const auto controlUnderPointer = [&] {
-        POINT point{};
-        GetCursorPos(&point);
-        ScreenToClient(content, &point);
+        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        if (GetWindowLongPtrW(hwnd, inputModeOffset) == static_cast<LONG_PTR>(SurfaceInput::aboveContent)) {
+            // The bar covers color-keyed pixels as well as the painted glyphs.
+            ClientToScreen(hwnd, &point);
+            for (auto child = GetWindow(content, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
+                RECT bounds{};
+                if (IsWindowVisible(child) && IsWindowEnabled(child) &&
+                    GetWindowRect(child, &bounds) && PtInRect(&bounds, point)) return child;
+            }
+            return HWND{};
+        }
+        MapWindowPoints(hwnd, content, &point, 1);
         const auto target = ChildWindowFromPointEx(content, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
         return target == content ? nullptr : target;
     };
@@ -189,26 +200,33 @@ void GlassSurface::rasterize(const SurfaceShape& s, int fringe, const Material& 
         for (int x = width_ - strip; x < width_; ++x) row[x] = sample(x);
     }
 }
-bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, bool interactive, BYTE opacity) {
+bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, SurfaceInput input, BYTE opacity) {
     RECT contentRect{};
     if (!content || !IsWindowVisible(content) || !GetWindowRect(content, &contentRect)) { hide(); return false; }
     if (!create()) return false;
     const int w = width(contentRect) + fringe * 2, h = height(contentRect) + fringe * 2;
     bool newInput = false;
-    if (interactive && !input_) {
+    if (input != SurfaceInput::none && !input_) {
         WNDCLASSW inputWindow{};
         inputWindow.hInstance = instance(); inputWindow.lpszClassName = inputClass; inputWindow.lpfnWndProc = inputProc;
         inputWindow.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
+        inputWindow.cbWndExtra = sizeof(LONG_PTR);
         if (RegisterClassW(&inputWindow) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
             input_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
                 inputClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance(), nullptr);
             if (input_) {
                 SetWindowLongPtrW(input_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(content));
-                SetLayeredWindowAttributes(input_, 0, 1, LWA_ALPHA);
-                newInput = true;
+                SetWindowLongPtrW(input_, inputModeOffset, static_cast<LONG_PTR>(input));
+                newInput = SetLayeredWindowAttributes(input_, 0, 1, LWA_ALPHA) != FALSE;
+                if (!newInput) {
+                    DestroyWindow(input_);
+                    input_ = nullptr;
+                }
             }
         }
     }
+    const bool inputAboveContent = input == SurfaceInput::aboveContent;
+    if (inputAboveContent && !input_) return false;
     const bool repaint = !pixels_ || width_ != w || height_ != h || radius_ != radius || fringe_ != fringe || !(material_ == material);
     if (repaint) {
         if (!allocate(w, h)) return false;
@@ -217,11 +235,12 @@ bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& ma
     }
     if((repaint||opacity!=opacity_)&&!updateLayer(contentRect,opacity)){radius_=-1;hide();return false;}
     if (input_) {
-        SetWindowPos(input_, content, contentRect.left, contentRect.top, width(contentRect), height(contentRect),
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER | (opacity==255?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
+        if (!SetWindowPos(input_, inputAboveContent ? HWND_TOPMOST : content,
+            contentRect.left, contentRect.top, width(contentRect), height(contentRect),
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | (opacity==255?SWP_SHOWWINDOW:SWP_HIDEWINDOW))) return false;
         if (repaint || newInput) clipSurface(input_, width(contentRect), height(contentRect), radius);
     }
-    SetWindowPos(window_, input_ ? input_ : content, contentRect.left - fringe, contentRect.top - fringe, w, h,
+    SetWindowPos(window_, input_ && !inputAboveContent ? input_ : content, contentRect.left - fringe, contentRect.top - fringe, w, h,
         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
     return true;
 }

@@ -19,6 +19,7 @@ struct SurfaceShape {
     bool contains(int x, int y) const;
     HRGN region() const;
 };
+enum class SurfaceInput { none, behindContent, aboveContent };
 class GlassSurface {
 public:
     GlassSurface() = default;
@@ -26,7 +27,7 @@ public:
     GlassSurface& operator=(const GlassSurface&) = delete;
     ~GlassSurface();
     bool isInputWindow(HWND window) const { return window && window == input_; }
-    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false, BYTE opacity = 255);
+    bool sync(HWND content, int radius, int fringe, const Material& material, SurfaceInput input = SurfaceInput::none, BYTE opacity = 255);
     bool present(RECT content, BYTE opacity);
     void hide();
     void reset();
