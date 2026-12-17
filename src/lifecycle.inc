@@ -338,7 +338,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=reinterpret_cast<HDC>(w);
-        bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
+        const bool settingsEdit=hwnd==tool&&toolType==Tool::settings&&msg==WM_CTLCOLOREDIT;
+        const bool field=(msg==WM_CTLCOLOREDIT&&!settingsEdit)||msg==WM_CTLCOLORLISTBOX;
         SetTextColor(dc,palette().text);
         if((hwnd==bar&&barGlass)||(hwnd==dropdown&&dropdownGlass)||(hwnd==dock&&dockGlass)){
             SetBkColor(dc,paintKey);
@@ -358,6 +359,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==tool&&toolType==Tool::apps&&GetForegroundWindow()!=tool)closeTool();
         return 0;
     case WM_LBUTTONDOWN:
+        if(hwnd==tool&&toolType==Tool::settings&&focusSettingsEditAt(hwnd,{GET_X_LPARAM(l),GET_Y_LPARAM(l)}))
+            return 0;
         if(hwnd==tool&&toolType==Tool::apps){
             RECT area{};GetClientRect(tool,&area);
             const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
@@ -407,6 +410,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_COMMAND:{
         int id=LOWORD(w),event=HIWORD(w);
+        if(hwnd==tool&&toolType==Tool::settings&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)&&l){
+            const auto edit=reinterpret_cast<HWND>(l);
+            const auto frame=settingsEditFrame(edit);
+            InvalidateRect(GetParent(edit),&frame,FALSE);
+            if(edit==find)InvalidateRect(edit,nullptr,FALSE);
+        }
         if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
         if(hwnd==dropdown&&id>=detail&&id<detail+80){
             if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);

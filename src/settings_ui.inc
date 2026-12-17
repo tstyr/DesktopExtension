@@ -117,6 +117,7 @@ void App::buildTool() {
     for(auto* pane:{&settingsBody,&settingsNav}){
         if(pane->window)DestroyWindow(pane->window);
         pane->window=nullptr;pane->sections.clear();pane->rules.clear();pane->dragOffset=-1;
+        pane->scrollHover=false;
     }
     settingsRows.clear();settingsLinks.clear();
     for(auto ctrl:toolChildren)if(IsWindow(ctrl))DestroyWindow(ctrl);
@@ -478,8 +479,7 @@ void App::drawTool(HDC dc,RECT rect) {
     ui::fill(dc,{sidebar,p(1),sidebar+1,rect.bottom-p(1)},c.line);
     ui::icon(dc,Glyph::settings,symbolAt(p(17),p(19),p(22)),c.accent);
     surfaceText(dc,L"設定",{p(49),p(10),sidebar-p(13),p(48)},heading,c.text);
-    ui::card(dc,{p(12),p(50),sidebar-p(11),p(85)},p(8),c.card,c.line);
-    ui::icon(dc,Glyph::search,symbolAt(p(20),p(61),p(15)),c.quiet);
+    drawSettingsEdit(dc,find,c);
     surfaceText(dc,pages[page],{sidebar+p(23),p(19),rect.right-p(51),p(59)},hero,c.text);
     const std::array<const wchar_t*,14> descriptions{
         L"設定を保存、復元、初期化します。",L"表面の素材と表示の密度を調整します。",L"カプセルに表示する情報を整理します。",

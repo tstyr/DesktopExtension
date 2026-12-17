@@ -493,9 +493,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     if(sample){
         const bool chosen=GetPropW(item.hwndItem,L"DesktopExtension.SettingSelected")!=nullptr;
         const bool frost=id==setting+7;
-        ui::card(dc,cardBox,p(12),isHover?c.hover:c.card,chosen||focused?c.focus:c.line);
-        const int top=p(9),bottom=r.bottom-p(30),middle=width(r)/2;
-        ui::card(dc,{p(12),top,r.right-p(12),bottom},p(7),frost?c.raised:ui::mix(c.raised,c.accent,.18));
+        const int inset=p(8),outerRadius=p(ui::cardRadius);
+        ui::card(dc,r,outerRadius,pressed?c.raised:isHover?c.hover:c.card,focused?c.focus:chosen?c.accent:c.line);
+        const int top=r.top+inset,bottom=r.bottom-inset-p(22),middle=(r.left+r.right)/2;
+        ui::card(dc,{r.left+inset,top,r.right-inset,bottom},outerRadius-inset,
+            frost?c.raised:ui::mix(c.raised,c.accent,.18));
         const auto chipColor=frost?ui::mix(c.base,c.raised,.48):ui::mix(c.base,c.card,.48);
         ui::card(dc,{middle-p(31),top+p(6),middle+p(31),top+p(17)},p(6),chipColor,ui::mix(c.line,c.text,frost?.11:.32));
         ui::icon(dc,Glyph::search,symbolAt(middle-p(24),top+p(8),p(7)),c.quiet);
@@ -505,8 +507,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             const int x=middle+p(-23+13*i),y=bottom-p(14);
             ui::card(dc,symbolAt(x,y,p(7)),p(2),i==1?c.accent:ui::mix(c.raised,c.text,.30));
         }
-        if(chosen)ui::icon(dc,Glyph::check,symbolAt(r.right-p(27),bottom+p(5),p(13)),c.accent);
-        surfaceText(dc,caption,{p(12),bottom+1,r.right-p(29),r.bottom-p(2)},font,tint);
+        const RECT label{r.left+inset,bottom+p(4),r.right-inset,r.bottom-inset};
+        const int check=p(13);
+        if(chosen)ui::icon(dc,Glyph::check,
+            symbolAt(label.right-check,label.top+(height(label)-check)/2,check),c.accent);
+        surfaceText(dc,caption,{label.left,label.top,label.right-check-p(4),label.bottom},font,tint);
         return;
     }
     if(onSettingsBody&&GetPropW(item.hwndItem,L"DesktopExtension.SettingToggle")){
