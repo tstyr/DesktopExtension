@@ -386,6 +386,8 @@ int wmain(int argc, wchar_t** argv) {
         winrt::init_apartment();
         if (profiles) checkProfiles(argv[1]);
         else {
+            // A regression that ignores the test paths must not reach the user's own settings or log.
+            dx::setDataProfile(dx::DataProfile::development);
             checkConfig(argv[1]);
             checkWriteLoss(dx::fs::path(argv[1]) / "write-loss");
             checkStoredValues(argv[1]);
