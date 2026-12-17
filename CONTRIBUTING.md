@@ -73,9 +73,17 @@ Codex Cloud、Codex CLI、Claude Code でこのリポジトリを開き、Issue 
 
 タスクバー試験は標準タスクバーを一時的に隠し、試験用アプリを強制終了する手順を含みます。作業を保存した専用の対話セッションで実施してください。復旧は `Ctrl+Alt+Shift+F12` または `--restore-windows`。設定を読み込まない起動は `--safe-mode` を使います。 [復旧手順](docs/recovery.md) · [実機試験](docs/alpha4-validation.md) · [測定条件](docs/alpha4-performance.md)
 
+共同開発者が別の Windows 11 PC で候補版を確認するときは、PR のコミットをそろえ、表示条件・試験結果・復旧結果を記録します。 [別PCでの確認手順](docs/second-pc-validation.md)
+
 ## 配布・共有
 
 配布の基準は Git タグと GitHub Releases のプレリリースです。ローカル生成物は `work/`、配布物は `outputs/` に置きます。リリース前に変更履歴、要求台帳、テスト結果と既知の問題を確認します。 [リリース手順](docs/github-maintenance.md#リリース)
+
+x64 Release をビルドした後、ポータブル ZIP と SHA-256 を生成します。
+
+```powershell
+.\packaging\Build-Portable.ps1 -Output .\outputs\DesktopExtension-win-x64.zip
+```
 
 `packaging/Build-Msix.ps1` は開発用 MSIX の生成に使えます。実用配布用は、対象環境で信頼される署名証明書の Subject を `-Publisher` に設定し、Windows SDK の SignTool で SHA-256 署名します。署名済み MSIX の `Add-AppxPackage` と削除は実機検証待ちです。alpha.1 の未署名登録は `0x80073D2B` になりました。 [Microsoft の未署名 MSIX ガイド](https://learn.microsoft.com/windows/msix/package/unsigned-package)
 
