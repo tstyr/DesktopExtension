@@ -149,7 +149,7 @@ void App::showTip() {
     RECT anchor{};GetWindowRect(tipAnchor,&anchor);
     POINT mouse{};GetCursorPos(&mouse);
     if(!PtInRect(&anchor,mouse))return;
-    barTip.text=windowText(tipAnchor);
+    barTip.text=GetParent(tipAnchor)==bar&&GetDlgCtrlID(tipAnchor)==4?L"タスク マネージャーを開く":windowText(tipAnchor);
     placeTip(barTip,anchor.left+width(anchor)/2,anchor.bottom+p(8),width(screen.rcMonitor));
 }
 void App::requestRadios() {
@@ -391,5 +391,5 @@ void App::openRoute(unsigned route) {
     case 27:next=Panel::calendar;break;
     default:return;
     }
-    setPanel(next,0,route==10?ControlPage::mixer:ControlPage::overview);
+    setPanel(next,next==Panel::monitor?4:0,route==10?ControlPage::mixer:ControlPage::overview);
 }

@@ -51,7 +51,7 @@ constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
-constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::monitor,Panel::calendar,
+constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
 constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
 enum class Tool { settings, search, apps };
@@ -688,6 +688,14 @@ void App::mainCommand(int id) {
             else if(sent>0)SendInput(1,keys+3,sizeof(INPUT));
             log(L"Task View keyboard shortcut failed: "+std::to_wstring(error));
         }
+        break;
+    }
+    case 4:{
+        setPanel(Panel::closed);
+        wchar_t directory[MAX_PATH]{};
+        const auto size=GetSystemDirectoryW(directory,static_cast<UINT>(std::size(directory)));
+        if(size&&size<std::size(directory))launchTarget((fs::path(directory)/L"Taskmgr.exe").wstring());
+        else log(L"Task Manager launch failed: Windows system directory unavailable");
         break;
     }
     default:{

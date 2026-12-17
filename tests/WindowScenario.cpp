@@ -230,8 +230,9 @@ int checkDropdown(const std::wstring& path) {
     const bool navigation=clock&&titleOf()==calendarTitle(current)&&browseMonth(135,current+months{1})&&
         browseMonth(134,current)&&browseMonth(134,current-months{1})&&browseMonth(136,current);
     result<<L"Calendar month navigation and Today: "<<(navigation?L"PASS\n":L"FAIL\n");
-    const bool metrics=navigation&&click(4)&&opened(4,0,L"DesktopExtension システム監視")&&!GetDlgItem(detail,134);
-    result<<L"CPU/RAM still opens system monitoring under its own tab: "<<(metrics?L"PASS\n":L"FAIL\n");
+    const bool metrics=navigation&&PostMessageW(bar,WM_APP+27,9,0)&&
+        opened(4,0,L"DesktopExtension システム監視")&&!GetDlgItem(detail,134);
+    result<<L"The monitor route opens system monitoring under CPU/RAM: "<<(metrics?L"PASS\n":L"FAIL\n");
     const bool remaining=metrics&&click(3)&&opened(3,102)&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
     result<<L"Media, notifications and wallpaper open under their own tabs: "<<(remaining?L"PASS\n":L"FAIL\n");
     const bool escape=remaining&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
