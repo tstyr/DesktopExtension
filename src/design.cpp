@@ -134,10 +134,6 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     auto rect=[&](float x,float y,float w,float h,float r=2){
         target->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x*sx,y*sy,(x+w)*sx,(y+h)*sy),r*sx,r*sy),brush.Get(),stroke);
     };
-    auto wave=[&](float base,float span){
-        poly({{12-span,base+1},{12-span*.67f,base-1.0f},{12-span*.32f,base-2.3f},{12,base-2.8f},
-            {12+span*.32f,base-2.3f},{12+span*.67f,base-1.0f},{12+span,base+1}});
-    };
     target->BeginDraw();
     switch(glyph){
     case Glyph::search:ell(10.5f,10.5f,5.8f,5.8f);line({15,15},{20,20});break;
@@ -150,7 +146,23 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
     case Glyph::wallpaper:rect(3,4,18,16,3);ell(9,9,1.5f,1.5f);poly({{4,17},{9,13},{12,16},{16,11},{20,15}});break;
     case Glyph::cloud:poly({{6,18},{3.5f,16},{3.5f,13},{5.5f,11},{8,11},{9,8},{12,6},{15,6},{17,8},{18,11},{20,12},{21,14},{20,17},{18,18},{6,18}});break;
     case Glyph::apps:case Glyph::grid:for(float y:{4.f,13.f})for(float x:{4.f,13.f})rect(x,y,7,7,1.5f);break;
-    case Glyph::wifi:wave(8,9);wave(12,6.2f);wave(16,3.2f);dot(12,19,1.25f);break;
+    case Glyph::wifi:{
+        ComPtr<ID2D1PathGeometry> arcs;
+        ComPtr<ID2D1GeometrySink> sink;
+        if(SUCCEEDED(factory->CreatePathGeometry(&arcs))&&SUCCEEDED(arcs->Open(&sink))){
+            constexpr float centerX=12.f,centerY=19.f,diagonal=.70710678f;
+            for(float radius:{13.f,9.f,5.f}){
+                const float reach=radius*diagonal;
+                sink->BeginFigure(point(centerX-reach,centerY-reach),D2D1_FIGURE_BEGIN_HOLLOW);
+                sink->AddArc(D2D1::ArcSegment(point(centerX+reach,centerY-reach),
+                    D2D1::SizeF(radius*sx,radius*sy),0,D2D1_SWEEP_DIRECTION_CLOCKWISE,D2D1_ARC_SIZE_SMALL));
+                sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            }
+            if(SUCCEEDED(sink->Close()))target->DrawGeometry(arcs.Get(),brush.Get(),stroke);
+        }
+        dot(12,19,1.3f);
+        break;
+    }
     case Glyph::bluetooth:poly({{5.5f,6},{18.5f,17},{12,22},{12,2},{18.5f,7},{5.5f,18}});break;
     case Glyph::sound:poly({{3,9},{7,9},{12,5},{12,19},{7,15},{3,15},{3,9}});poly({{15,9},{16.5f,12},{15,15}});poly({{18,7},{20.5f,12},{18,17}});break;
     case Glyph::brightness:ell(12,12,4.1f,4.1f);for(float a=0;a<6.27f;a+=0.7854f)line({12.f+6.5f*cosf(a),12.f+6.5f*sinf(a)},{12.f+9.4f*cosf(a),12.f+9.4f*sinf(a)});break;
