@@ -1,14 +1,15 @@
 #include <windows.h>
 #include <commctrl.h>
 #include "../src/control_input.h"
+#include "../src/glass.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
 
-// Drives real common controls with sent messages. Their parent is a message-only window,
-// so nothing is ever shown and no desktop state is read or changed.
+// Drives real common controls with sent messages. Their parent is a message-only window, so
+// nothing is shown, except for the glass check, which needs a shown window and keeps it off-screen.
 namespace {
 std::vector<int> buttonCodes;
 std::vector<int> scrollCodes;
@@ -87,6 +88,56 @@ void checkChildAtPoint(HWND parent) {
     for (const auto child : {left, right, cover}) DestroyWindow(child);
 }
 
+// The glass input window stands in for a button under the pointer, so a double-click on it must
+// report what the button itself would. Needs a shown window, which is kept off-screen.
+void checkGlassPresses(const wchar_t* className) {
+    const auto content = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, className, L"", WS_POPUP,
+        -4000, -4000, 200, 40, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    require(content != nullptr, "content window creation failed");
+    const auto make = [&](int x, int id) {
+        const auto child = CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | BS_NOTIFY,
+            x, 0, 40, 40, content, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        require(child != nullptr, "button creation failed");
+        return child;
+    };
+    const auto first = make(0, 21), second = make(40, 22);
+    ShowWindow(content, SW_SHOWNOACTIVATE);
+    for (const auto mode : {dx::ui::SurfaceInput::behindContent, dx::ui::SurfaceInput::aboveContent}) {
+        dx::ui::GlassSurface surface;
+        require(surface.sync(content, 8, 4, dx::ui::Material{}, mode), "glass surface creation failed");
+        HWND input{};
+        struct Search { dx::ui::GlassSurface* surface; HWND* found; } search{&surface, &input};
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND window, LPARAM data) -> BOOL {
+            const auto& wanted = *reinterpret_cast<Search*>(data);
+            if (!wanted.surface->isInputWindow(window)) return TRUE;
+            *wanted.found = window;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&search));
+        require(input != nullptr, "glass input window not found");
+        // The codes posted to the content for one press and release at the centre of a button.
+        const auto press = [&](HWND button, UINT down) {
+            RECT bounds{};
+            require(GetWindowRect(button, &bounds) != FALSE, "button bounds unavailable");
+            POINT point{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+            ScreenToClient(input, &point);
+            buttonCodes.clear();
+            SendMessageW(input, down, MK_LBUTTON, MAKELPARAM(point.x, point.y));
+            SendMessageW(input, WM_LBUTTONUP, 0, MAKELPARAM(point.x, point.y));
+            MSG message{};
+            while (PeekMessageW(&message, content, WM_COMMAND, WM_COMMAND, PM_REMOVE)) DispatchMessageW(&message);
+            return buttonCodes;
+        };
+        const std::vector<int> click{BN_CLICKED}, again{BN_DOUBLECLICKED};
+        require((GetClassLongPtrW(input, GCL_STYLE) & CS_DBLCLKS) != 0, "the glass must see double-clicks");
+        require(press(first, WM_LBUTTONDOWN) == click, "a press on the glass must click the button under it");
+        // A bar click has always counted each release, because its glass lies above every control.
+        const auto repeated = mode == dx::ui::SurfaceInput::behindContent ? again : click;
+        require(press(first, WM_LBUTTONDBLCLK) == repeated, "the second press of a double-click is reported once");
+        require(press(second, WM_LBUTTONDBLCLK) == click, "a quick press on another button is a click");
+    }
+    DestroyWindow(content);
+}
+
 void checkSeekRequests(HWND parent) {
     const auto slider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_NOTICKS,
         0, 0, 280, 31, parent, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
@@ -129,5 +180,6 @@ int main() {
     checkSeekRequests(parent);
     checkChildAtPoint(parent);
     DestroyWindow(parent);
+    checkGlassPresses(type.lpszClassName);
     return 0;
 }

@@ -9,6 +9,7 @@ namespace {
 constexpr wchar_t layerClass[] = L"DesktopExtension.Material";
 constexpr wchar_t inputClass[] = L"DesktopExtension.MaterialInput";
 constexpr wchar_t pressedButton[] = L"DesktopExtension.PressedButton";
+constexpr wchar_t lastPressed[] = L"DesktopExtension.LastPressed";
 constexpr int inputModeOffset = 0;
 LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
@@ -37,8 +38,11 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (!aboveContent) PostMessageW(content,WM_SURFACE_HOVER,0,0);
         return 0;
     }
-    if (msg == WM_LBUTTONDOWN && content) {
+    if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && content) {
         const auto target = controlUnderPointer();
+        // A second quick press on the same control, as that control itself would count it.
+        const bool repeated = msg == WM_LBUTTONDBLCLK && GetPropW(hwnd, lastPressed) == target;
+        SetPropW(hwnd, lastPressed, target);
         wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
         const std::wstring_view controlType(type);
@@ -46,8 +50,14 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             // Color-keyed pixels route the press through this backing window.
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             MapWindowPoints(hwnd, target, &point, 1);
-            SendMessageW(target, msg, w, MAKELPARAM(point.x, point.y));
-        } else if (controlType == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+            SendMessageW(target, WM_LBUTTONDOWN, w, MAKELPARAM(point.x, point.y));
+        } else if (controlType == L"Button") {
+            // A button reports the second press of a double-click when it goes down and sends
+            // nothing on its release. A bar click has always counted each release.
+            if (repeated && !aboveContent)
+                PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(target), BN_DOUBLECLICKED), reinterpret_cast<LPARAM>(target));
+            else if (SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+        }
         return 0;
     }
     if (msg == WM_LBUTTONUP && content) {
@@ -66,6 +76,7 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);
+    if (msg == WM_NCDESTROY) RemovePropW(hwnd, lastPressed);
     if (msg == WM_CONTEXTMENU) {
         if (content) PostMessageW(content, msg, reinterpret_cast<WPARAM>(content), l);
         return 0;
@@ -217,6 +228,7 @@ bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& ma
     if (input != SurfaceInput::none && !input_) {
         WNDCLASSW inputWindow{};
         inputWindow.hInstance = instance(); inputWindow.lpszClassName = inputClass; inputWindow.lpfnWndProc = inputProc;
+        inputWindow.style = CS_DBLCLKS;
         inputWindow.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         inputWindow.cbWndExtra = sizeof(LONG_PTR);
         if (RegisterClassW(&inputWindow) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
