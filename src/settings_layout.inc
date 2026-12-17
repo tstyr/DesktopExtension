@@ -328,13 +328,15 @@ LRESULT App::settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM
     const auto c=palette();
     if(message==WM_ERASEBKGND)return 1;
     if(message==WM_PAINT) {
-        PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
+        PAINTSTRUCT ps{};auto screenDc=BeginPaint(window,&ps);
         RECT client{};GetClientRect(window,&client);
-        ui::fill(dc,client,window==settingsNav.window?c.sidebar:c.base);
-        for(auto section:pane.sections)ui::card(dc,section,p(11),c.card);
-        for(auto line:pane.rules)ui::fill(dc,line,c.line);
-        const auto thumb=settingsThumb(pane);
-        if(!IsRectEmpty(&thumb))ui::card(dc,thumb,p(2),c.track);
+        ui::buffered(screenDc,client,[&](HDC dc,const RECT& area){
+            ui::fill(dc,area,window==settingsNav.window?c.sidebar:c.base);
+            for(auto section:pane.sections)ui::card(dc,section,p(11),c.card);
+            for(auto line:pane.rules)ui::fill(dc,line,c.line);
+            const auto thumb=settingsThumb(pane);
+            if(!IsRectEmpty(&thumb))ui::card(dc,thumb,p(2),c.track);
+        });
         EndPaint(window,&ps);
         return 0;
     }
@@ -378,25 +380,35 @@ LRESULT CALLBACK App::settingLabelSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT
         auto& app=*reinterpret_cast<App*>(context);
         auto& pane=app.settingsBody;
         const auto& c=app.palette();
-        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);
-        RECT area{};GetClientRect(hwnd,&area);
+        PAINTSTRUCT ps{};auto screenDc=BeginPaint(hwnd,&ps);
+        RECT client{};GetClientRect(hwnd,&client);
         POINT origin{};MapWindowPoints(hwnd,pane.window,&origin,1);
         const bool grouped=std::any_of(pane.sections.begin(),pane.sections.end(),[&](const RECT& group){return PtInRect(&group,origin)!=FALSE;});
-        ui::fill(dc,area,grouped?c.card:c.base);
-        area.left+=app.p(5);area.right-=app.p(3);
-        const auto text=windowText(hwnd);
-        const HFONT font=key?app.smallFont:app.font;
-        auto previous=SelectObject(dc,font);
-        RECT measured=area;
-        DrawTextW(dc,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
-        SelectObject(dc,previous);
-        if(height(measured)<=app.p(25))surfaceText(dc,text,area,font,key?c.quiet:c.text);
-        else {
-            area.top+=std::max(0,(height(area)-height(measured))/2);
-            ui::label(dc,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
-        }
+        ui::buffered(screenDc,client,[&](HDC dc,RECT area){
+            ui::fill(dc,area,grouped?c.card:c.base);
+            area.left+=app.p(5);area.right-=app.p(3);
+            const auto text=windowText(hwnd);
+            const HFONT font=key?app.smallFont:app.font;
+            auto previous=SelectObject(dc,font);
+            RECT measured=area;
+            DrawTextW(dc,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+            SelectObject(dc,previous);
+            if(height(measured)<=app.p(25))surfaceText(dc,text,area,font,key?c.quiet:c.text);
+            else {
+                area.top+=std::max(0,(height(area)-height(measured))/2);
+                ui::label(dc,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
+            }
+        });
         EndPaint(hwnd,&ps);
         return 0;
+    }
+    if(msg==WM_SETTEXT&&IsWindowVisible(hwnd)){
+        // A static control draws new text itself, outside WM_PAINT; suppress that and repaint once.
+        SendMessageW(hwnd,WM_SETREDRAW,FALSE,0);
+        const auto result=DefSubclassProc(hwnd,msg,w,l);
+        SendMessageW(hwnd,WM_SETREDRAW,TRUE,0);
+        InvalidateRect(hwnd,nullptr,FALSE);
+        return result;
     }
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingLabelSkin,key);
     return DefSubclassProc(hwnd,msg,w,l);

@@ -80,18 +80,20 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     const bool mediaTrack=app.panel==Panel::media&&hwnd==app.slider;
     if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_PAINT){
-        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
+        PAINTSTRUCT ps{};auto screenDc=BeginPaint(hwnd,&ps);RECT client{};GetClientRect(hwnd,&client);
         const auto& c=app.palette();
         const auto parent=GetParent(hwnd);
         const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
-        ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
-            parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
-        const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
-        const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
-        const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
-        ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
-        if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
-            ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        ui::buffered(screenDc,client,[&](HDC dc,const RECT& area){
+            ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
+                parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
+            const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
+            const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
+            const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
+            ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
+            if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
+                ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        });
         EndPaint(hwnd,&ps);return 0;
     }
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
