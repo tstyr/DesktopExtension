@@ -17,3 +17,5 @@ Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 ## 開発プロファイルの復旧
 
 `--dev-profile` で起動しても、単一インスタンスの制御と `%LOCALAPPDATA%\DesktopExtension\taskbar-<セッションID>.state` は配布版と共通です。通常の `--restore-windows` はどちらのモードでも使えます。ガードの診断ログ、設定、履歴は起動時に選んだプロファイルに記録されます。 [開発プロファイル](../CONTRIBUTING.md#開発プロファイル)
+
+開発版を終了するには `DesktopExtension.exe --dev-profile --exit` を使います。標準タスクバーの表示を先に戻したい場合は、同じ EXE の `--restore-windows` を実行します。

@@ -31,11 +31,13 @@ ctest --preset win-x64-release
 
 開発プロファイルの設定、バックアップ、診断ログ、永続通知履歴は `%LOCALAPPDATA%\DesktopExtension.Dev` に保存します。通常起動は `%LOCALAPPDATA%\DesktopExtension` を使います。キャッシュは現行のプロセス内（シェル側のキャッシュは Windows 管理）です。先頭以外や重複したフラグは終了コード 2 で停止します。同時起動しようとした場合は単一インスタンスの制御で終了コード 4 になります。
 
-復旧ジャーナルは両プロファイルで配布版と同じ場所を使います。終了と明示復旧はどちらの版のコマンドからでも行えます。 [復旧手順](docs/recovery.md)
+復旧ジャーナルと `--restore-windows` は両プロファイルで共通です。開発版の終了には `--dev-profile --exit`、開発版の画面を開くには `--dev-profile --open settings` を使います。通常版と開発版の間で `--open` と `--exit` を送ると終了コード4になります。 [復旧手順](docs/recovery.md)
 
 実機では別の Windows ユーザーか合成データで、通常起動で旧設定を読み、配布版を終了してから開発プロファイルでテーマを変更し再起動します。両プロファイルの設定、バックアップ、通知履歴を比較します。専用セッションでは同時起動の拒否、開発版の通常終了と明示復旧、強制終了後のガード復旧も確認し、タスクバーと作業領域を記録します。
 
 ## Issue からマージまで
+
+作業を始める前に `git var GIT_AUTHOR_IDENT` と `git var GIT_COMMITTER_IDENT` を確認します。自分の GitHub で確認した `noreply` または認証済みメールを `git config --local user.email` に、作者名を `git config --local user.name` に設定します。GitHub CLI のログインは Git の作者設定とは独立しています。Codex Cloud や別のクローンでは、実行環境ごとに両方を確認します。 `GIT_AUTHOR_*` と `GIT_COMMITTER_*` が設定されている場合は環境変数が優先されます。公開 PR での確認は API の `author.login` を使い、認証情報をログに載せないでください。 [GitHub の作者メール設定](https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address)
 
 1. Issue に目的、対象・対象外、完了条件、確認方法を記載し、担当を決めます。共有ヘッダーや同じファイルを並行変更する場合は、触る関数と取り込み順を Issue・PR で先に確認します。
 2. 安定した開発基準の `main` を更新し、原則1 Issue につき1作業ブランチを作ります。恒久的な `develop` は原則設けません。独立した変更は PR を分けます。

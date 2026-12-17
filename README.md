@@ -1,11 +1,12 @@
 # DesktopExtension
 
-Windows 11 x64 のデスクトップに、画面上部のカプセル、アプリを切り替える Dock、壁紙やウィジェットを追加する軽量なネイティブ拡張です。Explorer、DWM、Snap、Alt+Tab など Windows 標準のウィンドウ管理と共存します。基準リリースは [v0.1.0-alpha.4](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) です。
+Windows 11 x64 のデスクトップに、画面上部のカプセル、アプリを切り替える Dock、壁紙やウィジェットを追加する軽量なネイティブ拡張です。Explorer、DWM、Snap、Alt+Tab など Windows 標準のウィンドウ管理と共存します。公開中のプレリリースと次期候補の状況は以下を参照してください。 [v0.1.0-alpha.4](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) · [alpha.5 統合台帳](docs/alpha5-integration.md)
 
 ## 主な特徴
 
 - **トップバーと Dock**　コンテンツに合わせて広がるカプセル、曲名・アートと実メディア操作、ウィンドウとの重なりに応じて隠れる Dock。
 - **操作と設定**　コントロールセンター、フレームレスの検索とアプリ一覧、日本語の14ページのサイドバー設定。ライト・ダーク・システム連動と壁紙のアクセント色に対応します。
+- **天気**　設定した地点の時間別予報と、7日分の最高・最低気温グラフおよび降水確率を表示します。
 - **壁紙とウィジェット**　静止画と動画のギャラリー、時計・監視・天気。通常・最大化中は動画を再生し、ゲームとして判別した全画面アプリでは停止します。
 - **通知と復旧**　Windows がアクセスを許可した場合に通知を表示します。永続履歴を有効にした場合は同じ Windows ユーザーで復号できる形式で保存します。独立したコマンドと復旧ガードで標準タスクバーを表示できます。 [要求・検証台帳](docs/requirements.md)
 
@@ -17,17 +18,7 @@ alpha.4 の実機検証では、トップバーとメディア展開、Dock、�
 
 ## 軽量性
 
-alpha.4 を Windows 11 x64、Ryzen 5 PRO 6650H（12 論理 CPU）、Radeon Graphics、2560×1600、150% DPI、120 Hz で実測しました。閉じたパネル・動画なしのアイドルは8秒待機後に40秒採取し、有効区間は40.10秒です。Private Working Set（PWS）は DesktopExtension と復旧ガードの同時刻の合計で、CPU は12論理 CPU 全体に対する割合です。
-
-| 指標 | alpha.4 の実測 | 目標・達成状況 |
-| --- | ---: | --- |
-| アイドル PWS | 平均 11.18 MB、最大 11.47 MB | 30 MB 以下をこの条件で達成 |
-| アイドル CPU 平均 | 0.1364% | 0.1% 以下は未達 |
-| バーと Dock の入力準備 | 422 ms（追加アイドル試験の1回） | その試行で1秒以内 |
-| GPU | 動画なし・パネル操作ありの別試行で、アプリ側の採取点は 0% | アイドル時に可能な限りゼロが目標 |
-| カプセル展開時の最大フレーム間隔 | 149〜201 ms | 120 Hz での滑らかさは未達 |
-
-動画再生時は別に測定しています。 [alpha.4 性能比較](docs/alpha4-performance.md)
+常駐時の目標は、本体と復旧ガードの PWS 合計30 MB以下、平均CPU 0.1%以下、入力準備1秒以内です。計測条件、旧版の測定結果、現行候補を分けて記録しています。 [alpha.5 計測](docs/alpha5-performance.md) · [alpha.4 性能比較](docs/alpha4-performance.md)
 
 ## 対応環境
 
@@ -63,7 +54,7 @@ Visual Studio 2022 または Build Tools 2022 の MSVC v143、Windows SDK `10.0.
 cmake --preset win-x64
 cmake --build --preset release --parallel
 ctest --preset win-x64-release
-.\work\vs2022\Release\DesktopExtension.exe --keep-taskbar
+.\work\vs2022\Release\DesktopExtension.exe --dev-profile --keep-taskbar
 ```
 
 Debug は `cmake --build --preset debug` で生成できます。対話デスクトップを使うスモーク試験と MSIX 開発用パッケージは [開発ガイド](CONTRIBUTING.md) を参照してください。
