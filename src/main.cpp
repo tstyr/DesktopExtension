@@ -45,6 +45,7 @@ constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, gridIconTimer=12, tipTimer=13;
 constexpr UINT_PTR dockPreviewTimer=14;
+constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, wallpaper, weather, fresh };
@@ -117,6 +118,12 @@ void activate(HWND window) {
 }
 struct Index { std::mutex mutex; HWND owner{}; std::vector<AppItem> apps; bool ready{}; };
 struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
+struct Tooltip {
+    HWND window{};
+    ui::GlassSurface surface;
+    std::wstring text;
+    bool glass{};
+};
 struct BarItem { HWND button{}; int pos{},size{}; };
 enum class SettingsColumns { single, equal, action, slider, gallery };
 struct SettingsRow {
@@ -141,9 +148,9 @@ public:
 private:
     HWND bar{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
-    HWND tips{},tipAnchor{},underHover{};
-    std::wstring tipText;
-    ui::GlassSurface barSurface,dockSurface,toolSurface,tipSurface;
+    HWND tipAnchor{},underHover{};
+    Tooltip barTip,dockTip;
+    ui::GlassSurface barSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID},previousAlbumTint{CLR_INVALID};
     std::wstring wallpaperSample;
     void refreshWallpaperTint();
@@ -152,6 +159,9 @@ private:
     void trackTip(HWND target);
     void clearTip(HWND target=nullptr);
     void showTip();
+    void placeTip(Tooltip& tip,int centerX,int y,int maxWidth);
+    void hideTip(Tooltip& tip);
+    void syncTip(Tooltip& tip);
     int currentBarRadius() const;
     void recordFrame();
     HFONT hero{},mono{};
@@ -230,7 +240,7 @@ private:
     void drawMediaMorph(HDC dc,RECT area);
     Motion motion;
     Notice newest;
-    std::wstring status,video,explorer,clock,previewTitle;
+    std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
     unsigned displayHz{60};
     HANDLE frameClock{};
@@ -430,7 +440,8 @@ void App::material() {
     baseBrush=CreateSolidBrush(palette().base);cardBrush=CreateSolidBrush(palette().card);
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
-    if(tips)SetLayeredWindowAttributes(tips,paintKey,0,LWA_COLORKEY);
+    syncTip(barTip);
+    syncTip(dockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }

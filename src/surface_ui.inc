@@ -110,8 +110,34 @@ void App::clearTip(HWND item) {
     if(item&&item!=tipAnchor)return;
     tipAnchor=nullptr;
     if(bar)KillTimer(bar,tipTimer);
-    if(tips)ShowWindow(tips,SW_HIDE);
-    tipSurface.hide();
+    hideTip(barTip);
+}
+void App::hideTip(Tooltip& tip) {
+    if(tip.window&&IsWindowVisible(tip.window))ShowWindow(tip.window,SW_HIDE);
+    tip.surface.hide();
+}
+void App::syncTip(Tooltip& tip) {
+    if(!tip.window||!IsWindowVisible(tip.window))return;
+    tip.glass=SetLayeredWindowAttributes(tip.window,paintKey,0,LWA_COLORKEY)&&
+        tip.surface.sync(tip.window,p(11),p(7),materialFor(true));
+    if(!tip.glass)tip.surface.hide();
+    InvalidateRect(tip.window,nullptr,FALSE);
+}
+void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
+    const int margin=p(9);
+    const int w=std::min({maxWidth,width(screen.rcMonitor)-2*margin,
+        std::clamp(ui::textWidth(tip.text,smallFont)+p(24),p(56),p(290))});
+    if(tip.text.empty()||w<=0)return;
+    if(!tip.window){
+        tip.window=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
+        if(!tip.window)return;
+    }
+    const int h=p(tooltipHeight);
+    const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+margin,
+        static_cast<int>(screen.rcMonitor.right)-w-margin);
+    crop(tip.window,w,h,p(11));
+    SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    syncTip(tip);
 }
 void App::showTip() {
     if(bar)KillTimer(bar,tipTimer);
@@ -119,27 +145,8 @@ void App::showTip() {
     RECT anchor{};GetWindowRect(tipAnchor,&anchor);
     POINT mouse{};GetCursorPos(&mouse);
     if(!PtInRect(&anchor,mouse))return;
-    tipText=windowText(tipAnchor);
-    if(tipText.empty())return;
-    if(!tips){
-        tips=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
-        if(!tips)return;
-        SetLayeredWindowAttributes(tips,paintKey,0,LWA_COLORKEY);
-    }
-    auto dc=GetDC(bar);
-    SIZE estimate{};
-    if(dc){
-        auto old=SelectObject(dc,smallFont);
-        GetTextExtentPoint32W(dc,tipText.c_str(),static_cast<int>(tipText.size()),&estimate);
-        SelectObject(dc,old);ReleaseDC(bar,dc);
-    }
-    const auto w=std::clamp(static_cast<int>(estimate.cx)+p(24),p(56),p(290)),h=p(29);
-    const int foundX=(anchor.left+anchor.right-w)/2;
-    const int x=std::clamp(foundX,static_cast<int>(screen.rcMonitor.left)+p(9),static_cast<int>(screen.rcMonitor.right)-w-p(9));
-    const int y=anchor.bottom+p(8);
-    SetWindowPos(tips,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
-    crop(tips,w,h,p(11));tipSurface.sync(tips,p(11),p(7),materialFor(true));
-    InvalidateRect(tips,nullptr,FALSE);
+    barTip.text=windowText(tipAnchor);
+    placeTip(barTip,anchor.left+width(anchor)/2,anchor.bottom+p(8),width(screen.rcMonitor));
 }
 void App::requestRadios() {
     if(!async)return;
