@@ -326,10 +326,13 @@ void App::settingsCommand(int id,int event) {
         if(services&&configEffects(cfg,next).eraseHistory&&
             MessageBoxW(tool,L"保存した通知履歴を削除しますか？\n「キャンセル」の場合は永続履歴の保存を続けます。",L"永続履歴",
                 MB_OKCANCEL|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDOK)next.persistNotices=true;
+        // Safe mode never autosaves, so an explicit replacement (docs/recovery.md) is written here.
+        const bool write=safe&&!exercise&&reviewAssets.empty();
+        const auto file=dataPath()/L"settings.json";
+        if(write)keepSavedHistory(Config::stored(file),next);
         if(exiting)return;
         effects=configEffects(cfg,next);cfg=std::move(next);changed=true;
-        // Safe mode never autosaves, so an explicit replacement (docs/recovery.md) is written here.
-        if(safe&&!exercise&&reviewAssets.empty()&&!cfg.save())
+        if(write&&!cfg.replaceFile(file))
             MessageBoxW(tool,L"設定を保存できませんでした。",L"設定",MB_OK|MB_ICONWARNING);
         if(services){
             if(effects.history)services->persistHistory(cfg.persistNotices);

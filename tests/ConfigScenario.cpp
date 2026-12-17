@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <tuple>
 #include <winrt/base.h>
 
 namespace {
@@ -90,8 +91,48 @@ void checkStoredValues(const dx::fs::path& directory) {
         "removed pins came back after saving");
 }
 
+void checkSafeModeSave(const dx::fs::path& directory) {
+    // A fresh folder: files set aside by an earlier run would be counted again.
+    const auto folder = directory / "safe-save";
+    dx::fs::remove_all(folder);
+    dx::fs::create_directories(folder);
+    const auto settings = folder / "settings.json";
+    const auto backup = folder / "settings.json.bak";
+    const auto setAside = [&] {
+        std::vector<std::string> contents;
+        for (const auto& entry : dx::fs::directory_iterator(folder))
+            if (entry.path().filename().wstring().starts_with(L"settings.json.invalid-"))
+                contents.push_back(readFixture(entry.path()));
+        return contents;
+    };
+    const std::string good = R"({"persistNotices":true})";
+
+    require(!dx::Config::stored(settings).persistNotices, "no settings must mean no saved history");
+    writeFixture(backup, good);
+    writeFixture(settings, "{");
+    require(dx::Config::stored(settings).persistNotices, "unreadable settings must fall back to the backup");
+
+    require(dx::Config{}.replaceFile(settings), "could not replace unreadable settings");
+    require(readFixture(backup) == good, "unreadable settings replaced the last good backup");
+    require(setAside() == std::vector<std::string>{"{"}, "unreadable settings were not set aside");
+    require(!dx::Config::stored(settings).persistNotices, "readable settings must win over the backup");
+
+    const auto replaced = readFixture(settings);
+    require(dx::Config{}.replaceFile(settings) && readFixture(backup) == replaced, "readable settings must become the backup");
+    require(setAside().size() == 1, "readable settings were set aside");
+}
+
 void checkEffects() {
     const dx::Config defaults;
+    for (const auto [stored, requested, kept] : {std::tuple{false, false, false}, std::tuple{false, true, true},
+            std::tuple{true, false, true}, std::tuple{true, true, true}}) {
+        dx::Config file, next;
+        file.persistNotices = stored;
+        next.persistNotices = requested;
+        dx::keepSavedHistory(file, next);
+        require(next.persistNotices == kept, "safe mode must keep the stored history setting on");
+    }
+
     const auto none = dx::configEffects(defaults, defaults);
     require(!none.history && !none.eraseHistory && !none.notifications && !none.display && !none.reserve &&
         !none.hideTaskbar && !none.clocks, "unchanged settings must not re-apply anything");
@@ -166,6 +207,7 @@ int wmain(int argc, wchar_t** argv) {
         else {
             checkConfig(argv[1]);
             checkStoredValues(argv[1]);
+            checkSafeModeSave(argv[1]);
             checkEffects();
         }
         winrt::uninit_apartment();

@@ -13,4 +13,6 @@ struct ConfigEffects {
     bool clocks{};        // additional Windows clocks
 };
 ConfigEffects configEffects(const Config& before, const Config& after);
+// Safe mode has no Services to delete the saved history, so it keeps on what the stored settings have on.
+void keepSavedHistory(const Config& stored, Config& next);
 }

@@ -23,6 +23,10 @@ struct Config {
     bool exportTo(const fs::path& path) const;
     // userFile: a file picked by the user must contain at least one settings key.
     static bool importFrom(const fs::path& path, Config& config, bool userFile=false);
+    // For safe mode, where load() does not read the file. stored() is the file, else its .bak.
+    static Config stored(const fs::path& path);
+    // exportTo(), but an unreadable file is first set aside as load() does, so that it does not become the .bak.
+    bool replaceFile(const fs::path& path) const;
 };
 struct Notice {
     unsigned id{};

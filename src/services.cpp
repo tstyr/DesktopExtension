@@ -130,6 +130,11 @@ bool hasSettingsKey(const JsonObject& json) {
         if (known.HasKey(member.Key())) return true;
     return false;
 }
+// Preserve the unreadable file without replacing the valid backup.
+bool moveAside(const fs::path& path) {
+    auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
+    return MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+}
 }
 std::vector<std::wstring> defaultPins() {
     wchar_t windows[MAX_PATH]{};
@@ -165,12 +170,22 @@ Config Config::load(bool safe) {
         if (!importFrom(backup, config)) {
             config.hideTaskbar = false; config.reserveTop = false;
         }
-        // Preserve the unreadable file without replacing the valid backup.
-        auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
-        if (MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH))
-            config.save();
+        if (moveAside(path)) config.save();
     }
     return config;
+}
+Config Config::stored(const fs::path& path) {
+    Config config;
+    auto backup = path; backup += L".bak";
+    if (!importFrom(path, config)) importFrom(backup, config);
+    return config;
+}
+bool Config::replaceFile(const fs::path& path) const {
+    if (path.parent_path().empty()) return false;
+    Config current;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, current) && !moveAside(path))
+        return false;
+    return exportTo(path);
 }
 bool Config::save() const { return !dataPath().empty() && exportTo(dataPath() / L"settings.json"); }
 bool Config::exportTo(const fs::path& path) const {

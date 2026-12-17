@@ -12,4 +12,7 @@ ConfigEffects configEffects(const Config& before, const Config& after) {
     effects.clocks = before.showAdditionalClocks != after.showAdditionalClocks;
     return effects;
 }
+void keepSavedHistory(const Config& stored, Config& next) {
+    if (stored.persistNotices) next.persistNotices = true;
+}
 }
