@@ -1,0 +1,18 @@
+#pragma once
+#include "services.h"
+
+namespace dx {
+// What the running app still has to do after Import or Reset replaced the whole configuration.
+struct ConfigEffects {
+    bool history{};       // persistent history turned on or off
+    bool eraseHistory{};  // turned off, which deletes the saved file: confirm first
+    bool notifications{}; // notification access turned on or off
+    bool display{};       // fonts and layout follow the scale and face
+    bool reserve{};       // top work-area reservation
+    bool hideTaskbar{};   // taskbar hiding newly turned on
+    bool clocks{};        // additional Windows clocks
+};
+ConfigEffects configEffects(const Config& before, const Config& after);
+// Safe mode has no Services to delete the saved history, so it keeps on what the stored settings have on.
+void keepSavedHistory(const Config& stored, Config& next);
+}

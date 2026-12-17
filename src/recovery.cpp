@@ -1,7 +1,7 @@
 #include "recovery.h"
 #include "data_profile.h"
+#include "recovery_journal.h"
 #include <knownfolders.h>
-#include <fstream>
 #include <sstream>
 
 namespace dx {
@@ -45,9 +45,9 @@ fs::path journal() {
 struct JournalLock {
     HANDLE handle{CreateMutexW(nullptr, FALSE, L"Local\\DesktopExtension.TaskbarJournal")};
     bool locked{};
-    JournalLock() {
+    explicit JournalLock(DWORD wait = 1500) {
         if (handle) {
-            DWORD result = WaitForSingleObject(handle, 1500);
+            DWORD result = WaitForSingleObject(handle, wait);
             locked = result == WAIT_OBJECT_0 || result == WAIT_ABANDONED;
         }
     }
@@ -69,7 +69,6 @@ std::vector<HWND> trays() {
     }, reinterpret_cast<LPARAM>(&result));
     return result;
 }
-struct Tray { UINT_PTR window; DWORD pid; ULONGLONG created; };
 Tray stamp(HWND window) {
     DWORD pid{}; GetWindowThreadProcessId(window, &pid);
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
@@ -77,19 +76,24 @@ Tray stamp(HWND window) {
     if (process) CloseHandle(process);
     return {reinterpret_cast<UINT_PTR>(window), pid, created};
 }
-bool reveal(HWND window) {
-    // An earlier asynchronous hide may still be queued while the window appears visible.
-    if (!ShowWindowAsync(window, SW_SHOWNA)) return !IsWindow(window);
-    for (int i=0;i<80&&IsWindow(window)&&!IsWindowVisible(window);++i) Sleep(25);
-    return !IsWindow(window)||IsWindowVisible(window);
+bool stillRecorded(const Tray& original) {
+    HWND window = reinterpret_cast<HWND>(original.window);
+    if (!taskbarClass(window)) return false;
+    const Tray current = stamp(window);
+    return current.pid == original.pid && current.created && current.created == original.created;
 }
-bool revealCurrentTrays() {
-    const auto windows=trays();
-    if(windows.empty())return false;
-    bool visible=true;
-    for(HWND window:windows)visible=reveal(window)&&visible;
-    if(visible)log(L"Taskbar shown by explicit recovery");
-    return visible;
+// Every show is requested before one shared wait, so a stalled tray neither stops nor delays the others.
+std::vector<HWND> reveal(const std::vector<HWND>& windows) {
+    std::vector<HWND> requested, hidden;
+    for (HWND window : windows) {
+        // An earlier asynchronous hide may still be queued while the window appears visible.
+        if (ShowWindowAsync(window, SW_SHOWNA)) requested.push_back(window);
+        else if (IsWindow(window)) hidden.push_back(window);
+    }
+    const auto waiting = [](HWND window) { return IsWindow(window) && !IsWindowVisible(window); };
+    for (int i=0;i<80&&std::any_of(requested.begin(), requested.end(), waiting);++i) Sleep(25);
+    for (HWND window : requested) if (waiting(window)) hidden.push_back(window);
+    return hidden;
 }
 }
 fs::path dataPath() {
@@ -109,6 +113,14 @@ bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup) {
     fs::path old = path; old += L".bak";
     if (ok && backup && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
         ok = ReplaceFileW(path.c_str(), temp.c_str(), old.c_str(), 0, nullptr, nullptr) != FALSE;
+        // A partial failure can leave the original under the backup name and nothing at path.
+        if (!ok && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+            if (!ok) {
+                CopyFileW(old.c_str(), path.c_str(), TRUE);
+                return false; // Kept for manual recovery (docs/recovery.md): nothing reads or deletes it.
+            }
+        }
     } else if (ok) {
         ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
     }
@@ -143,28 +155,25 @@ bool taskbarVisible() {
     auto windows = trays();
     return std::any_of(windows.begin(), windows.end(), [](HWND hwnd) { return IsWindowVisible(hwnd); });
 }
-bool restoreTaskbar(bool explicitlyRequested) {
-    JournalLock lock;
+bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
+    JournalLock lock(lockWait);
     if (!lock.locked) return false;
     const auto path = journal();
-    if (path.empty()) return false;
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
-        return GetLastError()==ERROR_FILE_NOT_FOUND&&(!explicitlyRequested||revealCurrentTrays());
+    // Without a journal location nothing can have been hidden through it.
+    const auto contents = path.empty() ? Journal{JournalStatus::missing, {}} : readJournal(path);
+    if (contents.status == JournalStatus::unreadable) log(L"Taskbar journal unreadable; kept");
+    const auto result = restoreJournal(contents, explicitlyRequested, {stillRecorded, trays, reveal});
+    if (explicitlyRequested && result.revealed) log(L"Taskbar shown by explicit recovery");
+    if (contents.status == JournalStatus::corrupt && result.action == JournalAction::keep) log(L"Taskbar journal corrupt; kept");
+    if (result.action == JournalAction::keep) return result.restored;
+    const bool settled = settleJournal(path, result.action);
+    if (result.action == JournalAction::remove) {
+        if (settled) log(L"Taskbar journal restored");
+        return settled && result.restored;
     }
-    std::ifstream file(path);
-    std::string header;
-    if (!std::getline(file, header) || header != "DesktopExtension taskbar 1") return false;
-    Tray original{};
-    while (file >> original.window >> original.pid >> original.created) {
-        HWND window = reinterpret_cast<HWND>(original.window);
-        if (!taskbarClass(window)) continue;
-        Tray current = stamp(window);
-        if (current.pid==original.pid&&current.created&&current.created==original.created&&!reveal(window))return false;
-    }
-    file.close();
-    const bool ok = DeleteFileW(path.c_str()) != FALSE;
-    if (ok) log(L"Taskbar journal restored");
-    return ok&&(!explicitlyRequested||revealCurrentTrays());
+    // The trays are visible, so a failed rename must not go on blocking startup or recovery.
+    log(settled ? L"Damaged taskbar journal quarantined" : L"Damaged taskbar journal could not be renamed");
+    return result.restored;
 }
 std::wstring shellFingerprint() {
     std::wstring result;
@@ -175,7 +184,7 @@ std::wstring shellFingerprint() {
     return result;
 }
 bool Recovery::start() {
-    if (guard_) return healthy();
+    if (guard_) { if (healthy()) return true; stop(); } // Release an exited guard before launching another.
     const DWORD pid = GetCurrentProcessId();
     const auto created = createdAt(GetCurrentProcess());
     auto readyName = eventName(pid, created, L".ready");

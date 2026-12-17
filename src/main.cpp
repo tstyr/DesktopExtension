@@ -3,6 +3,7 @@
 #include "recovery.h"
 #include "data_profile.h"
 #include "services.h"
+#include "config_effects.h"
 #include "weather.h"
 #include "widget.h"
 #include "design.h"
@@ -13,6 +14,7 @@
 #include "system_data.h"
 #include "audio_spectrum.h"
 #include "thumbnails.h"
+#include "lifetime.h"
 #include "control_input.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -43,6 +45,7 @@ constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
 constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
 constexpr wchar_t developmentBarProperty[] = L"DesktopExtension.DevelopmentProfile";
+constexpr wchar_t instanceMutex[] = L"Local\\DesktopExtension.ShellHost";
 constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
     L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
     L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
@@ -185,6 +188,7 @@ public:
     std::wstring testVideo,gameRule,testCity,initialRoute,reviewAssets;
     int run();
     static LRESULT CALLBACK callback(HWND window,UINT msg,WPARAM w,LPARAM l);
+    ~App();
 private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
@@ -341,6 +345,7 @@ private:
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
     bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
+    bool initialized{},closeRequested{},paintReady{};
     int p(int amount) const { return dip(amount,static_cast<UINT>(MulDiv(dpi,cfg.uiScale,100))); }
     bool lightTheme() const { return cfg.systemTheme?systemLight:cfg.light; }
     Palette palette() const {
