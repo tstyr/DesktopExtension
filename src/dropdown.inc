@@ -4,6 +4,36 @@ bool App::animationsEnabled() const {
     return enabled&&!cfg.reduceMotion;
 }
 
+RECT App::placeDropdown(int w,int h) const {
+    RECT barBounds{},anchor{};
+    if(!GetWindowRect(bar,&barBounds))return {};
+    if(panelModule){
+        const auto& item=barItems[panelModule-1];
+        if(IsWindowVisible(item.button))GetWindowRect(item.button,&anchor);
+        else if(item.size){
+            const auto start=barBounds.left+item.pos+(width(barBounds)-motion.wx)/2;
+            anchor={start,barBounds.top,start+item.size,barBounds.bottom};
+        }
+    }
+    if(IsRectEmpty(&anchor))anchor=barBounds;
+    const auto left=screen.rcWork.left+p(10);
+    const auto right=screen.rcWork.right-p(10);
+    if(w<=0||h<=0||right-left<w)return {};
+    const auto x=std::clamp<LONG>(anchor.left+(width(anchor)-w)/2,left,right-w);
+    const int y=barBounds.bottom+p(7);
+    return {x,y,x+w,y+h};
+}
+
+void App::alignDropdown() {
+    if(!IsWindowVisible(dropdown)||IsRectEmpty(&dropdownBounds))return;
+    const auto next=placeDropdown(width(dropdownBounds),height(dropdownBounds));
+    if(IsRectEmpty(&next)||EqualRect(&next,&dropdownBounds))return;
+    dropdownBounds=next;
+    const int y=next.top+static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0));
+    SetWindowPos(dropdown,nullptr,next.left,y,0,0,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE|SWP_NOOWNERZORDER);
+    syncSurface(dropdown);
+}
+
 void App::layoutDropdown() {
     if(!dropdown||panel==Panel::closed)return;
     SIZE size{};
@@ -12,25 +42,24 @@ void App::layoutDropdown() {
     case Panel::notice:size={466,378};break;
     case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
     case Panel::monitor:size={422,278};break;
+    case Panel::calendar:size={316,298};break;
     case Panel::wallpaper:size={480,312};break;
     case Panel::weather:size={482,395};break;
     case Panel::fresh:size={416,126};break;
     default:return;
     }
-    const auto& monitorBounds=screen.rcMonitor;
-    RECT anchor{};
-    if(!GetWindowRect(bar,&anchor))return;
-    const int y=anchor.bottom+p(7);
-    const int w=std::min(p(size.cx),width(monitorBounds)-p(20));
+    RECT barBounds{};
+    if(!GetWindowRect(bar,&barBounds))return;
+    const int y=barBounds.bottom+p(7);
+    const int w=std::min(p(size.cx),width(screen.rcWork)-p(10)*2);
     const int h=std::min(p(size.cy)-dropdownInset(),static_cast<int>(screen.rcWork.bottom)-y-p(8));
     if(w<=0||h<=0)return;
-    const auto x=std::clamp<LONG>(anchor.left+(width(anchor)-w)/2,monitorBounds.left,monitorBounds.right-w);
-    dropdownBounds={x,y,x+w,y+h};
+    dropdownBounds=placeDropdown(w,h);
     RECT intended=dropdownBounds,old{};
     OffsetRect(&intended,0,static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0)));
     GetWindowRect(dropdown,&old);
     if(!EqualRect(&old,&intended)){
-        SetWindowPos(dropdown,HWND_TOPMOST,x,intended.top,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        SetWindowPos(dropdown,HWND_TOPMOST,intended.left,intended.top,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
         syncSurface(dropdown);
     }
     ui::clipSurface(dropdown,w,h,p(cfg.corner));
@@ -126,8 +155,11 @@ bool App::overDropdown(POINT position) const {
 
 void App::changePanel(bool changingTab) {
     panel=requestedPanel;
+    panelModule=panel==Panel::fresh?6:selectedModule;
     refreshRadioPanel=false;
     clearTip();
+    if(panel==Panel::calendar)changeCalendarMonth(0);
+    else SetWindowTextW(dropdown,panel==Panel::monitor?L"DesktopExtension システム監視":L"DesktopExtension 詳細");
     if(panel==Panel::control){
         controlPage=requestedControlPage;
         audio.clear();
