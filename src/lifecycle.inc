@@ -299,15 +299,15 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
             }else if(item.CtlType==ODT_LISTBOX){
                 drawList(item,hwnd);
+            }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems){
+                drawGridItem(item);
             }else if(hwnd==dock){
                 auto frame=item;
                 const auto buffer=BeginBufferedPaint(item.hDC,&item.rcItem,BPBF_COMPATIBLEBITMAP,nullptr,&frame.hDC);
                 if(buffer){
                     drawButton(frame,hwnd);
                     EndBufferedPaint(buffer,TRUE);
-                }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
-                drawGridItem(item);
-            else drawButton(item,hwnd);
+                }else drawButton(item,hwnd);
             }else drawButton(item,hwnd);
             return TRUE;
         }

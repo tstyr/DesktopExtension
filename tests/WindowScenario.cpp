@@ -145,6 +145,57 @@ int checkBarControls(const std::wstring& path) {
     }
     return pass ? 0 : 10;
 }
+int checkAppGridIcons(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if(!result)return 4;
+    const auto panelClass=L"DesktopExtension.Panel";
+    const auto title=L"DesktopExtension アプリ一覧";
+    HWND tile{};
+    bool requested{};
+    const auto deadline=GetTickCount64()+8000;
+    while(GetTickCount64()<deadline){
+        if(const auto tool=FindWindowW(panelClass,title)){
+            tile=GetDlgItem(tool,500);
+            if(IsWindowVisible(tile))break;
+        }else if(!requested){
+            const auto dock=FindWindowW(L"DesktopExtension.Dock",nullptr);
+            if(IsWindowVisible(GetDlgItem(dock,1000)))
+                requested=PostMessageW(dock,WM_COMMAND,MAKEWPARAM(1000,BN_CLICKED),0)!=FALSE;
+        }
+        Sleep(20);
+    }
+    RECT area{};
+    if(!IsWindowVisible(tile)||!GetClientRect(tile,&area)){
+        result<<L"No app grid tile became visible\n";
+        return 3;
+    }
+
+    BITMAPINFO bitmap{};
+    bitmap.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bitmap.bmiHeader.biWidth=area.right;
+    bitmap.bmiHeader.biHeight=-area.bottom;
+    bitmap.bmiHeader.biPlanes=1;
+    bitmap.bmiHeader.biBitCount=32;
+    void* pixels{};
+    const auto dc=CreateCompatibleDC(nullptr);
+    const auto image=CreateDIBSection(dc,&bitmap,DIB_RGB_COLORS,&pixels,nullptr,0);
+    const auto previous=dc&&image?SelectObject(dc,image):nullptr;
+    int ink{};
+    if(previous&&PrintWindow(tile,dc,PW_RENDERFULLCONTENT)){
+        // Sample above the label and inside the card's border.
+        const auto colors=static_cast<const DWORD*>(pixels);
+        const int top=area.bottom/5,left=area.right/4;
+        const auto background=colors[top*area.right+left]&0x00ffffff;
+        for(int y=top;y<area.bottom*2/5;++y)
+            for(int x=left;x<area.right*3/4;++x)
+                if((colors[y*area.right+x]&0x00ffffff)!=background)++ink;
+    }
+    if(previous)SelectObject(dc,previous);
+    if(image)DeleteObject(image);
+    if(dc)DeleteDC(dc);
+    result<<L"Visible pixels in the app tile icon area: "<<ink<<L"\n";
+    return ink>=8?0:12;
+}
 int checkDropdown(const std::wstring& path) {
     std::wofstream result(path.c_str());
     if(!result)return 4;
@@ -375,6 +426,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
     if(mode==L"check-bar-controls")return checkBarControls(detail);
+    if(mode==L"check-app-grid-icons")return checkAppGridIcons(detail);
     if(mode==L"check-dropdown")return checkDropdown(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");
