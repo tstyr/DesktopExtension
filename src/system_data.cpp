@@ -1,4 +1,5 @@
 #include "system_data.h"
+#include "search_logic.h"
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <physicalmonitorenumerationapi.h>
@@ -172,11 +173,7 @@ void SystemTelemetry::update(bool visible) {
 }
 FileQueryResult searchFiles(std::wstring text) {
     // Pass only an escaped literal to the local Windows Search provider.
-    std::wstring literal;
-    for(auto c:text){if(c==L'\'')literal+=L'\'';if(c==L'%'||c==L'_'||c==L'['||c==L']')return {{},E_INVALIDARG};literal+=c;}
-    auto sql=L"SELECT TOP 18 System.ItemNameDisplay, System.ItemPathDisplay FROM SYSTEMINDEX "
-        L"WHERE System.FileName LIKE '%"+literal+L"%' AND System.ItemPathDisplay IS NOT NULL "
-        L"AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC";
+    const auto sql=fileSearchSql(text);
     FileQueryResult result;
     ComPtr<IDataInitialize> initializer;ComPtr<IDBInitialize> db;ComPtr<IDBCreateSession> sessions;
     ComPtr<IDBCreateCommand> commands;ComPtr<ICommandText> command;ComPtr<IRowset> rows;

@@ -702,6 +702,7 @@ int App::run() {
                 const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
                 if(ime)ImmReleaseContext(find,ime);
                 if(!composition){
+                    flushSearch();
                     if(!results.empty()){
                         const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
                         const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
@@ -714,7 +715,7 @@ int App::run() {
                 HIMC context=ImmGetContext(find);
                 const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
                 if(context)ImmReleaseContext(find,context);
-                if(!composing){openResult();continue;}
+                if(!composing){flushSearch();openResult();continue;}
             }
         }
         if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){

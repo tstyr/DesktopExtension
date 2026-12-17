@@ -13,6 +13,7 @@
 #include "system_data.h"
 #include "audio_spectrum.h"
 #include "thumbnails.h"
+#include "search_logic.h"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <commdlg.h>
@@ -340,7 +341,7 @@ private:
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
     bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
-    int p(int amount) const { return dip(amount,static_cast<UINT>(MulDiv(dpi,cfg.uiScale,100))); }
+    int p(int amount) const { return dip(amount,scaledDpi(dpi,cfg.uiScale)); }
     bool lightTheme() const { return cfg.systemTheme?systemLight:cfg.light; }
     Palette palette() const {
         const bool light=lightTheme();
@@ -432,6 +433,7 @@ private:
     void settingsCommand(int id,int event);
     void drawTool(HDC dc,RECT rect);
     void fillResults();
+    void flushSearch();
     void openResult();
     void indexApps();
     void refreshWindows();

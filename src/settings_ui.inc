@@ -127,8 +127,7 @@ void App::buildTool() {
     toolChildren.clear();find=nullptr;toolList=nullptr;gameEdit=nullptr;ruleEdit=nullptr;cityEdit=nullptr;
     galleryButtons.clear();
     RECT area{};GetClientRect(tool,&area);
-    const auto unit=toolType==Tool::apps?std::max(1,p(96)):static_cast<int>(dpi);
-    const int w=MulDiv(width(area),96,unit),h=MulDiv(height(area),96,unit);
+    const int w=layoutUnits(width(area),dpi,cfg.uiScale),h=layoutUnits(height(area),dpi,cfg.uiScale);
     toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
     if(toolType==Tool::settings) {
         buildSettings();
@@ -231,13 +230,16 @@ void App::fillResults() {
     std::vector<AppItem> entries;
     {std::lock_guard lock(index.mutex);entries=index.apps;indexReady=index.ready;}
     const auto query=windowText(find);
+    // A refill for the same query (late apps or files) keeps the row the user moved to.
+    const auto selected=query==latestSearch?SendMessageW(toolList,LB_GETCURSEL,0,0):LB_ERR;
+    const auto top=SendMessageW(toolList,LB_GETTOPINDEX,0,0);
     if(query!=latestSearch){latestSearch=query;gridPage=0;requestFiles(query);}
     const std::array<AppItem,6> settings{
         AppItem{L"Windows の設定",L"ms-settings:",AppKind::settings},AppItem{L"サウンドの設定",L"ms-settings:sound",AppKind::settings},
         AppItem{L"通知の設定",L"ms-settings:notifications",AppKind::settings},AppItem{L"Wi-Fi の設定",L"ms-settings:network-wifi",AppKind::settings},
         AppItem{L"ディスプレイの設定",L"ms-settings:display",AppKind::settings},AppItem{L"Bluetooth の設定",L"ms-settings:bluetooth",AppKind::settings}};
     const auto contains=[&](const std::wstring& text){return matchesSearch(text,query);};
-    results.clear();
+    const auto before=std::exchange(results,{});
     if(query.empty()&&!recentApps.empty())results=recentApps;
     else{
         for(auto& item:entries){
@@ -257,11 +259,18 @@ void App::fillResults() {
     SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
     SendMessageW(toolList,LB_RESETCONTENT,0,0);
     for(auto& item:results)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(item.name.c_str()));
-    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,0,0);
+    const auto row=keptRow(before,selected,results);
+    if(row)SendMessageW(toolList,LB_SETTOPINDEX,top,0);
+    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,row,0);
     SendMessageW(toolList,WM_SETREDRAW,TRUE,0);
     ShowWindow(toolList,results.empty()?SW_HIDE:SW_SHOWNA);
     InvalidateRect(toolList,nullptr,FALSE);
     InvalidateRect(tool,nullptr,FALSE);
+}
+// Keys must act on the text in the box, not on rows the search debounce has yet to replace.
+void App::flushSearch() {
+    if(windowText(find)==latestSearch)return;
+    KillTimer(bar,searchTimer);fillResults();
 }
 void App::openResult() {
     if(!toolList||toolClosing)return;
