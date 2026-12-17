@@ -402,6 +402,9 @@ private:
     void drawList(const DRAWITEMSTRUCT& item,HWND parent);
     void requestFiles(const std::wstring& input);
     void requestRadios();
+    const wchar_t* networkSettingsLabel() const {
+        return radio.usesEthernet()?L"Windows イーサネット設定を開く":L"Windows Wi-Fi 設定を開く";
+    }
     void drawPanelContent(HDC dc,RECT area);
     void drawWeather(HDC dc,RECT area);
     int weatherY(int position,int panelHeight) const;

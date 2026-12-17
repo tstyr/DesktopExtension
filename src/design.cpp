@@ -165,6 +165,11 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF value) {
         dot(12,19,1.3f);
         break;
     }
+    case Glyph::ethernet:
+        rect(2.5f,4.5f,19,15);
+        poly({{6,8},{18,8},{18,14},{15,14},{15,16.5f},{9,16.5f},{9,14},{6,14},{6,8}});
+        for(float x:{9.f,12.f,15.f})line({x,8},{x,10.5f});
+        break;
     case Glyph::bluetooth:poly({{5.5f,6},{18.5f,17},{12,22},{12,2},{18.5f,7},{5.5f,18}});break;
     case Glyph::sound:poly({{3,9},{7,9},{12,5},{12,19},{7,15},{3,15},{3,9}});poly({{15,9},{16.5f,12},{15,15}});poly({{18,7},{20.5f,12},{18,17}});break;
     case Glyph::brightness:ell(12,12,4.1f,4.1f);for(float a=0;a<6.27f;a+=0.7854f)line({12.f+6.5f*cosf(a),12.f+6.5f*sinf(a)},{12.f+9.4f*cosf(a),12.f+9.4f*sinf(a)});break;

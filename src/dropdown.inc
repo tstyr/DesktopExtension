@@ -40,7 +40,9 @@ void App::layoutDropdown() {
     switch(panel){
     case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
-    case Panel::control:size={430,controlPage==ControlPage::overview?371:340};break;
+    case Panel::control:
+        size={430,controlPage==ControlPage::overview?371-(GetDlgItem(dropdown,detail+33)?0:controlRowStep):340};
+        break;
     case Panel::monitor:size={422,278};break;
     case Panel::calendar:{
         const int count=additionalClockCount();
@@ -152,7 +154,7 @@ void App::animateDropdown(long long now) {
         L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(dropdownMotion.updates)+
         L"; largest update interval="+std::to_wstring(dropdownMotion.maxInterval)+L" ms");
     if(!opening&&panel!=requestedPanel)changePanel(requestedPanel!=Panel::closed);
-    else if(std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
+    else if(!GetCapture()&&std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
         panelWidgets();layoutDropdown();
     }
 }

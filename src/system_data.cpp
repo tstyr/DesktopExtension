@@ -56,18 +56,46 @@ std::vector<AudioStream> audioStreams() {
 }
 RadioStatus readRadioStatus() {
     RadioStatus result;
+    bool hasWifi=false,wifiConnected=false,ethernetConnected=false;
+    PMIB_IF_TABLE2 interfaces{};
+    const bool interfacesKnown=GetIfTable2(&interfaces)==NO_ERROR;
+    if(interfacesKnown){
+        for(ULONG i=0;i<interfaces->NumEntries;++i){
+            const auto& row=interfaces->Table[i];
+            if(!row.InterfaceAndOperStatusFlags.HardwareInterface||row.OperStatus==IfOperStatusNotPresent)continue;
+            const auto medium=row.PhysicalMediumType;
+            if(row.Type==IF_TYPE_IEEE80211||medium==NdisPhysicalMediumWirelessLan||medium==NdisPhysicalMediumNative802_11){
+                hasWifi=true;
+                wifiConnected|=row.OperStatus==IfOperStatusUp;
+            }else if(row.Type==IF_TYPE_ETHERNET_CSMACD&&row.OperStatus==IfOperStatusUp&&
+                     (medium==NdisPhysicalMedium802_3||medium==NdisPhysicalMediumUnspecified)){
+                ethernetConnected=true;
+            }
+        }
+        FreeMibTable(interfaces);
+    }
     using namespace winrt::Windows::Networking::Connectivity;
     using namespace winrt::Windows::Devices::Radios;
     try {
         auto profile=NetworkInformation::GetInternetConnectionProfile();
-        if(profile&&profile.IsWlanConnectionProfile())result.wifi=L"接続済み";
+        if(profile&&profile.IsWlanConnectionProfile()){
+            hasWifi=true;
+            wifiConnected=true;
+        }
+    } catch (...) {}
+    if(hasWifi)result.wifi=wifiConnected?L"接続済み":L"未接続";
+    try {
         for(auto radio:Radio::GetRadiosAsync().get()){
             auto state=radio.State();
             std::wstring text=state==RadioState::On?L"オン":state==RadioState::Off?L"オフ":L"利用できません";
             if(radio.Kind()==RadioKind::Bluetooth)result.bluetooth=text;
-            if(radio.Kind()==RadioKind::WiFi&&result.wifi!=L"接続済み")result.wifi=text;
+            if(radio.Kind()==RadioKind::WiFi){
+                hasWifi=true;
+                if(!wifiConnected)result.wifi=text;
+            }
         }
     } catch (...) {}
+    if(interfacesKnown&&!hasWifi)result.ethernet=ethernetConnected?L"接続済み":L"未接続";
     SYSTEM_POWER_STATUS power{};
     if(GetSystemPowerStatus(&power)&&power.BatteryFlag!=255&&!(power.BatteryFlag&128)&&power.BatteryLifePercent!=255)
         result.battery=std::to_wstring(power.BatteryLifePercent)+L"%"+(power.ACLineStatus==1?L" · 電源接続中":L"");
