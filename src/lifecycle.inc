@@ -59,11 +59,13 @@ void App::timer(UINT_PTR id) {
             if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
-        if(panel==Panel::monitor)telemetry.update(true);
+        if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);
         if(cfg.clockWidget||cfg.statsWidget||cfg.weatherWidget) updateWidgets();
         auto currentClock=clockText();
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
-        if(secondaryVisible||clock!=currentClock||panel==Panel::monitor)measureBar();
+        const bool minuteChanged=clock!=currentClock;
+        if(secondaryVisible||minuteChanged||panel==Panel::monitor)measureBar();
+        if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         if(panel==Panel::fresh&&ticks()>=noticeUntil){

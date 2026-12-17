@@ -22,6 +22,7 @@
 #include <uxtheme.h>
 #include <wtsapi32.h>
 #include <winrt/base.h>
+#include <chrono>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -36,11 +37,11 @@ constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
 constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
 constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
-constexpr std::array<std::wstring_view,26> routes{L"settings",L"search",L"apps",L"control",L"media",
+constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
     L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
     L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
     L"settings-widgets",L"settings-media",L"settings-notifications",L"settings-weather",L"settings-monitor",
-    L"settings-shortcuts",L"settings-performance",L"settings-recovery",L"settings-about"};
+    L"settings-shortcuts",L"settings-performance",L"settings-recovery",L"settings-about",L"calendar"};
 unsigned routeNumber(const std::wstring& name) {
     auto found=std::find(routes.begin(),routes.end(),name);
     return found==routes.end()?0u:static_cast<unsigned>(found-routes.begin())+1;
@@ -52,9 +53,10 @@ constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
-enum class Panel { closed, media, notice, control, monitor, wallpaper, weather, fresh };
-constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::monitor,Panel::monitor,
+enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
+constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
+constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
 enum class Tool { settings, search, apps };
 const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
@@ -225,6 +227,8 @@ private:
     RECT dropdownBounds{};
     int selectedModule{};
     ULONGLONG taskViewAt{};
+    int panelModule{};
+    std::chrono::year_month calendarMonth;
     bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
     std::array<BarItem,9> barItems;
@@ -309,19 +313,23 @@ private:
     void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
     void changePanel(bool changingTab=false);
     void layoutDropdown();
+    RECT placeDropdown(int w,int h) const;
+    void alignDropdown();
     void presentDropdown(DropdownPose pose,ui::CapsuleFrameSample* sample=nullptr);
     void startDropdown(bool opening,bool changingTab=false);
     void animateDropdown(long long now);
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
-    int dropdownInset() const {return panel==Panel::fresh?0:p(26);}
+    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
     void panelCommand(int id,int event);
     void drawBar(HDC dc,RECT rect);
     void drawDropdown(HDC dc,RECT rect);
+    void drawCalendar(HDC dc,RECT area);
+    void changeCalendarMonth(int direction);
     void drawDock(HDC dc,RECT rect);
     void drawButton(const DRAWITEMSTRUCT& item,HWND parent);
     static LRESULT CALLBACK buttonSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
@@ -422,16 +430,20 @@ void App::refreshWallpaperTint() {
 }
 void App::syncSurface(HWND target) {
     if(target==bar&&barGlass&&IsWindowVisible(bar)){
-        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),true)){
-            barGlass=false;InvalidateRect(bar,nullptr,FALSE);log(L"Capsule backing unavailable; clipped opaque fallback");
+        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),ui::SurfaceInput::aboveContent)){
+            barGlass=false;
+            barSurface.hide();
+            SetLayeredWindowAttributes(bar,0,255,LWA_ALPHA);
+            RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            log(L"Capsule backing unavailable; clipped opaque fallback");
         }
     }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
-        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),true,dropdownAlpha())){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),ui::SurfaceInput::behindContent,dropdownAlpha())){
             dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
             RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         }
     }else if(target==dock&&dockGlass&&IsWindowVisible(dock)){
-        if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),true)){
+        if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),ui::SurfaceInput::behindContent)){
             dockGlass=false;InvalidateRect(dock,nullptr,FALSE);log(L"Dock backing unavailable; clipped opaque fallback");
         }
     }
@@ -561,6 +573,7 @@ void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,std::wstr
 }
 
 void App::measureBar() {
+    constexpr int iconButtonWidth=44;
     const auto previous=barItems;
     const auto& media=snapshot.media;
     clock=clockText();
@@ -570,9 +583,9 @@ void App::measureBar() {
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
-        measuredMediaWidth=media.title.empty()?36:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
     }
-    const std::array<int,9> spans{36,36,measuredMediaWidth,99,86,48,36,36,108};
+    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
@@ -627,10 +640,11 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
         const int x=item.pos+(w-motion.targetWidth())/2;
         const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
         const bool newlyVisible=visible&&!IsWindowVisible(item.button);
-        SetWindowPos(item.button,nullptr,x,p(3),item.size,p(ui::capsuleHeight-6),
+        SetWindowPos(item.button,nullptr,x,0,item.size,h,
             SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
+    alignDropdown();
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
@@ -703,6 +717,14 @@ void App::mainCommand(int id) {
             else if(sent>0)SendInput(1,keys+3,sizeof(INPUT));
             log(L"Task View keyboard shortcut failed: "+std::to_wstring(error));
         }
+        break;
+    }
+    case 4:{
+        setPanel(Panel::closed);
+        wchar_t directory[MAX_PATH]{};
+        const auto size=GetSystemDirectoryW(directory,static_cast<UINT>(std::size(directory)));
+        if(size&&size<std::size(directory))launchTarget((fs::path(directory)/L"Taskmgr.exe").wstring());
+        else log(L"Task Manager launch failed: Windows system directory unavailable");
         break;
     }
     default:{
@@ -813,6 +835,7 @@ void App::drawArtwork(HDC dc,RECT r) {
 }
 #include "surface_ui.inc"
 #include "dropdown.inc"
+#include "calendar_ui.inc"
 #include "panels_ui.inc"
 #include "dock_ui.inc"
 #include "settings_ui.inc"

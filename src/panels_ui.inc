@@ -1,7 +1,7 @@
 void App::panelWidgets() {
     for(auto ctrl:panelChildren)DestroyWindow(ctrl);
     panelChildren.clear();list=nullptr;slider=nullptr;
-    const int inset=panel==Panel::fresh?0:26;
+    const int inset=panel==Panel::fresh||panel==Panel::calendar?0:26;
     const auto add=[&](const wchar_t* title,int id,int x,int y,int w,int h=34) {
         auto handle=button(dropdown,title,detail+id,x,y-inset,w,h);panelChildren.push_back(handle);return handle;
     };
@@ -89,6 +89,11 @@ void App::panelWidgets() {
     }
     case Panel::weather:
         add(L"Open-Meteo",21,18,346,125);add(L"天気の設定",20,150,346,127);break;
+    case Panel::calendar:
+        add(L"前の月",calendarPrevious,225,14,34,30);
+        add(L"次の月",calendarNext,263,14,34,30);
+        add(L"今日",calendarToday,217,253,80,30);
+        break;
     case Panel::wallpaper:
         add(L"追加",14,20,110,113);add(L"ギャラリー",15,143,110,136);add(L"動画停止",16,289,110,142);
         selection(41,18,154,437,140,L"最近使った壁紙");
@@ -98,6 +103,12 @@ void App::panelWidgets() {
     }
 }
 void App::panelCommand(int id,int event) {
+    if(panel==Panel::calendar){
+        if(id==calendarPrevious)changeCalendarMonth(-1);
+        if(id==calendarNext)changeCalendarMonth(1);
+        if(id==calendarToday)changeCalendarMonth(0);
+        return;
+    }
     if(id>=1&&id<=3&&services)services->transport(id==1?2:id==2?1:3);
     if(id==4&&services){cfg.notificationAccess=true;services->requestNotifications();dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
     if(id==5)launchTarget(L"ms-settings:notifications");
@@ -173,6 +184,7 @@ void App::drawDropdown(HDC dc,RECT area) {
     ui::fill(dc,area,dropdownGlass?paintKey:c.base);
     if(!dropdownGlass)ui::card(dc,area,p(cfg.corner),CLR_INVALID,c.line);
     if(panel==Panel::closed)return;
+    if(panel==Panel::calendar){drawCalendar(dc,area);return;}
 
     if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);

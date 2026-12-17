@@ -402,27 +402,29 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         return;
     }
     if(onBar&&id>=1&&id<=9){
+        const int top=p(3);
+        cardBox.top+=top;cardBox.bottom-=top;
         const bool open=id==selectedModule;
         const bool focusVisible=focused&&!(SendMessageW(bar,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);
         if(open||pressed||focusVisible||isHover)
             ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed||focusVisible?c.hover:c.raised,open?c.accent:focusVisible?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
-            if(id==3&&art)drawArtwork(dc,symbolAt(p(5),p(5),p(22)));
-            else ui::icon(dc,glyph,symbolAt(p(7),p(8),p(17)),c.accent);
+            if(id==3&&art)drawArtwork(dc,symbolAt(p(5),top+p(5),p(22)));
+            else ui::icon(dc,glyph,symbolAt(p(7),top+p(8),p(17)),c.accent);
             if(id==4){
-                surfaceText(dc,L"CPU "+pct(metrics.cpu),{p(31),p(1),r.right-p(4),p(17)},smallFont,tint);
-                surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),p(17),r.right-p(4),p(33)},smallFont,c.quiet);
+                surfaceText(dc,L"CPU "+pct(metrics.cpu),{p(31),top+p(1),r.right-p(4),top+p(17)},smallFont,tint);
+                surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),top+p(17),r.right-p(4),top+p(33)},smallFont,c.quiet);
             }else if(id==3){
-                ui::fill(dc,{0,p(9),1,r.bottom-p(9)},c.line);
+                ui::fill(dc,{0,top+p(9),1,r.bottom-top-p(9)},c.line);
                 surfaceText(dc,caption,{p(33),0,r.right-p(18),r.bottom},font,tint);
-                ui::icon(dc,snapshot.media.playing?Glyph::pause:Glyph::play,symbolAt(r.right-p(16),p(10),p(11)),c.quiet);
+                ui::icon(dc,snapshot.media.playing?Glyph::pause:Glyph::play,symbolAt(r.right-p(16),top+p(10),p(11)),c.quiet);
             }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},id==5?mono:font,tint);
         }else {
             centered(glyph,p(18),id==1?c.accent:tint);
             if(id==6&&snapshot.unread){
                 std::wstring count=snapshot.unread>9?L"9+":std::to_wstring(snapshot.unread);
-                const RECT badge{r.right-p(19),p(2),r.right-p(3),p(16)};
+                const RECT badge{r.right-p(19),top+p(2),r.right-p(3),top+p(16)};
                 ui::card(dc,badge,p(7),c.accent);
                 ui::label(dc,count,badge,smallFont,c.base,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
             }
@@ -505,6 +507,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     }
     if(onDropdown&&id>=detail){
         const int choice=id-detail;
+        if(panel==Panel::calendar&&(choice==calendarPrevious||choice==calendarNext)){
+            if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),c.hover,focused?c.focus:CLR_INVALID);
+            centered(choice==calendarPrevious?Glyph::back:Glyph::chevron,p(15),tint);
+            return;
+        }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
             const bool network=choice==10;
             const auto detailText=network?radio.wifi:radio.bluetooth;

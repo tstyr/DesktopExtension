@@ -3,6 +3,7 @@
 #include <shellapi.h>
 #include <fstream>
 #include <array>
+#include <chrono>
 #include "../src/glass.h"
 
 namespace {
@@ -135,7 +136,9 @@ int checkBarControls(const std::wstring& path) {
         const auto button = GetDlgItem(bar, id);
         RECT bounds{}, inside{};
         const bool visible = button && IsWindowVisible(button) && GetWindowRect(button, &bounds);
-        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds);
+        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds) &&
+            bounds.top==barBounds.top&&bounds.bottom==barBounds.bottom&&
+            bounds.right-bounds.left>=dx::dip(44,GetDpiForWindow(bar));
         result << L"Top bar button " << id << L": " << bounds.right - bounds.left << L"x"
                << bounds.bottom - bounds.top << (laidOut ? L" PASS\n" : L" FAIL\n");
         pass = pass && laidOut;
@@ -151,6 +154,9 @@ int checkDropdown(const std::wstring& path) {
     if(!bar||!detail||!IsWindowVisible(bar)||!GetWindowRect(bar,&original))return 3;
     BOOL animations=TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    MONITORINFO monitor{sizeof(monitor)};
+    if(!GetMonitorInfoW(MonitorFromWindow(bar,MONITOR_DEFAULTTONEAREST),&monitor))return 3;
+    const auto margin=dx::dip(10,GetDpiForWindow(bar));
     std::array<RECT,9> originalTabs{};
     for(int id=1;id<=9;++id)GetWindowRect(GetDlgItem(bar,id),&originalTabs[id-1]);
     const auto unchanged=[&]{
@@ -172,42 +178,94 @@ int checkDropdown(const std::wstring& path) {
         }while(GetTickCount64()<deadline);
         return false;
     };
-    const auto opened=[&](int control,bool checkFade=false){
+    const auto titleOf=[&]{
+        wchar_t text[160]{};
+        GetWindowTextW(detail,text,static_cast<int>(std::size(text)));
+        return std::wstring(text);
+    };
+    const auto opened=[&](int module,int control,std::wstring_view title={}){
         bool faded=false,cropped=false;
+        RECT settledBounds{};
         const bool settled=waitFor([&]{
             RECT bounds{},clip{};
-            if(!IsWindowVisible(detail)||(control&&!IsWindowVisible(GetDlgItem(detail,control)))||!GetWindowRect(detail,&bounds))return false;
+            if(!IsWindowVisible(detail)||(control&&!IsWindowVisible(GetDlgItem(detail,control)))||
+                (!title.empty()&&!titleOf().starts_with(title))||!GetWindowRect(detail,&bounds))return false;
             BYTE opacity{};
             DWORD key{},flags{};
             if(!GetLayeredWindowAttributes(detail,&key,&opacity,&flags)||!(flags&LWA_ALPHA))return false;
             faded|=opacity>1&&opacity<255;
             cropped|=GetWindowRgnBox(detail,&clip)==ERROR||clip.bottom<bounds.bottom-bounds.top||bounds.top<=original.bottom;
+            settledBounds=bounds;
             return opacity==255;
         });
-        return settled&&!cropped&&(!checkFade||!animations||faded);
+        const auto tab=originalTabs[module-1];
+        const auto popupWidth=settledBounds.right-settledBounds.left;
+        const auto expected=std::clamp<LONG>((tab.left+tab.right-popupWidth)/2,
+            monitor.rcWork.left+margin,monitor.rcWork.right-margin-popupWidth);
+        result<<L"Module "<<module<<L" center="<<(tab.left+tab.right)/2<<L" popup left="<<settledBounds.left
+              <<L" expected="<<expected<<L"\n";
+        return settled&&!cropped&&!IsRectEmpty(&tab)&&std::abs(settledBounds.left-expected)<=1&&(!animations||faded);
     };
     const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
-    const bool control=click(7)&&opened(113,true);
-    result<<L"Full-size control area fades in below unchanged tabs: "<<(control?L"PASS\n":L"FAIL\n");
-    const bool weather=control&&click(9)&&opened(120,true);
-    result<<L"Fade to weather without clipping or moving the bar or tabs: "<<(weather?L"PASS\n":L"FAIL\n");
+    const bool control=click(7)&&opened(7,113);
+    result<<L"Control area opens under its tab: "<<(control?L"PASS\n":L"FAIL\n");
+    const bool weather=control&&click(9)&&opened(9,120);
+    result<<L"Weather opens under its own tab: "<<(weather?L"PASS\n":L"FAIL\n");
     const bool closing=weather&&click(9);
     Sleep(35);
-    const bool reverse=closing&&click(9)&&opened(120);
+    const bool reverse=closing&&click(9)&&opened(9,120);
     result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");
-    const bool escape=reverse&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
+    const bool clock=reverse&&click(5)&&opened(5,134,L"DesktopExtension カレンダー ");
+    result<<L"Clock opens a calendar under the clock: "<<(clock?L"PASS\n":L"FAIL\n");
+
+    using namespace std::chrono;
+    SYSTEMTIME local{};GetLocalTime(&local);
+    const auto current=year{local.wYear}/local.wMonth;
+    const auto calendarTitle=[](year_month month){
+        return L"DesktopExtension カレンダー "+std::to_wstring(int(month.year()))+L"年 "+
+            std::to_wstring(unsigned(month.month()))+L"月";
+    };
+    const auto browseMonth=[&](int id,year_month month){
+        return PostMessageW(detail,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(detail,id)))&&
+            waitFor([&]{return titleOf()==calendarTitle(month);});
+    };
+    const bool navigation=clock&&titleOf()==calendarTitle(current)&&browseMonth(135,current+months{1})&&
+        browseMonth(134,current)&&browseMonth(134,current-months{1})&&browseMonth(136,current);
+    result<<L"Calendar month navigation and Today: "<<(navigation?L"PASS\n":L"FAIL\n");
+    const bool metrics=navigation&&PostMessageW(bar,WM_APP+27,9,0)&&
+        opened(4,0,L"DesktopExtension システム監視")&&!GetDlgItem(detail,134);
+    result<<L"The monitor route opens system monitoring under CPU/RAM: "<<(metrics?L"PASS\n":L"FAIL\n");
+    const bool remaining=metrics&&click(3)&&opened(3,102)&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
+    result<<L"Media, notifications and wallpaper open under their own tabs: "<<(remaining?L"PASS\n":L"FAIL\n");
+    const bool escape=remaining&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
     result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");
-    const bool monitor=escape&&click(4)&&opened(0);
-    // CPU/RAM and Clock share the monitor pane, but each has its own selection.
-    const auto clock=GetDlgItem(bar,5);
-    DWORD_PTR handled{};
-    const bool switchMonitor=monitor&&SendMessageTimeoutW(bar,WM_COMMAND,MAKEWPARAM(5,BN_CLICKED),
-        reinterpret_cast<LPARAM>(clock),SMTO_ABORTIFHUNG,1000,&handled)&&opened(0);
-    const bool closeMonitor=switchMonitor&&click(5)&&waitFor([&]{return !IsWindowVisible(detail);});
-    const bool reopenControl=closeMonitor&&click(7)&&opened(113);
-    result<<L"Switch CPU/RAM to Clock, close with Clock, and open Control Center: "
+    const bool reopenClock=escape&&click(5)&&opened(5,134,L"DesktopExtension カレンダー ");
+    const bool closeClock=reopenClock&&click(5)&&waitFor([&]{return !IsWindowVisible(detail);});
+    const bool reopenControl=closeClock&&click(7)&&opened(7,113);
+    result<<L"Close the calendar with its clock tab and reopen Control Center: "
           <<(reopenControl?L"PASS\n":L"FAIL\n");
-    return reopenControl?0:11;
+    const auto clickControlAt=[&](POINT screen){
+        const auto hit=WindowFromPoint(screen);
+        const auto targetClass=windowClass(hit);
+        const bool barInput=targetClass==L"DesktopExtension.MaterialInput"&&
+            reinterpret_cast<HWND>(GetWindowLongPtrW(hit,GWLP_USERDATA))==bar;
+        if(hit!=GetDlgItem(bar,7)&&!barInput){
+            result<<L"Unexpected hit at "<<screen.x<<L","<<screen.y<<L": "<<targetClass<<L"\n";
+            return false;
+        }
+        if(!ScreenToClient(hit,&screen))return false;
+        const auto position=MAKELPARAM(screen.x,screen.y);
+        DWORD_PTR handled{};
+        return SendMessageTimeoutW(hit,WM_LBUTTONDOWN,MK_LBUTTON,position,SMTO_ABORTIFHUNG,1000,&handled)&&
+            SendMessageTimeoutW(hit,WM_LBUTTONUP,0,position,SMTO_ABORTIFHUNG,1000,&handled);
+    };
+    const auto& controlBounds=originalTabs[6];
+    const bool edgeClose=reopenControl&&clickControlAt({controlBounds.right-3,original.bottom-2})&&
+        waitFor([&]{return !IsWindowVisible(detail);});
+    result<<L"Close at the bottom edge: "<<(edgeClose?L"PASS\n":L"FAIL\n");
+    const bool edgeOpen=edgeClose&&clickControlAt({controlBounds.left+2,original.top+1})&&opened(7,113);
+    result<<L"Reopen at the top edge: "<<(edgeOpen?L"PASS\n":L"FAIL\n");
+    return edgeOpen?0:11;
 }
 struct SurfaceLocation {
     const wchar_t* className;
