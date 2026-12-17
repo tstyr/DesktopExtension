@@ -9,6 +9,9 @@ NoticeMode noticeMode(const ServiceSnapshot& snapshot);
 std::vector<Notice> noticeRows(const ServiceSnapshot& snapshot,bool history);
 bool sameNotices(const std::vector<Notice>& a,const std::vector<Notice>& b);
 // Row to select after filling the list. A refresh keeps the previously selected notice and otherwise
-// selects nothing, so that close/remove never reaches a notice the user did not pick.
+// selects nothing, so that a refresh never moves close/remove onto another notice.
 int noticeSelection(const std::vector<Notice>& rows,bool refresh,const std::optional<NoticeKey>& previous);
+// Row to select when the user closes or removes row `at`, picked while that row is still listed: the next
+// one, else the previous one, so that after the refresh the selection stays at the same position.
+int noticeNeighbour(int at,int count);
 }

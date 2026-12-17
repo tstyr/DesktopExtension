@@ -1,5 +1,6 @@
 #include "../src/notice_view.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 
@@ -23,6 +24,20 @@ void checkSelection() {
     require(dx::noticeSelection({first, {5, picked.time, L"b"}}, true, key) == -1, "an equal time is a different notice");
 }
 
+void checkRemoval() {
+    const std::vector<dx::Notice> rows{{1, 100, L"a"}, {2, 200, L"b"}, {3, 300, L"c"}};
+    for (int at = 0; at < 3; ++at) {
+        // The neighbour is picked while the row is still listed; the refresh without it then keeps that notice.
+        const auto& next = rows[dx::noticeNeighbour(at, 3)];
+        auto left = rows;
+        left.erase(left.begin() + at);
+        require(dx::noticeSelection(left, true, dx::NoticeKey{next.id, next.time}) == std::min(at, 1),
+            "removing a row must select its neighbour at the same position, clamped to the end");
+    }
+    require(dx::noticeNeighbour(0, 1) == 0, "the only row has no neighbour");
+    require(dx::noticeNeighbour(-1, 3) == -1, "removal without a selection must not create one");
+}
+
 void checkRebuild() {
     dx::ServiceSnapshot snapshot;
     require(dx::noticeMode(snapshot) == dx::NoticeMode::off, "notifications start switched off");
@@ -38,6 +53,7 @@ void checkRebuild() {
     const auto shown = dx::noticeRows(snapshot, false);
     require(shown.size() == 3 && shown[0].id == 2 && shown[1].id == 3 && shown[2].id == 1,
         "rows must be grouped by app and keep their order within an app");
+    require(dx::noticeSelection(shown, true, {}) == -1, "a refresh from the permission buttons must not select a row");
     const auto history = dx::noticeRows(snapshot, true);
     require(history.size() == 1 && history[0].id == 4, "history mode must list the history");
 
@@ -62,6 +78,7 @@ void checkRebuild() {
 int main() {
     try {
         checkSelection();
+        checkRemoval();
         checkRebuild();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "NoticeViewScenario: %s\n", error.what());

@@ -20,4 +20,7 @@ int noticeSelection(const std::vector<Notice>& rows,bool refresh,const std::opti
         if(rows[i].id==previous->first&&rows[i].time==previous->second)return static_cast<int>(i);
     return -1;
 }
+int noticeNeighbour(int at,int count) {
+    return at<0?-1:at+1<count?at+1:std::max(0,at-1);
+}
 }

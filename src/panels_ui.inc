@@ -64,13 +64,13 @@ void App::panelWidgets(bool refresh) {
         visibleNotices=noticeRows(snapshot,history);
         selection(40,18,105,423,214,L"通知の一覧");
         for(const auto& notice:visibleNotices){row(notice.app+L" "+notice.title);noticeIds.push_back(notice.id);}
-        const int at=noticeSelection(visibleNotices,refreshList,selected);
+        const int at=noticeSelection(visibleNotices,refresh,selected);
         SendMessageW(list,LB_SETCURSEL,at,0);
         // The saved scroll position wins, unless other rows pushed a selection that was in view out of it.
         SendMessageW(list,LB_SETTOPINDEX,std::min(top,static_cast<int>(visibleNotices.size())-1),0);
         if(at>=0&&selectedRow>=0&&!rowShown(at))SendMessageW(list,LB_SETTOPINDEX,std::max(0,at-selectedRow),0);
         add(history?L"現在の通知":L"履歴",6,21,329,102);
-        EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,329,138),!visibleNotices.empty());
+        EnableWindow(add(history?L"履歴から除く":L"通知を閉じる",7,132,329,138),at>=0);
         EnableWindow(add(history?L"履歴を消去":L"表示分を閉じる",24,278,329,147),!visibleNotices.empty());
         break;
     }
@@ -129,7 +129,8 @@ void App::panelWidgets(bool refresh) {
         break;
     default:break;
     }
-    if(focusId)if(const auto control=GetDlgItem(dropdown,focusId))SetFocus(control);
+    // A disabled button cannot take the focus back; the list keeps the keyboard inside the panel.
+    if(focusId)if(const auto control=GetDlgItem(dropdown,focusId))SetFocus(list&&!IsWindowEnabled(control)?list:control);
 }
 void App::updateMediaControls() {
     const auto& media=snapshot.media;
@@ -202,6 +203,12 @@ void App::panelCommand(int id,int event) {
     if(id==6){history=!history;panelWidgets();layoutDropdown();}
     if((id==7||id==24)&&services&&list){
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        // Closing one row moves to its neighbour first, without scrolling; the refresh then keeps that notice.
+        if(id==7&&at>=0){
+            const auto top=SendMessageW(list,LB_GETTOPINDEX,0,0);
+            SendMessageW(list,LB_SETCURSEL,noticeNeighbour(static_cast<int>(at),static_cast<int>(visibleNotices.size())),0);
+            SendMessageW(list,LB_SETTOPINDEX,top,0);
+        }
         std::vector<NoticeKey> removed;
         for(size_t i=0;i<visibleNotices.size();++i){
             if(id!=24&&static_cast<LRESULT>(i)!=at)continue;
@@ -260,6 +267,8 @@ void App::panelCommand(int id,int event) {
         }
     }
     if(id==27)launchTarget(L"ms-settings:apps-volume");
+    if(id==40&&event==LBN_SELCHANGE&&list)
+        EnableWindow(GetDlgItem(dropdown,detail+7),SendMessageW(list,LB_GETCURSEL,0,0)>=0);
 }
 void App::drawBar(HDC dc,RECT area) {
     const auto& c=palette();
