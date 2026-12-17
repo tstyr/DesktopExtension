@@ -15,7 +15,8 @@ inline constexpr int hoverDuration=146;
 enum class Glyph {
     search, workspaces, music, chart, clock, bell, controls, wallpaper, cloud, grid, wifi, bluetooth, sound,
     brightness, chevron, back, play, pause, previous, next, close, check, palette, settings, shield, info,
-    apps, folder, battery, keyboard, pin, trash, plus, heart, monitor, minus, power
+    apps, folder, battery, keyboard, pin, trash, plus, heart, monitor, minus, power,
+    partlyCloudy, moon, drizzle, snow, fog, storm, droplet
 };
 struct Theme {
     COLORREF base,card,sidebar,text,quiet,line,accent,hover,raised,focus,track;

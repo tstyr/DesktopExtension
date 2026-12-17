@@ -344,7 +344,7 @@ private:
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
-    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar?0:p(26);}
+    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar||panel==Panel::weather?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
@@ -363,6 +363,7 @@ private:
     void requestFiles(const std::wstring& input);
     void requestRadios();
     void drawPanelContent(HDC dc,RECT area);
+    void drawWeather(HDC dc,RECT area);
     void animateTool();
     void closeTool();
     void animateDock();
@@ -818,6 +819,7 @@ void App::drawArtwork(HDC dc,RECT r) {
     graphics.FillPath(&texture,&mask);
 }
 #include "surface_ui.inc"
+#include "weather_ui.inc"
 #include "dropdown.inc"
 #include "calendar_ui.inc"
 #include "panels_ui.inc"

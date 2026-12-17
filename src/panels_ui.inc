@@ -1,7 +1,7 @@
 void App::panelWidgets() {
     for(auto ctrl:panelChildren)DestroyWindow(ctrl);
     panelChildren.clear();list=nullptr;slider=nullptr;
-    const int inset=panel==Panel::fresh||panel==Panel::calendar?0:26;
+    const int inset=dropdownInset()?26:0;
     const auto add=[&](const wchar_t* title,int id,int x,int y,int w,int h=34) {
         auto handle=button(dropdown,title,detail+id,x,y-inset,w,h);panelChildren.push_back(handle);return handle;
     };
@@ -87,7 +87,7 @@ void App::panelWidgets() {
         break;
     }
     case Panel::weather:
-        add(L"Open-Meteo",21,18,346,125);add(L"天気の設定",20,150,346,127);break;
+        add(L"Open-Meteo",21,14,0,102,28);add(L"天気の設定",20,122,0,106,28);break;
     case Panel::calendar:
         add(L"前の月",calendarPrevious,225,14,34,30);
         add(L"次の月",calendarNext,263,14,34,30);
@@ -233,6 +233,7 @@ void App::drawDropdown(HDC dc,RECT area) {
     if(!dropdownGlass)ui::card(dc,area,p(cfg.corner),CLR_INVALID,c.line);
     if(panel==Panel::closed)return;
     if(panel==Panel::calendar){drawCalendar(dc,area);return;}
+    if(panel==Panel::weather){drawWeather(dc,area);return;}
 
     if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);
@@ -262,19 +263,5 @@ void App::drawDropdown(HDC dc,RECT area) {
         auto net=telemetry.networkAvailable?L"受信 "+std::to_wstring(static_cast<int>(telemetry.received/1024))+L" / 送信 "+
             std::to_wstring(static_cast<int>(telemetry.sent/1024))+L" KiB/s":L"通信速度  —";
         surfaceText(dc,net,dropdownContent({p(22),p(238),area.right-p(20),p(263)}),smallFont,c.quiet);
-    }
-    if(panel==Panel::weather){
-        ui::icon(dc,Glyph::cloud,dropdownContent(symbolAt(p(22),p(61),p(35))),c.accent);
-        surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,dropdownContent({p(72),p(55),area.right-p(22),p(85)}),heading,c.text);
-        const auto value=forecast.current.empty()?(forecast.busy?L"取得中":L"天気を取得できません"):forecast.current;
-        surfaceText(dc,value,dropdownContent({p(72),p(87),area.right-p(22),p(113)}),bold,c.accent);
-        surfaceText(dc,forecast.updated.empty()?L"":(forecast.stale?L"前回の取得  ":L"更新  ")+forecast.updated,
-            dropdownContent({p(22),p(113),area.right-p(22),p(142)}),smallFont,c.quiet);
-        ui::card(dc,dropdownContent({p(18),p(149),p(259),p(328)}),p(13),c.card,c.line);
-        ui::card(dc,dropdownContent({p(271),p(149),area.right-p(18),p(328)}),p(13),c.card,c.line);
-        surfaceText(dc,L"週間予報",dropdownContent({p(32),p(161),p(244),p(186)}),bold,c.text);
-        surfaceText(dc,L"時間別",dropdownContent({p(285),p(161),area.right-p(32),p(186)}),bold,c.text);
-        ui::label(dc,forecast.daily,dropdownContent({p(31),p(192),p(249),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
-        ui::label(dc,forecast.hourly,dropdownContent({p(284),p(192),area.right-p(27),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
     }
 }
