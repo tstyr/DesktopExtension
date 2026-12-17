@@ -258,9 +258,16 @@ int checkDropdown(const std::wstring& path) {
         return settled&&!cropped&&!IsRectEmpty(&tab)&&std::abs(settledBounds.left-expected)<=1&&(!animations||faded);
     };
     const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
+    const auto hoverIsQuiet=[](HWND button){
+        DWORD_PTR handled{};
+        return button&&SendMessageTimeoutW(button,WM_MOUSEMOVE,0,MAKELPARAM(10,10),SMTO_ABORTIFHUNG,1000,&handled)&&
+            !GetPropW(button,L"DesktopExtension.ButtonHover");
+    };
     const bool control=click(7)&&opened(7,113);
     result<<L"Control area opens under its tab: "<<(control?L"PASS\n":L"FAIL\n");
-    const bool weather=control&&click(9)&&opened(9,120);
+    const bool quietControl=control&&hoverIsQuiet(GetDlgItem(bar,7))&&hoverIsQuiet(GetDlgItem(detail,113));
+    result<<L"Control and its Settings button are quiet on hover: "<<(quietControl?L"PASS\n":L"FAIL\n");
+    const bool weather=quietControl&&click(9)&&opened(9,120);
     result<<L"Weather opens under its own tab: "<<(weather?L"PASS\n":L"FAIL\n");
     const bool closing=weather&&click(9);
     Sleep(35);
@@ -286,7 +293,16 @@ int checkDropdown(const std::wstring& path) {
     const bool metrics=navigation&&PostMessageW(bar,WM_APP+27,9,0)&&
         opened(4,0,L"DesktopExtension システム監視")&&!GetDlgItem(detail,134);
     result<<L"The monitor route opens system monitoring under CPU/RAM: "<<(metrics?L"PASS\n":L"FAIL\n");
-    const bool remaining=metrics&&click(3)&&opened(3,102)&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
+    const bool media=metrics&&click(3)&&opened(3,102);
+    const auto play=GetDlgItem(detail,102);
+    const bool quietMedia=media&&hoverIsQuiet(GetDlgItem(bar,3))&&hoverIsQuiet(play);
+    RECT playerBounds{},playBounds{},previousTrack{},nextTrack{};
+    const bool centered=quietMedia&&GetWindowRect(detail,&playerBounds)&&GetWindowRect(play,&playBounds)&&
+        GetWindowRect(GetDlgItem(detail,101),&previousTrack)&&GetWindowRect(GetDlgItem(detail,103),&nextTrack)&&
+        std::abs((playerBounds.left+playerBounds.right)-(playBounds.left+playBounds.right))<=2&&
+        std::abs((previousTrack.left+nextTrack.right)-(playBounds.left+playBounds.right))<=2;
+    result<<L"Media hover is quiet and transport buttons are centered: "<<(centered?L"PASS\n":L"FAIL\n");
+    const bool remaining=centered&&click(6)&&opened(6,104)&&click(8)&&opened(8,114);
     result<<L"Media, notifications and wallpaper open under their own tabs: "<<(remaining?L"PASS\n":L"FAIL\n");
     const bool escape=remaining&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
     result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");

@@ -18,24 +18,35 @@ void App::serviceChanged(WPARAM reason) {
     }
     if(!services)return;
     auto next=services->snapshot();
-    const bool controlsChanged=next.media.playing!=snapshot.media.playing||next.media.title!=snapshot.media.title||
-        next.media.toggle!=snapshot.media.toggle||next.media.previous!=snapshot.media.previous||next.media.next!=snapshot.media.next||
-        next.media.seek!=snapshot.media.seek;
+    const bool playbackChanged=next.media.playing!=snapshot.media.playing;
+    const bool titleChanged=next.media.title!=snapshot.media.title;
+    const bool mediaDetailsChanged=titleChanged||next.media.artist!=snapshot.media.artist||next.media.app!=snapshot.media.app;
+    const bool timelineChanged=next.media.length!=snapshot.media.length;
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
     snapshot=std::move(next);
-    if(reason==1){mediaAt=ticks();if(artChanged){loadArtwork();if(panel==Panel::media&&!mediaBlend)syncSurface(dropdown);}}
+    if(reason==1)mediaAt=ticks();
+    if(artChanged){
+        const auto oldTint=albumTint;
+        loadArtwork();
+        if(panel==Panel::media&&oldTint!=albumTint)syncSurface(dropdown);
+    }
+    if(artChanged||playbackChanged||titleChanged)InvalidateRect(barItems[2].button,nullptr,FALSE);
+    if(playbackChanged||titleChanged)updateSpectrumActivity();
     if(reason==3&&requestedPanel==Panel::closed&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
         newest=snapshot.notices.front();
         DWORD length=5;SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&length,0);
         noticeUntil=ticks()+static_cast<ULONGLONG>(std::max(5UL,length))*1000;
         setPanel(Panel::fresh);
     }
-    if((panel==Panel::media&&reason==1&&controlsChanged)||(panel==Panel::notice&&reason!=1)){
-        // A media update must preserve a seek operation while the native slider owns capture.
-        if(!GetCapture()){panelWidgets();layoutDropdown();}
+    if(panel==Panel::media){
+        updateMediaControls();
+        updateMediaProgress(timelineChanged);
+        if(artChanged||mediaDetailsChanged)InvalidateRect(dropdown,nullptr,FALSE);
+    }else if(panel!=Panel::closed){
+        if(panel==Panel::notice&&reason!=1&&!GetCapture()){panelWidgets();layoutDropdown();}
+        InvalidateRect(dropdown,nullptr,FALSE);
     }
-    measureBar();InvalidateRect(bar,nullptr,FALSE);
-    if(panel!=Panel::closed)InvalidateRect(dropdown,nullptr,FALSE);
+    if(reason!=1||titleChanged)measureBar();
 }
 void App::timer(UINT_PTR id) {
     switch(id) {
@@ -51,7 +62,8 @@ void App::timer(UINT_PTR id) {
         break;
     case toolTimer:animateTool();break;
     case dockTimer:animateDock();break;
-    case mediaTimer:if(panel==Panel::media)InvalidateRect(dropdown,nullptr,FALSE);break;
+    case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
+    case spectrumTimer:refreshSpectrum();break;
     case tickTimer:{
         if(guard){
             recovery.heartbeat();
@@ -67,6 +79,7 @@ void App::timer(UINT_PTR id) {
         if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
+        updateSpectrumActivity();
         if(panel==Panel::fresh&&ticks()>=noticeUntil){
             POINT cursor{};GetCursorPos(&cursor);
             if(!overDropdown(cursor))setPanel(Panel::closed);
@@ -191,7 +204,8 @@ void App::shutdown() {
     WTSUnRegisterSessionNotification(bar);
     UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
     services.reset();weather.reset();thumbs.reset();widgets.clear();wallpaper.reset();
-    art.reset();previousArt.reset();artStream.Reset();previousArtStream.Reset();
+    spectrum.setEnabled(false);
+    art.reset();artStream.Reset();
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
@@ -472,7 +486,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_HOTKEY:if(w==1)taskbar(false,true);else if(w==2)showTool(Tool::search);return 0;
     case ui::WM_SURFACE_HOVER: {
         if(hwnd==dock){updateDockHover();return 0;}
-        const auto next=reinterpret_cast<HWND>(w);
+        auto next=reinterpret_cast<HWND>(w);
+        if(!next||!tracksButtonHover(next))next=nullptr;
         if(next!=underHover){
             if(underHover&&IsWindow(underHover)){
                 RemovePropW(underHover,buttonHover);InvalidateRect(underHover,nullptr,FALSE);

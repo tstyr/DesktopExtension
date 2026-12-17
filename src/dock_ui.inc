@@ -386,9 +386,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool onSettingsBody=onTool&&ownParent==settingsBody.window;
     const bool isNav=onTool&&id>=nav&&id<nav+static_cast<int>(pages.size());
     const bool selected=isNav&&id==nav+page;
-    const bool isHover=onDock?GetDlgCtrlID(item.hwndItem)-dockId==dockHover:GetPropW(item.hwndItem,buttonHover)!=nullptr;
+    const bool isHover=onDock?id-dockId==dockHover:
+        tracksButtonHover(item.hwndItem)&&GetPropW(item.hwndItem,buttonHover)!=nullptr;
     const bool pressed=(item.itemState&ODS_SELECTED)!=0;
-    const bool focused=(item.itemState&ODS_FOCUS)!=0;
+    const bool focused=(item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)&&
+        !(SendMessageW(item.hwndItem,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
     const bool controlRow=onDropdown&&panel==Panel::control&&controlPage==ControlPage::overview&&
@@ -431,9 +433,9 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         const int top=p(3);
         cardBox.top+=top;cardBox.bottom-=top;
         const bool open=id==selectedModule;
-        const bool focusVisible=focused&&!(SendMessageW(bar,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);
-        if(open||pressed||focusVisible||isHover)
-            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed||focusVisible?c.hover:c.raised,open?c.accent:focusVisible?c.focus:CLR_INVALID);
+        if(open||pressed||focused||isHover)
+            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed?c.hover:isHover?c.raised:CLR_INVALID,
+                open?c.accent:focused?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
             if(id==3&&art)drawArtwork(dc,symbolAt(p(5),top+p(5),p(22)));
@@ -443,8 +445,8 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
                 surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),top+p(17),r.right-p(4),top+p(33)},smallFont,c.quiet);
             }else if(id==3){
                 ui::fill(dc,{0,top+p(9),1,r.bottom-top-p(9)},c.line);
-                surfaceText(dc,caption,{p(33),0,r.right-p(18),r.bottom},font,tint);
-                ui::icon(dc,snapshot.media.playing?Glyph::pause:Glyph::play,symbolAt(r.right-p(16),top+p(10),p(11)),c.quiet);
+                surfaceText(dc,caption,{p(33),0,r.right-p(29),r.bottom},font,tint);
+                drawSpectrum(dc,r);
             }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},id==5?mono:font,tint);
         }else {
             centered(glyph,p(18),id==1?c.accent:tint);
@@ -462,7 +464,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         if(at>=galleryDisplayed.size())return;
         const auto& path=galleryDisplayed[at];
         const bool chosen=galleryChoice==static_cast<int>(at);
-        ui::card(dc,cardBox,p(12),chosen||isHover?c.hover:c.card,chosen?c.focus:c.line);
+        ui::card(dc,cardBox,p(12),chosen||isHover?c.hover:c.card,chosen||focused?c.focus:c.line);
         RECT picture{p(7),p(7),r.right-p(7),p(72)};
         const bool ready=thumbs&&thumbs->draw(dc,picture,path);
         if(!ready)ui::icon(dc,isVideo(path)?Glyph::play:Glyph::wallpaper,
@@ -497,7 +499,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         const bool enabled=GetPropW(item.hwndItem,L"DesktopExtension.SettingOn")!=nullptr;
         const int y=(height(r)-p(21))/2,x=r.right-p(51);
         RECT toggleSpace{x-p(7),y-p(6),r.right-p(4),y+p(27)};
-        if(isHover||pressed||focused)ui::card(dc,toggleSpace,p(8),c.raised,focused?c.focus:CLR_INVALID);
+        if(pressed||focused)ui::card(dc,toggleSpace,p(8),pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
         ui::card(dc,{x,y,x+p(38),y+p(21)},p(11),enabled?c.accent:c.track);
         const int knob=x+p(enabled?19:3);
         ui::card(dc,symbolAt(knob,y+p(3),p(15)),p(8),enabled?(lightTheme()?c.card:c.base):c.card);
@@ -508,12 +510,12 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         centered(Glyph::back,p(17),tint);return;
     }
     if(onTool&&id==setting+98){
-        if(isHover||pressed)ui::card(dc,cardBox,p(8),c.hover);
+        if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
         centered(Glyph::close,p(17),tint);return;
     }
     if(isNav){
         if(selected||isHover||pressed||focused)
-            ui::card(dc,cardBox,p(7),selected?ui::mix(c.hover,c.accent,.10):c.raised,focused?c.focus:CLR_INVALID);
+            ui::card(dc,cardBox,p(7),selected?ui::mix(c.hover,c.accent,.10):pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
         ui::icon(dc,pageGlyphs[id-nav],symbolAt(p(12),(height(r)-p(17))/2,p(17)),selected?c.accent:c.quiet);
         surfaceText(dc,caption,{p(40),0,r.right-p(7),r.bottom},selected?bold:font,tint);
         return;
@@ -530,7 +532,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             return;
         }
         if(chosen||isHover||pressed||focused)
-            ui::card(dc,cardBox,p(7),chosen?ui::mix(c.raised,c.accent,.10):c.raised,focused?c.focus:CLR_INVALID);
+            ui::card(dc,cardBox,p(7),chosen?ui::mix(c.raised,c.accent,.10):pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
         r.left+=p(7);r.right-=p(7);
         ui::label(dc,caption,r,chosen?bold:font,chosen?c.accent:tint,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
         return;
@@ -538,7 +540,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     if(onDropdown&&id>=detail){
         const int choice=id-detail;
         if(panel==Panel::calendar&&(choice==calendarPrevious||choice==calendarNext)){
-            if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),c.hover,focused?c.focus:CLR_INVALID);
+            if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
             centered(choice==calendarPrevious?Glyph::back:Glyph::chevron,p(15),tint);
             return;
         }
@@ -555,7 +557,8 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         }
         if(panel==Panel::media&&choice<=3){
             if(choice==2||pressed||focused||isHover)
-                ui::card(dc,cardBox,p(choice==2?24:20),choice==2&&!disabled?c.accent:isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
+                ui::card(dc,cardBox,p(choice==2?24:20),choice==2?(disabled?c.card:pressed?ui::mix(c.accent,c.text,.14):c.accent):
+                    pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
             centered(choice==1?Glyph::previous:choice==3?Glyph::next:snapshot.media.playing?Glyph::pause:Glyph::play,p(22),
                 choice==2&&!disabled?(lightTheme()?c.card:c.base):tint);return;
         }
@@ -564,10 +567,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             centered(choice==8?Glyph::sound:Glyph::settings,p(17),tint);return;
         }
         if(choice==25){
-            ui::card(dc,cardBox,p(10),isHover?c.hover:c.card,c.line);centered(Glyph::back,p(19),tint);return;
+            ui::card(dc,cardBox,p(10),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+            centered(Glyph::back,p(19),tint);return;
         }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==12||choice==17)){
-            if(isHover||pressed||focused)ui::card(dc,cardBox,p(7),c.hover,focused?c.focus:CLR_INVALID);
+            if(pressed||focused)ui::card(dc,cardBox,p(7),pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
             ui::icon(dc,choice==9?Glyph::sound:choice==12?Glyph::brightness:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
             surfaceText(dc,caption,{p(38),0,r.right-p(155),r.bottom},font,tint);
             if(choice==12)surfaceText(dc,L"Windows の画面設定",{r.right-p(147),0,r.right-p(25),r.bottom},smallFont,c.quiet);

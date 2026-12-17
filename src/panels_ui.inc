@@ -22,15 +22,14 @@ void App::panelWidgets() {
     const auto row=[&](const std::wstring& value){SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));};
     switch(panel){
     case Panel::media:{
-        const auto& media=snapshot.media;
-        EnableWindow(add(L"前の曲",1,153,105,36,38),media.previous);
-        EnableWindow(add(media.playing?L"一時停止":L"再生",2,195,98,49,49),media.toggle);
-        EnableWindow(add(L"次の曲",3,252,105,36,38),media.next);
-        if(media.seek&&media.length>0){
-            auto progress=std::clamp(media.position*1000/media.length,0LL,1000LL);
-            range(30,L"再生位置",67,163,312,1000,static_cast<int>(progress));
-        }
-        if(snapshot.mediaSources.size()>1)add(L"セッション",22,330,108,95,31);
+        add(L"前の曲",1,126,135,38,38);
+        add(L"再生",2,179,130,48,48);
+        add(L"次の曲",3,242,135,38,38);
+        range(30,L"再生位置",59,180,283,1000,0);
+        add(L"セッション",22,293,138,95,32);
+        mediaSecond=-1;
+        updateMediaControls();
+        updateMediaProgress();
         break;
     }
     case Panel::notice:{
@@ -100,6 +99,55 @@ void App::panelWidgets() {
         for(const auto& path:cfg.gallery)row(filename(path));
         break;
     default:break;
+    }
+}
+void App::updateMediaControls() {
+    const auto& media=snapshot.media;
+    const auto enable=[&](int id,bool enabled){
+        if(const auto control=GetDlgItem(dropdown,detail+id);control&&(IsWindowEnabled(control)!=FALSE)!=enabled)
+            EnableWindow(control,enabled);
+    };
+    enable(1,media.previous);
+    enable(2,media.toggle);
+    enable(3,media.next);
+    const auto play=GetDlgItem(dropdown,detail+2);
+    const auto caption=media.playing?L"一時停止":L"再生";
+    if(play&&windowText(play)!=caption)SetWindowTextW(play,caption);
+    if(const auto sessions=GetDlgItem(dropdown,detail+22);sessions){
+        const bool visible=(GetWindowLongPtrW(sessions,GWL_STYLE)&WS_VISIBLE)!=0;
+        const bool available=snapshot.mediaSources.size()>1;
+        if(visible!=available)ShowWindow(sessions,available?SW_SHOWNA:SW_HIDE);
+    }
+}
+long long App::mediaPosition() const {
+    const auto& media=snapshot.media;
+    if(media.length<=0)return 0;
+    if(!media.seek||GetCapture()!=slider||!slider){
+        const auto elapsed=media.playing&&mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
+        return std::clamp(media.position+elapsed,0LL,media.length);
+    }
+    return media.length*SendMessageW(slider,TBM_GETPOS,0,0)/1000;
+}
+void App::updateMediaProgress(bool timelineChanged) {
+    const auto& media=snapshot.media;
+    const auto position=mediaPosition();
+    if(slider&&GetCapture()!=slider){
+        const bool seekable=media.seek&&media.length>0;
+        const bool visible=(GetWindowLongPtrW(slider,GWL_STYLE)&WS_VISIBLE)!=0;
+        if(seekable){
+            const auto value=1000*position/media.length;
+            if(SendMessageW(slider,TBM_GETPOS,0,0)!=value)SendMessageW(slider,TBM_SETPOS,TRUE,value);
+        }
+        if(visible!=seekable){
+            ShowWindow(slider,seekable?SW_SHOWNA:SW_HIDE);
+            timelineChanged=true;
+        }
+    }
+    const auto seconds=media.length>0?position/10000000:-1;
+    if(timelineChanged||seconds!=mediaSecond){
+        mediaSecond=seconds;
+        const auto timeline=dropdownContent({p(18),p(180),p(395),p(211)});
+        InvalidateRect(dropdown,&timeline,FALSE);
     }
 }
 void App::panelCommand(int id,int event) {
