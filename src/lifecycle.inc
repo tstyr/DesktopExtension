@@ -74,7 +74,11 @@ void App::timer(UINT_PTR id) {
         }
         if(guard){
             recovery.heartbeat();
-            if(!recovery.healthy()){recovery.stop();guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
+            if(!recovery.healthy()){
+                recovery.stop();guard=false;
+                guardExited(shellHidden,sessionRehide,[]{return restoreTaskbar();},[this]{taskbar(false);});
+                log(L"Guard exited; safe taskbar restored");
+            }
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
         if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);

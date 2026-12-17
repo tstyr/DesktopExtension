@@ -81,6 +81,29 @@ void checkSessionEnd() {
     dx::querySessionEnd(hidden, pending, restore);
     dx::cancelSessionEnd(hidden, pending, false, restore, hide);
     require(!hides, "a shown taskbar was hidden after a cancel");
+
+    // Windows may end the guard while the session end is still pending, and the periodic check can notice
+    // that before the cancel arrives. show() stands in for App::taskbar(false).
+    bool temporaryTray = false;
+    const auto show = [&] { temporaryTray = true; restore(); hidden = false; };
+    const auto guardExited = [&] { dx::guardExited(hidden, pending, restore, show); };
+
+    hidden = true; pending = false; restores = hides = 0;
+    journal = restoreFails = true;
+    dx::querySessionEnd(hidden, pending, restore);
+    restoreFails = false;
+    guardExited();
+    require(restores == 2 && !journal, "an exited guard did not retry the restore");
+    dx::cancelSessionEnd(hidden, pending, temporaryTray, restore, hide);
+    require(hides == 1, "a guard that exited during a cancelled session end left the taskbar shown");
+
+    hidden = true; pending = false; temporaryTray = false;
+    guardExited();
+    require(temporaryTray && !hidden, "an exited guard did not show the tray");
+    // Hidden again while the query is still unanswered: nothing would guard that tray.
+    hidden = true; pending = true; temporaryTray = false;
+    guardExited();
+    require(temporaryTray && !hidden, "an exited guard left a tray hidden during a pending session end");
 }
 }
 

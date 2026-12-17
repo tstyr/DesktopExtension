@@ -32,6 +32,12 @@ constexpr void cancelSessionEnd(bool shellHidden, bool& sessionRehide, bool temp
     restore();
     hide();
 }
+// The guard exited. Windows may end it while a session end is pending; with nothing hidden then, only
+// restore() runs. show() also records a show request, which would keep a cancel from hiding the tray.
+constexpr void guardExited(bool shellHidden, bool sessionRehide, auto&& restore, auto&& show) {
+    if (sessionRehide && !shellHidden) restore();
+    else show();
+}
 int runGuard(DWORD pid, ULONGLONG created);
 bool taskbarVisible();
 std::wstring shellFingerprint();

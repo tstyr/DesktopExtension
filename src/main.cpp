@@ -626,7 +626,7 @@ void App::taskbar(bool hide,bool explicitlyRequested) {
         restoreTaskbar(explicitlyRequested); shellHidden=false; temporaryTray=true; layoutDock(); return;
     }
     if (safe||noTaskbar||shellHidden) return;
-    if (!guard) guard=recovery.start();
+    guard=recovery.start(); // Keeps a running guard; replaces one that exited since the last tick.
     if (!guard) { log(L"Guard unavailable; taskbar unchanged"); return; }
     temporaryTray=false;
     shellHidden=recovery.hideTaskbar();
