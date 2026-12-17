@@ -162,6 +162,10 @@ bool Config::exportTo(const fs::path& path) const {
     try { return atomicWrite(path, serialize(*this), true); } catch (...) { return false; }
 }
 
+struct SeekRequest {
+    unsigned long long item;
+    long long position;
+};
 struct Services::State {
     explicit State(HWND target) : owner(target) { values.identity = packageIdentity(); }
     mutable std::mutex lock;
@@ -171,6 +175,9 @@ struct Services::State {
     GlobalSystemMediaTransportControlsSession session{nullptr};
     event_token current{}, sessions{}, media{}, playback{}, timeline{}, notification{};
     std::wstring selectedMedia;
+    long long reportedPosition{}, timelineUpdated{};
+    std::optional<SeekRequest> queuedSeek;
+    bool seeking{};
     NoticeHistory history;
     bool persist{};
     UserNotificationListener listener{nullptr};
@@ -181,29 +188,86 @@ struct Services::State {
 };
 namespace {
 using S = Services::State;
-fire_and_forget mediaSnapshot(std::shared_ptr<S> state) {
-    GlobalSystemMediaTransportControlsSession session = nullptr;
+void readPlayback(S& state) {
+    auto& media = state.values.media;
+    const auto now = ticks();
+    const auto previousPosition = media.positionNow(now);
+    const bool wasPlaying = media.playing;
+    const auto oldRate = media.rate;
+    media.playing = media.toggle = media.next = media.previous = media.seek = false;
+    media.rate = 1.0;
+    try {
+        if (const auto info = state.session.GetPlaybackInfo()) {
+            media.playing = info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+            if (const auto rate = info.PlaybackRate(); rate && std::isfinite(rate.Value()) && rate.Value() > 0)
+                media.rate = rate.Value();
+            if (const auto controls = info.Controls()) {
+                media.toggle = controls.IsPlayPauseToggleEnabled() || controls.IsPlayEnabled() || controls.IsPauseEnabled();
+                media.next = controls.IsNextEnabled();
+                media.previous = controls.IsPreviousEnabled();
+                media.seek = controls.IsPlaybackPositionEnabled();
+            }
+        }
+    } catch (...) {}
+
+    try {
+        if (const auto time = state.session.GetTimelineProperties()) {
+            const auto start = time.StartTime().count();
+            const auto end = std::max(start, time.EndTime().count());
+            const auto reported = std::clamp(time.Position().count(), start, end) - start;
+            const auto updated = time.LastUpdatedTime().time_since_epoch().count();
+            const bool newSample = !media.positionAt || state.reportedPosition != reported ||
+                state.timelineUpdated != updated || media.start != start || media.length != end - start;
+            media.start = start;
+            media.length = end - start;
+            state.reportedPosition = reported;
+            state.timelineUpdated = updated;
+            const auto minSeek = time.MinSeekTime().count();
+            const auto maxSeek = time.MaxSeekTime().count();
+            // Some players omit both bounds while advertising position control.
+            media.minSeek = std::clamp(minSeek || maxSeek ? minSeek : start, start, end) - start;
+            media.maxSeek = std::clamp(minSeek || maxSeek ? maxSeek : end, start, end) - start;
+            if (newSample) {
+                const auto utcNow = winrt::clock::now().time_since_epoch().count();
+                const auto elapsed = media.playing && updated > 0 && utcNow > updated ? (utcNow - updated) * media.rate : 0.0;
+                media.position = elapsed >= media.length - reported ? media.length : reported + static_cast<long long>(elapsed);
+                media.positionAt = now;
+            } else if (wasPlaying != media.playing || oldRate != media.rate) {
+                media.position = previousPosition;
+                media.positionAt = now;
+            }
+            return;
+        }
+    } catch (...) {}
+    media.start = media.length = media.position = media.minSeek = media.maxSeek = 0;
+    media.positionAt = 0;
+}
+void refreshPlayback(const std::shared_ptr<S>& state, const GlobalSystemMediaTransportControlsSession& session) {
+    std::lock_guard guard(state->lock);
+    if (!state->owner || state->session != session) return;
+    readPlayback(*state);
+    state->changed(1);
+}
+fire_and_forget readMediaDetails(std::shared_ptr<S> state, GlobalSystemMediaTransportControlsSession session,
+                                std::optional<unsigned long long> initialItem = std::nullopt) {
     unsigned long long generation{};
     {
         std::lock_guard guard(state->lock);
-        session = state->session;
-        generation = ++state->mediaGeneration;
+        if (!state->owner || state->session != session) co_return;
+        auto& media = state->values.media;
+        if (initialItem && *initialItem != media.item) co_return;
+        if (!initialItem) {
+            media.item = ++state->mediaGeneration;
+            media.pendingPosition.reset();
+            media.positionAt = 0;
+            readPlayback(*state);
+            state->changed(1);
+        }
+        generation = media.item;
     }
     NowPlaying result;
     try {
-        if (session) {
-            result.app = session.SourceAppUserModelId();
-            auto info = session.GetPlaybackInfo();
-            auto controls = info.Controls();
-            result.playing = info.PlaybackStatus() == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-            result.toggle = controls.IsPlayPauseToggleEnabled() || controls.IsPlayEnabled() || controls.IsPauseEnabled();
-            result.next = controls.IsNextEnabled(); result.previous = controls.IsPreviousEnabled();
-            result.seek = controls.IsPlaybackPositionEnabled();
-            auto time = session.GetTimelineProperties();
-            result.start = time.StartTime().count();
-            result.position = std::max(0LL, time.Position().count() - result.start);
-            result.length = std::max(0LL, time.EndTime().count() - result.start);
-            auto properties = co_await session.TryGetMediaPropertiesAsync();
+        if (const auto properties = co_await session.TryGetMediaPropertiesAsync()) {
             result.title = properties.Title(); result.artist = properties.Artist();
             auto thumbnail = properties.Thumbnail();
             if (thumbnail) {
@@ -221,7 +285,11 @@ fire_and_forget mediaSnapshot(std::shared_ptr<S> state) {
     } catch (...) {}
     std::lock_guard guard(state->lock);
     if (generation == state->mediaGeneration && state->owner) {
-        state->values.media = std::move(result); state->changed(1);
+        auto& media = state->values.media;
+        media.title = std::move(result.title);
+        media.artist = std::move(result.artist);
+        media.artwork = std::move(result.artwork);
+        state->changed(1);
     }
 }
 void unbind(S& state) {
@@ -234,27 +302,45 @@ void unbind(S& state) {
     state.session = nullptr;
 }
 void refreshSession(const std::shared_ptr<S>& state) {
+    GlobalSystemMediaTransportControlsSession session{nullptr};
+    unsigned long long item{};
     try {
         std::lock_guard guard(state->lock);
         if (!state->manager || !state->owner) return;
-        unbind(*state);
         state->values.mediaSources.clear();
         for(auto candidate:state->manager.GetSessions()){
             const std::wstring app(candidate.SourceAppUserModelId());
             if(std::find(state->values.mediaSources.begin(),state->values.mediaSources.end(),app)==state->values.mediaSources.end())
                 state->values.mediaSources.push_back(app);
-            if(!state->selectedMedia.empty()&&app==state->selectedMedia)state->session=candidate;
+            if(!state->selectedMedia.empty()&&app==state->selectedMedia)session=candidate;
         }
-        if(!state->session)state->session=state->manager.GetCurrentSession();
-        if (state->session) {
+        if (!session) session = state->manager.GetCurrentSession();
+        if (session == state->session) {
+            state->changed(1);
+            return;
+        }
+        unbind(*state);
+        state->session = session;
+        state->values.media = {};
+        state->values.media.item = item = ++state->mediaGeneration;
+        if (session) {
+            state->values.media.app = session.SourceAppUserModelId();
+            readPlayback(*state);
+        }
+        state->changed(1);
+        if (session) {
             std::weak_ptr<S> weak = state;
-            auto refresh = [weak](auto&&, auto&&) { if (auto active = weak.lock()) mediaSnapshot(active); };
-            state->media = state->session.MediaPropertiesChanged(refresh);
-            state->playback = state->session.PlaybackInfoChanged(refresh);
-            state->timeline = state->session.TimelinePropertiesChanged(refresh);
+            state->media = session.MediaPropertiesChanged([weak](const auto& sender, const auto&) {
+                if (auto active = weak.lock()) readMediaDetails(active, sender);
+            });
+            auto refresh = [weak](const auto& sender, const auto&) {
+                if (auto active = weak.lock()) refreshPlayback(active, sender);
+            };
+            state->playback = session.PlaybackInfoChanged(refresh);
+            state->timeline = session.TimelinePropertiesChanged(refresh);
         }
     } catch (...) {}
-    mediaSnapshot(state);
+    if (session) readMediaDetails(state, session, item);
 }
 fire_and_forget initMedia(std::shared_ptr<S> state) {
     try {
@@ -393,7 +479,7 @@ fire_and_forget requestAccess(std::shared_ptr<S> state) {
         log(L"Notification access request " + errorHex(e.code()));
     }
 }
-fire_and_forget transportAction(std::shared_ptr<S> state, int command, long long value) {
+fire_and_forget transportAction(std::shared_ptr<S> state, int command) {
     GlobalSystemMediaTransportControlsSession session = nullptr;
     {
         std::lock_guard guard(state->lock);
@@ -411,9 +497,40 @@ fire_and_forget transportAction(std::shared_ptr<S> state, int command, long long
         }
         if (command == 2) success = co_await session.TrySkipPreviousAsync();
         if (command == 3) success = co_await session.TrySkipNextAsync();
-        if (command == 4) success = co_await session.TryChangePlaybackPositionAsync(value);
     } catch (...) {}
     if (!success) log(L"GSMTC command failed");
+}
+fire_and_forget sendSeeks(std::shared_ptr<S> state) {
+    for (;;) {
+        GlobalSystemMediaTransportControlsSession session{nullptr};
+        SeekRequest request{};
+        long long target{};
+        {
+            std::lock_guard guard(state->lock);
+            if (!state->owner || !state->queuedSeek) {
+                state->seeking = false;
+                co_return;
+            }
+            request = *std::exchange(state->queuedSeek, std::nullopt);
+            const auto& media = state->values.media;
+            if (media.item == request.item && media.canSeek()) {
+                session = state->session;
+                target = media.start + std::clamp(request.position, media.minSeek, media.maxSeek);
+            }
+        }
+        if (session) {
+            bool success = false;
+            try { success = co_await session.TryChangePlaybackPositionAsync(target); } catch (...) {}
+            if (!success) log(L"GSMTC seek failed");
+        }
+        std::lock_guard guard(state->lock);
+        auto& media = state->values.media;
+        if (state->owner && media.item == request.item) {
+            if (session) readPlayback(*state);
+            if (!state->queuedSeek) media.pendingPosition.reset();
+            state->changed(1);
+        }
+    }
 }
 }
 Services::Services(HWND owner) : state_(std::make_shared<State>(owner)) {}
@@ -560,7 +677,20 @@ void Services::selectMedia(const std::wstring& source) {
     {std::lock_guard lock(state_->lock);state_->selectedMedia=source;}
     refreshSession(state_);
 }
-void Services::transport(int command, long long value) { transportAction(state_, command, value); }
+void Services::transport(int command) { transportAction(state_, command); }
+void Services::seekMedia(unsigned long long item, long long position) {
+    {
+        std::lock_guard guard(state_->lock);
+        auto& media = state_->values.media;
+        if (!state_->owner || !state_->session || media.item != item || !media.canSeek()) return;
+        position = std::clamp(position, media.minSeek, media.maxSeek);
+        state_->queuedSeek = SeekRequest{item, position};
+        media.pendingPosition = position;
+        state_->changed(1);
+        if (std::exchange(state_->seeking, true)) return;
+    }
+    sendSeeks(state_);
+}
 ServiceSnapshot Services::snapshot() const { std::lock_guard guard(state_->lock); return state_->values; }
 
 std::vector<AppItem> installedApps() {

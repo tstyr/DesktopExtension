@@ -1,5 +1,13 @@
 namespace {
 constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
+constexpr int mediaSliderMax=1000;
+int mediaSliderValue(long long position,long long length) {
+    return length>0?static_cast<int>(std::lround(mediaSliderMax*(static_cast<double>(position)/length))):0;
+}
+RECT sliderTrack(RECT area,int pad,int line) {
+    const int middle=height(area)/2;
+    return {pad,middle-line/2,area.right-pad,middle+line/2+1};
+}
 RECT symbolAt(int x,int y,int s) {return {x,y,x+s,y+s};}
 void surfaceText(HDC dc,std::wstring_view text,RECT area,HFONT font,COLORREF color) {
     ui::label(dc,text,area,font,color,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
@@ -69,26 +77,56 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
 }
 LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
     auto& app=*reinterpret_cast<App*>(context);
+    const bool mediaTrack=app.panel==Panel::media&&hwnd==app.slider;
     if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_PAINT){
         PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
         const auto& c=app.palette();
         const auto parent=GetParent(hwnd);
         const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
-        const bool mediaTrack=parent==app.dropdown&&app.panel==Panel::media;
         ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
             parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
-        const int pad=app.p(10),line=app.p(mediaTrack?5:7),middle=height(area)/2;
         const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
         const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
-        RECT track{pad,middle-line/2,area.right-pad,middle+line/2+1};
+        const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
         ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
         if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
             ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
         EndPaint(hwnd,&ps);return 0;
     }
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
-    if(msg==WM_LBUTTONDOWN)SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    if(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK)
+        SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    if(mediaTrack){
+        const auto moveThumb=[&]{
+            RECT area{};
+            GetClientRect(hwnd,&area);
+            const auto track=sliderTrack(area,app.p(10),app.p(5));
+            if(width(track)<=0)return;
+            const int x=std::clamp<LONG>(GET_X_LPARAM(l),track.left,track.right);
+            const int value=MulDiv(x-track.left,mediaSliderMax,width(track));
+            const auto target=app.mediaSeekTarget(value);
+            SendMessageW(hwnd,TBM_SETPOS,TRUE,mediaSliderValue(target,app.snapshot.media.length));
+            app.updateMediaProgress();
+        };
+        if(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK){
+            if(IsWindowEnabled(hwnd)){
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                if(GetCapture()==hwnd)moveThumb();
+            }
+            return 0;
+        }
+        if((msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP)&&GetCapture()==hwnd){
+            moveThumb();
+            if(msg==WM_LBUTTONUP){
+                app.commitMediaSeek();
+                ReleaseCapture();
+            }
+            return 0;
+        }
+        if(msg==WM_CANCELMODE&&GetCapture()==hwnd)ReleaseCapture();
+    }
     const auto result=DefSubclassProc(hwnd,msg,w,l);
     if(msg==TBM_SETPOS||msg==WM_LBUTTONDOWN||(msg==WM_MOUSEMOVE&&(w&MK_LBUTTON))||msg==WM_LBUTTONUP||
        msg==WM_KEYDOWN||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_UPDATEUISTATE||msg==WM_ENABLE)
@@ -244,12 +282,6 @@ void App::audioChanged(HWND ctrl) {
             if(SUCCEEDED(audio[at].control->SetMasterVolume(level,nullptr)))audio[at].volume=level;
         }
     }
-    if(GetDlgCtrlID(ctrl)==detail+30&&services&&snapshot.media.seek){
-        services->transport(4,snapshot.media.start+snapshot.media.length*value/1000);
-        snapshot.media.position=snapshot.media.length*value/1000;mediaAt=ticks();
-        updateMediaProgress();
-        return;
-    }
     if(GetDlgCtrlID(ctrl)==detail+33&&async){
         std::thread([state=async,display=monitor,target=static_cast<int>(value)]{
             const auto verified=monitorBrightness(display,target);
@@ -326,9 +358,8 @@ void App::drawPanelContent(HDC dc,RECT area) {
         const auto& m=snapshot.media;
         text(m.length>0?mediaLength(mediaPosition()):L"—",19,185,46,24,mono,c.quiet);
         text(m.length>0?mediaLength(m.length):L"—",345,185,49,24,mono,c.quiet);
-        if(!slider||!(GetWindowLongPtrW(slider,GWL_STYLE)&WS_VISIBLE)){
-            ui::progress(dc,dropdownContent({p(69),p(194),p(332),p(199)}),0,c,false);
-        }
+        if(!slider)
+            ui::progress(dc,dropdownContent({p(69),p(194),p(332),p(199)}),mediaSliderValue(mediaPosition(),m.length)/10,c,false);
     }
     if(panel==Panel::notice){
         section(Glyph::bell,L"通知センター",snapshot.notificationEnabled&&snapshot.access==1?

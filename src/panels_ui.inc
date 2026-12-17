@@ -25,7 +25,9 @@ void App::panelWidgets() {
         add(L"前の曲",1,126,135,38,38);
         add(L"再生",2,179,130,48,48);
         add(L"次の曲",3,242,135,38,38);
-        range(30,L"再生位置",59,180,283,1000,0);
+        auto position=range(30,L"再生位置",59,180,283,mediaSliderMax,0);
+        SendMessageW(position,TBM_SETLINESIZE,0,mediaSliderMax/100);
+        SendMessageW(position,TBM_SETPAGESIZE,0,mediaSliderMax/10);
         add(L"セッション",22,293,138,95,32);
         mediaSecond=-1;
         updateMediaControls();
@@ -121,26 +123,30 @@ void App::updateMediaControls() {
 }
 long long App::mediaPosition() const {
     const auto& media=snapshot.media;
-    if(media.length<=0)return 0;
-    if(!media.seek||GetCapture()!=slider||!slider){
-        const auto elapsed=media.playing&&mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
-        return std::clamp(media.position+elapsed,0LL,media.length);
-    }
-    return media.length*SendMessageW(slider,TBM_GETPOS,0,0)/1000;
+    if(media.canSeek()&&slider&&GetCapture()==slider)
+        return mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)));
+    if(media.canSeek()&&media.pendingPosition)return std::clamp(*media.pendingPosition,media.minSeek,media.maxSeek);
+    return media.positionNow(ticks());
+}
+long long App::mediaSeekTarget(int sliderValue) const {
+    const auto& media=snapshot.media;
+    const auto target=media.length/mediaSliderMax*sliderValue+(media.length%mediaSliderMax)*sliderValue/mediaSliderMax;
+    return std::clamp(target,media.minSeek,media.maxSeek);
+}
+void App::commitMediaSeek() {
+    const auto& media=snapshot.media;
+    if(panel==Panel::media&&requestedPanel==Panel::media&&slider&&services&&media.canSeek())
+        services->seekMedia(media.item,mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0))));
 }
 void App::updateMediaProgress(bool timelineChanged) {
     const auto& media=snapshot.media;
     const auto position=mediaPosition();
-    if(slider&&GetCapture()!=slider){
-        const bool seekable=media.seek&&media.length>0;
-        const bool visible=(GetWindowLongPtrW(slider,GWL_STYLE)&WS_VISIBLE)!=0;
-        if(seekable){
-            const auto value=1000*position/media.length;
+    if(slider){
+        const bool seekable=media.canSeek();
+        if((IsWindowEnabled(slider)!=FALSE)!=seekable)EnableWindow(slider,seekable);
+        if(GetCapture()!=slider){
+            const auto value=mediaSliderValue(position,media.length);
             if(SendMessageW(slider,TBM_GETPOS,0,0)!=value)SendMessageW(slider,TBM_SETPOS,TRUE,value);
-        }
-        if(visible!=seekable){
-            ShowWindow(slider,seekable?SW_SHOWNA:SW_HIDE);
-            timelineChanged=true;
         }
     }
     const auto seconds=media.length>0?position/10000000:-1;
