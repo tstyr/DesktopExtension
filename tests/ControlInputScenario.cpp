@@ -13,6 +13,7 @@
 namespace {
 std::vector<int> buttonCodes;
 std::vector<int> scrollCodes;
+HWND contextTarget{};
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -28,6 +29,10 @@ LRESULT CALLBACK parentProc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
     if (message == WM_HSCROLL && l) {
         scrollCodes.push_back(LOWORD(w));
+        return 0;
+    }
+    if (message == WM_CONTEXTMENU) {
+        contextTarget = reinterpret_cast<HWND>(w);
         return 0;
     }
     return DefWindowProcW(window, message, w, l);
@@ -134,6 +139,19 @@ void checkGlassPresses(const wchar_t* className) {
         const auto repeated = mode == dx::ui::SurfaceInput::behindContent ? again : click;
         require(press(first, WM_LBUTTONDBLCLK) == repeated, "the second press of a double-click is reported once");
         require(press(second, WM_LBUTTONDBLCLK) == click, "a quick press on another button is a click");
+
+        // A real control's WM_CONTEXTMENU names the control; the Dock picks its item menu by it.
+        const auto context = [&](int x, int y) {
+            contextTarget = nullptr;
+            SendMessageW(input, WM_CONTEXTMENU, reinterpret_cast<WPARAM>(input), MAKELPARAM(x, y));
+            MSG message{};
+            while (PeekMessageW(&message, content, WM_CONTEXTMENU, WM_CONTEXTMENU, PM_REMOVE)) DispatchMessageW(&message);
+            return contextTarget;
+        };
+        RECT bounds{};
+        require(GetWindowRect(second, &bounds) != FALSE, "button bounds unavailable");
+        require(context(bounds.left + 2, bounds.top + 2) == second, "a right-click on the glass must name the button under it");
+        require(context(bounds.right + 70, bounds.top + 2) == content, "a right-click beside every button names the content");
     }
     DestroyWindow(content);
 }
