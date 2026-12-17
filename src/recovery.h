@@ -13,7 +13,8 @@ public:
 private:
     HANDLE guard_{}, pulse_{};
 };
-bool restoreTaskbar(bool explicitlyRequested=false);
+// lockWait is raised only by callers without UI that can afford to wait for another restore.
+bool restoreTaskbar(bool explicitlyRequested=false, DWORD lockWait=1500);
 int runGuard(DWORD pid, ULONGLONG created);
 bool taskbarVisible();
 std::wstring shellFingerprint();

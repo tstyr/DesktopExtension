@@ -758,7 +758,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     if(args.size()==1&&args[0]==L"--restore-windows"){
         auto existing=FindWindowW(barClass,nullptr);
         if(existing)PostMessageW(existing,restoreMessage,0,0);
-        return restoreTaskbar(true)?0:3;
+        return restoreTaskbar(true,10000)?0:3;
     }
     if(args.size()==2&&args[0]==L"--open"){
         auto existing=FindWindowW(barClass,nullptr);
@@ -786,7 +786,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         }
         HANDLE single=CreateMutexW(nullptr,TRUE,L"Local\\DesktopExtension.ShellHost");
         if(!single||GetLastError()==ERROR_ALREADY_EXISTS){if(single)CloseHandle(single);return 4;}
-        if(!restoreTaskbar()){CloseHandle(single);log(L"Recovery journal unavailable; startup halted");return 3;}
+        if(!restoreTaskbar(false,10000)){CloseHandle(single);log(L"Recovery journal unavailable; startup halted");return 3;}
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
         Gdiplus::GdiplusStartupInput gdiplus{};ULONG_PTR token{};
