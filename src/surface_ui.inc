@@ -221,7 +221,7 @@ void App::drawList(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool selected=(item.itemState&ODS_SELECTED)!=0;
     const auto id=static_cast<int>(item.CtlID);
     const bool search=id==setting+91,notification=id==detail+40,wall=id==detail+41||id==setting+93;
-    ui::fill(item.hDC,r,parent==bar?(barGlass?paintKey:c.base):
+    ui::fill(item.hDC,r,parent==dropdown?(dropdownGlass?paintKey:c.base):
         parent==tool&&toolType==Tool::settings?c.card:c.base);
     if(item.itemID==static_cast<UINT>(-1))return;
     std::wstring name,secondary;
