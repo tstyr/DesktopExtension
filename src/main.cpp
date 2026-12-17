@@ -223,6 +223,7 @@ private:
     DropdownPose dropdownPose;
     RECT dropdownBounds{};
     int selectedModule{};
+    ULONGLONG taskViewAt{};
     bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
     std::array<BarItem,9> barItems;
@@ -658,7 +659,28 @@ void App::animate() {
 void App::mainCommand(int id) {
     switch(id) {
     case 1: showTool(Tool::search); break;
-    case 2: launchTarget(L"shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"); break;
+    case 2:{
+        const auto now=ticks();
+        if(taskViewAt&&now-taskViewAt<GetDoubleClickTime())break;
+        setPanel(Panel::closed);
+        // Invoke Task View through the same shortcut as the Windows keyboard.
+        INPUT keys[4]{};
+        for(auto& key:keys)key.type=INPUT_KEYBOARD;
+        keys[0].ki={VK_LWIN,0,KEYEVENTF_EXTENDEDKEY,0,0};
+        keys[1].ki.wVk=VK_TAB;
+        keys[2].ki={VK_TAB,0,KEYEVENTF_KEYUP,0,0};
+        keys[3].ki={VK_LWIN,0,KEYEVENTF_EXTENDEDKEY|KEYEVENTF_KEYUP,0,0};
+        const UINT sent=SendInput(4,keys,sizeof(INPUT));
+        if(sent==4)taskViewAt=now;
+        else {
+            const DWORD error=GetLastError();
+            // If only part of the shortcut was accepted, release the keys it pressed.
+            if(sent==2)SendInput(2,keys+2,sizeof(INPUT));
+            else if(sent>0)SendInput(1,keys+3,sizeof(INPUT));
+            log(L"Task View keyboard shortcut failed: "+std::to_wstring(error));
+        }
+        break;
+    }
     default:{
         const auto selected=modulePanels[id-1];
         setPanel(id==selectedModule?Panel::closed:selected,id);
