@@ -541,6 +541,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     std::vector<std::wstring> args;
     for(int i=1;i<argc;++i)args.emplace_back(argv[i]);
     if(argv)LocalFree(argv);
+    const auto profile=takeDataProfile(args);
+    if(!profile)return 2;
+    setDataProfile(*profile);
     if(args.size()==3&&args[0]==L"--guard"){
         try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
     }
@@ -553,6 +556,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         auto existing=FindWindowW(barClass,nullptr);
         const auto route=routeNumber(args[1]);
         if(!route)return 2;
+        // A dev launch must not send its requested route to a running product instance.
+        if(existing&&*profile==DataProfile::development)return 4;
         if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
     }
     if(args.size()==1&&args[0]==L"--exit"){

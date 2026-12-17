@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 add_executable(DesktopExtension WIN32
-  src/main.cpp src/settings_layout.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp src/widget.cpp src/design.cpp src/glass.cpp src/icon_images.cpp src/system_data.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
+  src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp src/widget.cpp src/design.cpp src/glass.cpp src/icon_images.cpp src/system_data.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(DesktopExtension PRIVATE /W4 /permissive- /utf-8 /EHsc)
@@ -37,7 +37,7 @@ if(BUILD_TESTING)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
-  add_executable(ConfigScenario tests/ConfigScenario.cpp src/services.cpp src/history.cpp src/recovery.cpp)
+  add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp src/recovery.cpp)
   target_compile_features(ConfigScenario PRIVATE cxx_std_20)
   target_compile_definitions(ConfigScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ConfigScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -45,7 +45,9 @@ if(BUILD_TESTING)
   target_link_libraries(ConfigScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject crypt32)
   add_test(NAME config-data COMMAND ConfigScenario "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigScenario/$<CONFIG>")
 
-  set_tests_properties(window-geometry config-data PROPERTIES TIMEOUT 30)
+  add_test(NAME config-profile-isolation COMMAND ConfigScenario
+    "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
+  set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
 endif()
 
 
