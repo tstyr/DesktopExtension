@@ -25,6 +25,8 @@ void App::serviceChanged(WPARAM reason) {
     const bool cancelSeek=panel==Panel::media&&slider&&GetCapture()==slider&&
         (timelineChanged||next.media.item!=snapshot.media.item||!next.media.canSeek());
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
+    // The bell's caption follows the notice count, but its badge is drawn from unread.
+    if(next.unread!=snapshot.unread)InvalidateRect(barItems[5].button,nullptr,FALSE);
     snapshot=std::move(next);
     if(cancelSeek)ReleaseCapture();
     if(artChanged){
@@ -72,7 +74,7 @@ void App::timer(UINT_PTR id) {
         }
         if(guard){
             recovery.heartbeat();
-            if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
+            if(!recovery.healthy()){recovery.stop();guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
         if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);
@@ -153,27 +155,19 @@ void App::init() {
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
-    if(dataProfile()==DataProfile::development&&!SetPropW(bar,developmentBarProperty,reinterpret_cast<HANDLE>(1))){
-        log(L"Development profile window identification failed");PostQuitMessage(2);return;
-    }
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     refreshAdditionalClocks();
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
-    if(cfg.pins.empty()){
-        wchar_t windows[MAX_PATH]{};
-        if(GetWindowsDirectoryW(windows,MAX_PATH)) {
-            cfg.pins.push_back((fs::path(windows)/L"explorer.exe").wstring());
-            cfg.pins.push_back((fs::path(windows)/L"system32"/L"notepad.exe").wstring());
-        }
-    }
     material();
     measureBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);
     // display() measured the bar before its child buttons were created.
     layoutBar();
+    // layoutBar() skips the backing when the hidden measure already set this geometry.
+    syncSurface(bar);
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
@@ -203,6 +197,8 @@ void App::init() {
     indexApps();
     if(showSettings)showTool(Tool::settings);
     if(!initialRoute.empty())openRoute(routeNumber(initialRoute));
+    initialized=true;
+    if(closeRequested)PostMessageW(bar,WM_CLOSE,0,0);
 }
 void App::shutdown() {
     if(exiting)return;
@@ -220,6 +216,9 @@ void App::shutdown() {
     if(weatherTemperatureFont){DeleteObject(weatherTemperatureFont);weatherTemperatureFont=nullptr;}
     spectrum.setEnabled(false);
     art.reset();artStream.Reset();
+    // These COM references must not outlive the apartment. describeWeather() first clears the annotation.
+    audio.clear();
+    if(weatherAccessibility){panel=Panel::closed;describeWeather();weatherAccessibility.Reset();}
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
@@ -243,6 +242,16 @@ void App::shutdown() {
     dockImages.clear();
     ui::releaseResources();
 }
+App::~App() {
+    // A normal exit has already shut down. After an error this releases what init() acquired while App is
+    // still whole, so that no window can reach a destroyed App when the apartment is torn down.
+    if(bar){
+        try{shutdown();}catch(...){log(L"Shutdown after an error failed");}
+        if(IsWindow(bar))DestroyWindow(bar);
+    }
+    if(paintReady)BufferedPaintUnInit();
+    if(frameClock)CloseHandle(frameClock);
+}
 LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(msg==WM_NCCREATE){
         auto ptr=reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams;
@@ -256,6 +265,16 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(hwnd==settingsNav.window)return settingsPaneMessage(settingsNav,msg,w,l);
     if(taskbarCreated&&msg==taskbarCreated){if(hwnd==bar)reconnect();return 0;}
     switch(msg){
+    case WM_NCCREATE:{
+        // Mark the development bar now: FindWindowW cannot return it yet, so a waiting --exit never sees it
+        // unmarked. bar is not assigned until CreateWindowExW returns, so identify it by class.
+        wchar_t cls[64]{};
+        if(dataProfile()==DataProfile::development&&GetClassNameW(hwnd,cls,64)&&std::wstring_view(cls)==barClass&&
+            !SetPropW(hwnd,developmentBarProperty,reinterpret_cast<HANDLE>(1))){
+            log(L"Development profile window identification failed");return FALSE; // CreateWindowExW then fails.
+        }
+        break;
+    }
     case WM_NCCALCSIZE:case WM_NCPAINT:
         if(hwnd==tool&&toolType==Tool::settings)return 0;
         break;
@@ -404,14 +423,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_CONTEXTMENU:
-        if(hwnd==bar||hwnd==dock){
-            if(hwnd==bar){
+        if(hwnd==bar||hwnd==dropdown||hwnd==dock){
+            if(hwnd!=dock){
                 const auto menu=CreatePopupMenu();
                 AppendMenuW(menu,MF_STRING,1,L"設定");
                 AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
                 AppendMenuW(menu,MF_STRING,3,L"終了");
-                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(bar);
-                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+                // An open panel owns its menu and so keeps keyboard focus. The notification popup takes no focus
+                // and may time out under the menu, so the bar owns that one.
+                const auto owner=hwnd==dropdown&&panel!=Panel::fresh?dropdown:bar;
+                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(owner);
+                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,owner,nullptr);
                 DestroyMenu(menu);
                 if(choice==1)showTool(Tool::settings);
                 if(choice==2)taskbar(false,true);
@@ -433,7 +455,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
         if(hwnd==dropdown&&id>=detail&&id<detail+80){
-            if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
+            if((id<detail+40&&buttonPressed(event))||id>=detail+40)panelCommand(id-detail,event);
             return 0;
         }
         if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
@@ -512,7 +534,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    measureBar();layoutBar();layoutDropdown();layoutDock();
+                    // layoutBar() and layoutDropdown() skip the backing when the geometry is unchanged,
+                    // as for an opacity or corner change.
+                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();syncSurface(dropdown);layoutDock();
                 }
                 return 0;
             }
@@ -522,8 +546,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             const int id=GetDlgCtrlID(ctrl);
             const auto code=LOWORD(w);
             if(panel==Panel::media&&ctrl==slider){
-                if(GetCapture()!=slider&&(code==TB_LINEUP||code==TB_LINEDOWN||code==TB_PAGEUP||
-                    code==TB_PAGEDOWN||code==TB_TOP||code==TB_BOTTOM))commitMediaSeek();
+                if(GetCapture()!=slider&&seekRequested(code))commitMediaSeek();
             }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
                 if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
@@ -600,10 +623,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar)restoreTaskbar();
         return TRUE;
     case WM_CLOSE:
-        if(hwnd==bar){shutdown();DestroyWindow(hwnd);PostQuitMessage(0);return 0;}
+        if(hwnd==bar){
+            if(!initialized){closeRequested=true;return 0;} // init() posts it again when everything exists.
+            shutdown();DestroyWindow(hwnd);PostQuitMessage(0);return 0;
+        }
         if(hwnd==dropdown){setPanel(Panel::closed);return 0;}
         if(hwnd==tool){closeTool();return 0;}
-        break;
+        return 0; // Alt+F4 must not destroy the Dock or an auxiliary window; teardown uses DestroyWindow.
     case WM_DESTROY:
         if(hwnd==tool){
             toolSurface.hide();toolSurface.reset();
@@ -626,7 +652,7 @@ int App::run() {
     }
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
-    const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
+    paintReady=SUCCEEDED(BufferedPaintInit());
     LARGE_INTEGER frequency{};
     if(QueryPerformanceFrequency(&frequency))motionFrequency=frequency.QuadPart;
     if(traceCapsule){
@@ -734,10 +760,13 @@ int App::run() {
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();
-    if(bufferedPaint)BufferedPaintUnInit();
-    if(frameClock){CloseHandle(frameClock);frameClock=nullptr;}
     return static_cast<int>(msg.wParam);
 }
+struct StartupPlatform {
+    static void stopGraphics(ULONG_PTR token){Gdiplus::GdiplusShutdown(token);}
+    static void closeHandle(HANDLE handle){CloseHandle(handle);}
+    static void leaveApartment(){winrt::uninit_apartment();}
+};
 }
 }
 int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
@@ -759,7 +788,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     if(args.size()==1&&args[0]==L"--restore-windows"){
         auto existing=FindWindowW(barClass,nullptr);
         if(existing)PostMessageW(existing,restoreMessage,0,0);
-        return restoreTaskbar(true)?0:3;
+        return restoreTaskbar(true,10000)?0:3;
     }
     if(args.size()==2&&args[0]==L"--open"){
         auto existing=FindWindowW(barClass,nullptr);
@@ -769,14 +798,18 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
     }
     if(args.size()==1&&args[0]==L"--exit"){
-        auto existing=FindWindowW(barClass,nullptr);
-        if(existing&&!matchesProfile(existing))return 4;
-        return !existing||PostMessageW(existing,WM_CLOSE,0,0)?0:3;
+        const int result=requestExit(barClass,instanceMutex,matchesProfile,10000);
+        if(result==3)log(L"Exit request was not confirmed");
+        return result;
     }
+    // Outside the try block: App is destroyed first, then GDI+, the single-instance mutex and the apartment,
+    // and a caught WinRT error is released while its apartment still exists.
+    StartupResources<StartupPlatform> startup;
     try{
-        winrt::init_apartment(winrt::apartment_type::single_threaded);
+        winrt::init_apartment(winrt::apartment_type::single_threaded);startup.apartment=true;
         if(args.size()==1&&args[0]==L"--diagnose-notifications"){
-            winrt::uninit_apartment();winrt::init_apartment();
+            winrt::uninit_apartment();startup.apartment=false;
+            winrt::init_apartment();startup.apartment=true;
             return Services::probeNotifications();
         }
         if(args.size()==1&&args[0]==L"--diagnose"){
@@ -785,13 +818,13 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             log(L"Core Audio read "+errorHex(defaultVolume(volume,mute)));
             return 0;
         }
-        HANDLE single=CreateMutexW(nullptr,TRUE,L"Local\\DesktopExtension.ShellHost");
-        if(!single||GetLastError()==ERROR_ALREADY_EXISTS){if(single)CloseHandle(single);return 4;}
-        if(!restoreTaskbar()){CloseHandle(single);log(L"Recovery journal unavailable; startup halted");return 3;}
+        startup.single=CreateMutexW(nullptr,TRUE,instanceMutex);
+        if(!startup.single||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
+        if(!restoreTaskbar(false,10000)){log(L"Recovery journal unavailable; startup halted");return 3;}
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
-        Gdiplus::GdiplusStartupInput gdiplus{};ULONG_PTR token{};
-        Gdiplus::GdiplusStartup(&token,&gdiplus,nullptr);
+        Gdiplus::GdiplusStartupInput gdiplus{};
+        Gdiplus::GdiplusStartup(&startup.graphics,&gdiplus,nullptr);
         App app;
         for(size_t i=0;i<args.size();++i){
             if(args[i]==L"--safe-mode")app.safe=true;
@@ -821,11 +854,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         }
         if(app.softMaterial)app.cfg.glass=false;
         if(!app.testCity.empty()){app.cfg.city=app.testCity;app.cfg.weatherBar=true;}
-        int result=app.run();
-        if(token)Gdiplus::GdiplusShutdown(token);
-        CloseHandle(single);
-        winrt::uninit_apartment();
-        return result;
+        return app.run();
     }catch(const winrt::hresult_error& error){log(L"Fatal startup error "+errorHex(error.code()));}
     catch(...){log(L"Fatal startup error");}
     restoreTaskbar();
