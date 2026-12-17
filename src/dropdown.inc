@@ -10,7 +10,7 @@ void App::layoutDropdown() {
     switch(panel){
     case Panel::media:size={446,211};break;
     case Panel::notice:size={466,378};break;
-    case Panel::control:size={430,controlPage==ControlPage::overview?(radio.battery.empty()?374:396):340};break;
+    case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
     case Panel::monitor:size={422,278};break;
     case Panel::wallpaper:size={480,312};break;
     case Panel::weather:size={482,395};break;
@@ -25,93 +25,106 @@ void App::layoutDropdown() {
     const int h=std::min(p(size.cy)-dropdownInset(),static_cast<int>(screen.rcWork.bottom)-y-p(8));
     if(w<=0||h<=0)return;
     const auto x=std::clamp<LONG>(anchor.left+(width(anchor)-w)/2,monitorBounds.left,monitorBounds.right-w);
-    RECT bounds{};
-    GetWindowRect(dropdown,&bounds);
-    const bool changed=width(bounds)!=w||height(bounds)!=h||bounds.left!=x||bounds.top!=y;
-    const bool wasFullyOpen=dropdownSize.cy&&reveal.height==dropdownSize.cy&&!reveal.started;
-    dropdownSize={w,h};
-    if(changed){
-        SetWindowPos(dropdown,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-        if(reveal.height>0){
-            const int visible=wasFullyOpen?h:std::min<int>(reveal.height,h);
-            reveal.height=visible;
-            ui::clipSurface(dropdown,w,h,p(cfg.corner),visible);
-            syncSurface(dropdown);
-            if(reveal.started&&reveal.to>0)startReveal(h);
-        }
+    dropdownBounds={x,y,x+w,y+h};
+    RECT intended=dropdownBounds,old{};
+    OffsetRect(&intended,0,static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0)));
+    GetWindowRect(dropdown,&old);
+    if(!EqualRect(&old,&intended)){
+        SetWindowPos(dropdown,HWND_TOPMOST,x,intended.top,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        syncSurface(dropdown);
     }
+    ui::clipSurface(dropdown,w,h,p(cfg.corner));
     RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
 
-void App::showDropdownHeight(int height) {
-    if(!dropdown||height==reveal.height)return;
-    const bool growing=height>reveal.height;
-    reveal.height=height;
-    if(!height){
+void App::presentDropdown(DropdownPose pose) {
+    if(!dropdown||IsRectEmpty(&dropdownBounds))return;
+    const BYTE previous=dropdownAlpha();
+    const bool visible=IsWindowVisible(dropdown)!=FALSE;
+    const int oldOffset=static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0));
+    dropdownPose=pose;
+    const BYTE alpha=dropdownAlpha();
+    if(!alpha){
         dropdownSurface.hide();
         ShowWindow(dropdown,SW_HIDE);
         return;
     }
-    ui::clipSurface(dropdown,dropdownSize.cx,dropdownSize.cy,p(cfg.corner),height,growing);
-    if(IsWindowVisible(dropdown)){
-        dropdownSurface.revealHeight(height);
-        return;
+    if((alpha==255)!=(previous==255)||!visible){
+        const auto style=GetWindowLongPtrW(dropdown,GWL_EXSTYLE);
+        SetWindowLongPtrW(dropdown,GWL_EXSTYLE,alpha==255?style&~WS_EX_TRANSPARENT:style|WS_EX_TRANSPARENT);
     }
-    ShowWindow(dropdown,SW_SHOWNOACTIVATE);
-    syncSurface(dropdown);
-    if(panel!=Panel::fresh)SetForegroundWindow(dropdown);
+    const int offset=static_cast<int>(std::lround(pose.offset*p(96)/96.0));
+    if(visible&&previous==alpha&&oldOffset==offset)return;
+    RECT bounds=dropdownBounds;
+    OffsetRect(&bounds,0,offset);
+    if(alpha!=previous||!visible)
+        SetLayeredWindowAttributes(dropdown,paintKey,alpha,LWA_ALPHA|(dropdownGlass?LWA_COLORKEY:0));
+    if(offset!=oldOffset||!visible)
+        SetWindowPos(dropdown,nullptr,bounds.left,bounds.top,0,0,
+            SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOREDRAW);
+    if(!visible){
+        ShowWindow(dropdown,SW_SHOWNOACTIVATE);
+        syncSurface(dropdown);
+        RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        if(panel!=Panel::fresh)SetForegroundWindow(dropdown);
+    }else if(dropdownGlass&&!dropdownSurface.present(bounds,alpha)){
+        dropdownGlass=false;
+        dropdownSurface.hide();
+        SetLayeredWindowAttributes(dropdown,0,alpha,LWA_ALPHA);
+        RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
 }
 
-void App::startReveal(int height) {
-    if(!full&&reveal.started&&reveal.to==height)return;
-    if(reveal.height==height||full||!motionFrequency||!animationsEnabled()){
-        reveal.started=0;
-        showDropdownHeight(height);
-        if(!height&&panel!=requestedPanel)changePanel();
+void App::startDropdown(bool opening,bool changingTab) {
+    const DropdownPose target{opening?1.0:0.0,opening||changingTab?0.0:-4.0};
+    if(!full&&dropdownMotion.started&&dropdownMotion.to.opacity==target.opacity&&dropdownMotion.to.offset==target.offset)return;
+    if(full||!motionFrequency||!animationsEnabled()||dropdownPose.opacity==target.opacity){
+        dropdownMotion.started=0;
+        presentDropdown(target);
+        if(!opening&&panel!=requestedPanel)changePanel(changingTab);
         return;
     }
-    const int duration=height>reveal.height?ui::openDuration:requestedPanel==Panel::closed?ui::closeDuration:120;
-    const double distance=std::abs(height-reveal.height)/static_cast<double>(std::max(1L,dropdownSize.cy));
-    const int from=reveal.height;
-    if(height>0&&!reveal.height)showDropdownHeight(1);
+    if(opening&&!IsWindowVisible(dropdown))presentDropdown({1.0/255,changingTab?0.0:-6.0});
+    const int duration=opening?(changingTab?100:170):(changingTab?72:112);
+    const double range=std::abs(target.opacity-dropdownPose.opacity);
     LARGE_INTEGER now{};
     QueryPerformanceCounter(&now);
-    reveal={from,height,reveal.height,std::max(72,static_cast<int>(duration*distance)),0,now.QuadPart,now.QuadPart,0};
+    dropdownMotion={dropdownPose,target,std::max(45,static_cast<int>(std::lround(duration*range))),0,now.QuadPart,now.QuadPart,0};
     scheduleFrame();
 }
 
 void App::animateDropdown(long long now) {
-    if(!reveal.started)return;
-    const double elapsed=std::max(0LL,now-reveal.started)*1000.0/motionFrequency;
-    const double t=std::min(1.0,elapsed/reveal.duration);
-    const double eased=std::lerp(t,reveal.to>reveal.from?ui::ease(t):t*t,.7);
-    int visible=static_cast<int>(std::lround(std::lerp(static_cast<double>(reveal.from),static_cast<double>(reveal.to),eased)));
-    if(t<1)visible=std::clamp(visible,1,std::max(1,std::max(reveal.from,reveal.to)-1));
-    if(visible!=reveal.height){
-        if(reveal.last)reveal.maxInterval=std::max(reveal.maxInterval,1000.0*(now-reveal.last)/motionFrequency);
-        reveal.last=now;
-        ++reveal.updates;
-        showDropdownHeight(visible);
-    }
+    if(!dropdownMotion.started)return;
+    const double elapsed=std::max(0LL,now-dropdownMotion.started)*1000.0/motionFrequency;
+    const double t=std::min(1.0,elapsed/dropdownMotion.duration);
+    const bool opening=dropdownMotion.to.opacity>dropdownMotion.from.opacity;
+    const double eased=std::lerp(t,opening?ui::ease(t):t*t,.45);
+    const double offset=std::lerp(dropdownMotion.from.offset,dropdownMotion.to.offset,eased);
+    double opacity=std::lerp(dropdownMotion.from.opacity,dropdownMotion.to.opacity,eased);
+    if(t<1)opacity=std::clamp(opacity,1.0/255,254.0/255);
+    presentDropdown({opacity,offset});
+    dropdownMotion.maxInterval=std::max(dropdownMotion.maxInterval,1000.0*(now-dropdownMotion.last)/motionFrequency);
+    dropdownMotion.last=now;
+    ++dropdownMotion.updates;
     if(t<1)return;
-    reveal.started=0;
-    log(L"Dropdown "+std::wstring(reveal.to?L"opened":L"closed")+L" at "+std::to_wstring(displayHz)+
-        L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(reveal.updates)+
-        L"; largest update interval="+std::to_wstring(reveal.maxInterval)+L" ms");
-    if(!reveal.to&&panel!=requestedPanel)changePanel();
+    dropdownMotion.started=0;
+    log(L"Dropdown "+std::wstring(opening?L"opened":L"closed")+L" at "+std::to_wstring(displayHz)+
+        L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(dropdownMotion.updates)+
+        L"; largest update interval="+std::to_wstring(dropdownMotion.maxInterval)+L" ms");
+    if(!opening&&panel!=requestedPanel)changePanel(requestedPanel!=Panel::closed);
     else if(std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
         panelWidgets();layoutDropdown();
     }
 }
 
 bool App::overDropdown(POINT position) const {
-    if(!dropdown||!reveal.height||!IsWindowVisible(dropdown))return false;
+    if(!dropdown||!IsWindowVisible(dropdown))return false;
     RECT r{};
     GetWindowRect(dropdown,&r);
-    return position.y<r.top+reveal.height&&ui::SurfaceShape{width(r),height(r),p(cfg.corner)}.contains(position.x-r.left,position.y-r.top);
+    return ui::SurfaceShape{width(r),height(r),p(cfg.corner)}.contains(position.x-r.left,position.y-r.top);
 }
 
-void App::changePanel() {
+void App::changePanel(bool changingTab) {
     panel=requestedPanel;
     refreshRadioPanel=false;
     clearTip();
@@ -127,7 +140,7 @@ void App::changePanel() {
     if(panel!=Panel::monitor)telemetry.update(false);
     panelWidgets();
     refreshDockVisibility();
-    if(panel!=Panel::closed){layoutDropdown();startReveal(dropdownSize.cy);}
+    if(panel!=Panel::closed){layoutDropdown();startDropdown(true,changingTab);}
 }
 
 void App::setPanel(Panel next,int module,ControlPage detailPage) {
@@ -148,7 +161,7 @@ void App::setPanel(Panel next,int module,ControlPage detailPage) {
     if(selectedModule)InvalidateRect(barItems[selectedModule-1].button,nullptr,FALSE);
     dismissAfter=ticks()+300;
     if(panel==next){
-        if(next!=Panel::closed)startReveal(dropdownSize.cy);
-    }else if(reveal.height)startReveal(0);
+        if(next!=Panel::closed)startDropdown(true);
+    }else if(IsWindowVisible(dropdown))startDropdown(false,next!=Panel::closed);
     else changePanel();
 }

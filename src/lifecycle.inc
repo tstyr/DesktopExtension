@@ -79,7 +79,7 @@ void App::timer(UINT_PTR id) {
         break;
     }
     case refreshTimer:
-        if(!reveal.started){KillTimer(bar,refreshTimer);refreshWindows();}
+        if(!dropdownMotion.started){KillTimer(bar,refreshTimer);refreshWindows();}
         break;
     case edgeTimer:{
         POINT mouse{};GetCursorPos(&mouse);
@@ -389,7 +389,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(async){std::lock_guard lock(async->mutex);radio=async->radio;}
         if(panel==Panel::control){
             if(controlPage==ControlPage::overview&&!GetCapture()){
-                if(reveal.started)refreshRadioPanel=true;
+                if(dropdownMotion.started)refreshRadioPanel=true;
                 else {
                     if(hadBrightness!=(radio.brightness>=0))panelWidgets();
                     else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);

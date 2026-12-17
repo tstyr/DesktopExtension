@@ -134,8 +134,10 @@ struct SettingsPane {
     std::vector<RECT> sections, rules;
 };
 struct Motion { int x{},y{},wx{},wy{},h{},w{},duration{}; ULONGLONG start{}; };
-struct PanelReveal {
-    int from{},to{},height{},duration{},updates{};
+struct DropdownPose {double opacity{},offset{};};
+struct DropdownMotion {
+    DropdownPose from,to;
+    int duration{},updates{};
     long long started{},last{};
     double maxInterval{};
 };
@@ -207,8 +209,9 @@ private:
     ServiceSnapshot snapshot;
     Panel panel{Panel::closed};
     Panel requestedPanel{Panel::closed};
-    PanelReveal reveal;
-    SIZE dropdownSize{};
+    DropdownMotion dropdownMotion;
+    DropdownPose dropdownPose;
+    RECT dropdownBounds{};
     int selectedModule{};
     bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
@@ -290,11 +293,12 @@ private:
     void animate();
     void scheduleFrame();
     void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
-    void changePanel();
+    void changePanel(bool changingTab=false);
     void layoutDropdown();
-    void showDropdownHeight(int height);
-    void startReveal(int height);
+    void presentDropdown(DropdownPose pose);
+    void startDropdown(bool opening,bool changingTab=false);
     void animateDropdown(long long now);
+    BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
     int dropdownInset() const {return panel==Panel::fresh?0:p(26);}
@@ -408,8 +412,9 @@ void App::syncSurface(HWND target) {
             barGlass=false;InvalidateRect(bar,nullptr,FALSE);log(L"Capsule backing unavailable; clipped opaque fallback");
         }
     }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
-        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),true,reveal.height)){
-            dropdownGlass=false;dropdownSurface.hide();InvalidateRect(dropdown,nullptr,FALSE);
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),true,dropdownAlpha())){
+            dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
+            RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         }
     }else if(target==dock&&dockGlass&&IsWindowVisible(dock)){
         if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),true)){
@@ -447,6 +452,7 @@ void App::material() {
         return keyed;
     };
     barGlass=set(bar);dropdownGlass=set(dropdown);dockGlass=set(dock);
+    if(dropdownGlass)SetLayeredWindowAttributes(dropdown,paintKey,dropdownAlpha(),LWA_COLORKEY|LWA_ALPHA);
     syncSurface(bar); syncSurface(dropdown); syncSurface(dock); syncSurface(tool);
     log(barGlass?L"Glass PBGRA surface; keyed Win32 content":L"Glass surface unavailable; opaque content fallback");
     if(baseBrush)DeleteObject(baseBrush);
@@ -635,7 +641,7 @@ void App::animate() {
         mediaBlend=panel==Panel::media&&ticks()-artworkAt<ui::fadeDuration;
         if(!mediaBlend){previousArt.reset();previousArtStream.Reset();syncSurface(dropdown);}
     }
-    if(motion.start||reveal.started||mediaBlend)scheduleFrame();
+    if(motion.start||dropdownMotion.started||mediaBlend)scheduleFrame();
     else frameDue=0;
 }
 void App::mainCommand(int id) {

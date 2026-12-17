@@ -149,6 +149,8 @@ int checkDropdown(const std::wstring& path) {
     const auto detail=FindWindowW(L"DesktopExtension.Dropdown",nullptr);
     RECT original{};
     if(!bar||!detail||!IsWindowVisible(bar)||!GetWindowRect(bar,&original))return 3;
+    BOOL animations=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
     std::array<RECT,9> originalTabs{};
     for(int id=1;id<=9;++id)GetWindowRect(GetDlgItem(bar,id),&originalTabs[id-1]);
     const auto unchanged=[&]{
@@ -170,19 +172,25 @@ int checkDropdown(const std::wstring& path) {
         }while(GetTickCount64()<deadline);
         return false;
     };
-    const auto opened=[&](int control){
-        return waitFor([&]{
+    const auto opened=[&](int control,bool checkFade=false){
+        bool faded=false,cropped=false;
+        const bool settled=waitFor([&]{
             RECT bounds{},clip{};
-            return IsWindowVisible(detail)&&GetWindowRect(detail,&bounds)&&bounds.top>original.bottom&&
-                GetWindowRgnBox(detail,&clip)!=ERROR&&clip.bottom>=bounds.bottom-bounds.top&&
-                IsWindowVisible(GetDlgItem(detail,control));
+            if(!IsWindowVisible(detail)||!IsWindowVisible(GetDlgItem(detail,control))||!GetWindowRect(detail,&bounds))return false;
+            BYTE opacity{};
+            DWORD key{},flags{};
+            if(!GetLayeredWindowAttributes(detail,&key,&opacity,&flags)||!(flags&LWA_ALPHA))return false;
+            faded|=opacity>1&&opacity<255;
+            cropped|=GetWindowRgnBox(detail,&clip)==ERROR||clip.bottom<bounds.bottom-bounds.top||bounds.top<=original.bottom;
+            return opacity==255;
         });
+        return settled&&!cropped&&(!checkFade||!animations||faded);
     };
     const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
-    const bool control=click(7)&&opened(113);
-    result<<L"Control area below unchanged tabs: "<<(control?L"PASS\n":L"FAIL\n");
-    const bool weather=control&&click(9)&&opened(120);
-    result<<L"Switch to weather without moving the bar or tabs: "<<(weather?L"PASS\n":L"FAIL\n");
+    const bool control=click(7)&&opened(113,true);
+    result<<L"Full-size control area fades in below unchanged tabs: "<<(control?L"PASS\n":L"FAIL\n");
+    const bool weather=control&&click(9)&&opened(120,true);
+    result<<L"Fade to weather without clipping or moving the bar or tabs: "<<(weather?L"PASS\n":L"FAIL\n");
     const bool closing=weather&&click(9);
     Sleep(35);
     const bool reverse=closing&&click(9)&&opened(120);
