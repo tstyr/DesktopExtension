@@ -263,7 +263,7 @@ int checkDropdown(const std::wstring& path) {
     const bool edgeClose=reopenControl&&clickControlAt({controlBounds.right-3,original.bottom-2})&&
         waitFor([&]{return !IsWindowVisible(detail);});
     result<<L"Close at the bottom edge: "<<(edgeClose?L"PASS\n":L"FAIL\n");
-    const bool edgeOpen=edgeClose&&clickControlAt({controlBounds.left+2,original.top+1})&&opened(113);
+    const bool edgeOpen=edgeClose&&clickControlAt({controlBounds.left+2,original.top+1})&&opened(7,113);
     result<<L"Reopen at the top edge: "<<(edgeOpen?L"PASS\n":L"FAIL\n");
     return edgeOpen?0:11;
 }
