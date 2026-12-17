@@ -39,6 +39,14 @@ void App::timer(UINT_PTR id) {
     switch(id) {
     case animationTimer:animate();break;
     case tipTimer:showTip();break;
+    case dockPreviewTimer:
+        updateDockHover();
+        if(dockPreviewDue&&ticks()>=dockPreviewDue){
+            dockPreviewDue=0;
+            KillTimer(bar,dockPreviewTimer);
+            showDockPreview();
+        }
+        break;
     case toolTimer:animateTool();break;
     case dockTimer:animateDock();break;
     case mediaTimer:if(panel==Panel::media){InvalidateRect(bar,nullptr,FALSE);if(ticks()-artworkAt<ui::fadeDuration+240)syncSurface(bar);}break;
@@ -81,21 +89,6 @@ void App::timer(UINT_PTR id) {
             if(now-edgeSince>=120&&!dockForced){dockForced=true;insideAt=now;refreshDockVisibility();}
         }else edgeSince=0;
         if(dockForced&&!atEdge&&!inside&&!dockMenuOpen&&now>=dockVisibleUntil&&now-insideAt>=400){dockForced=false;refreshDockVisibility();}
-        int next=-1;
-        if(inside){
-            POINT local=mouse;ScreenToClient(dock,&local);
-            auto child=ChildWindowFromPointEx(dock,local,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
-            if(child&&child!=dock)next=GetDlgCtrlID(child)-dockId;
-        }
-        if(next!=hover){
-            if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
-            hover=next;
-            hoverDock(next);
-            if(hover>=0&&static_cast<size_t>(hover)<dockChildren.size())InvalidateRect(dockChildren[hover],nullptr,FALSE);
-            if(hover<0)closePreview();
-            else if(hover==0)closePreview();
-            else dockPreview(hover);
-        }
         if(panel!=Panel::closed&&panel!=Panel::fresh&&now>dismissAfter&&(GetAsyncKeyState(VK_LBUTTON)&0x8000)&&!GetCapture()){
             RECT bounds{};GetWindowRect(bar,&bounds);
             if(!PtInRect(&bounds,mouse))
@@ -196,7 +189,7 @@ void App::shutdown() {
     recovery.stop();
     clearTip();
     if(tips){DestroyWindow(tips);tips=nullptr;}
-    tipSurface.reset();barSurface.reset();dockSurface.reset();toolSurface.reset();previewSurface.reset();
+    tipSurface.reset();barSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
@@ -258,9 +251,11 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             ui::label(dc,tipText,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
         if(hwnd==preview){
-            fill(dc,rect,palette().card);
-            drawText(dc,previewTitle,{p(7),rect.bottom-p(26),rect.right-p(7),rect.bottom-p(3)},smallFont,palette().text,
-                DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+            const auto material=materialFor(true);
+            ui::fill(dc,rect,material.tone);
+            ui::card(dc,rect,p(dockLabelRadius),CLR_INVALID,palette().line);
+            ui::label(dc,previewTitle,{p(12),rect.bottom-p(dockLabelHeight),rect.right-p(12),rect.bottom},smallFont,
+                palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
         EndPaint(hwnd,&drawing);return 0;
     }
@@ -287,7 +282,16 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 if(item.itemState&ODS_SELECTED)ui::card(item.hDC,area,p(6),c.hover);
                 area.left+=p(11);area.right-=p(8);
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
-            }else if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);else drawButton(item,hwnd);
+            }else if(item.CtlType==ODT_LISTBOX){
+                drawList(item,hwnd);
+            }else if(hwnd==dock){
+                auto frame=item;
+                const auto buffer=BeginBufferedPaint(item.hDC,&item.rcItem,BPBF_COMPATIBLEBITMAP,nullptr,&frame.hDC);
+                if(buffer){
+                    drawButton(frame,hwnd);
+                    EndBufferedPaint(buffer,TRUE);
+                }else drawButton(item,hwnd);
+            }else drawButton(item,hwnd);
             return TRUE;
         }
         break;
@@ -304,6 +308,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     }
     case WM_MOUSEACTIVATE:
         if(hwnd==preview||hwnd==dock||hwnd==bar)return MA_NOACTIVATE;
+        break;
+    case WM_MOUSEMOVE:
+        if(hwnd==dock){
+            TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+            updateDockHover();
+            return 0;
+        }
+        break;
+    case WM_MOUSELEAVE:
+        if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
         if(hwnd==preview||hwnd==tips)return HTTRANSPARENT;
@@ -405,6 +420,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_HOTKEY:if(w==1)taskbar(false,true);else if(w==2)showTool(Tool::search);return 0;
     case ui::WM_SURFACE_HOVER: {
+        if(hwnd==dock){updateDockHover();return 0;}
         const auto next=reinterpret_cast<HWND>(w);
         if(next!=underHover){
             if(underHover&&IsWindow(underHover)){
@@ -414,7 +430,6 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             if(next&&IsWindow(next)){
                 SetPropW(next,buttonHover,reinterpret_cast<HANDLE>(1));
                 InvalidateRect(next,nullptr,FALSE);
-                if(hwnd==dock)hoverDock(GetDlgCtrlID(next)-dockId);
                 trackTip(next);
             }else clearTip();
         }
@@ -482,6 +497,7 @@ int App::run() {
     }
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
+    const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
     init();
     MSG msg{};
     for(;;){
@@ -529,6 +545,7 @@ int App::run() {
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();
+    if(bufferedPaint)BufferedPaintUnInit();
     if(frameClock){CloseHandle(frameClock);frameClock=nullptr;}
     return static_cast<int>(msg.wParam);
 }

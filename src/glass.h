@@ -26,6 +26,7 @@ public:
     GlassSurface& operator=(const GlassSurface&) = delete;
     ~GlassSurface();
     bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false);
+    bool isInputWindow(HWND window) const { return window && window == input_; }
     void hide();
     void reset();
 private:

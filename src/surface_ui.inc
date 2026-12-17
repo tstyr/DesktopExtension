@@ -13,6 +13,13 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     auto& app=*reinterpret_cast<App*>(context);
     if(msg==WM_ERASEBKGND)return 1;
     if(GetParent(hwnd)==app.dock) {
+        if(msg==WM_MOUSEMOVE){
+            TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+            app.updateDockHover();
+        }
+        if(msg==WM_MOUSELEAVE)app.updateDockHover();
+        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.closePreview();
         if(msg==WM_LBUTTONDOWN){app.dragDock=GetDlgCtrlID(hwnd)-dockId;GetCursorPos(&app.dragOrigin);app.dragActive=false;}
         if(msg==WM_MOUSEMOVE&&app.dragDock>0&&(w&MK_LBUTTON)){
             POINT cursor{};GetCursorPos(&cursor);
@@ -33,18 +40,18 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
             }
         }
         if(msg==WM_CAPTURECHANGED&&app.dragActive){app.dragActive=false;app.dockMenuOpen=false;app.dragDock=-1;}
+        if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
+        return DefSubclassProc(hwnd,msg,w,l);
     }
     if(msg==WM_MOUSEMOVE&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.dock)app.hoverDock(GetDlgCtrlID(hwnd)-dockId);
-        if(GetParent(hwnd)==app.bar||GetParent(hwnd)==app.dock)app.trackTip(hwnd);
+        if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE){
         RemovePropW(hwnd,buttonHover);
         InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.dock)app.hoverDock(-1);
         app.clearTip(hwnd);
     }
     if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.clearTip(hwnd);
@@ -129,7 +136,7 @@ void App::showTip() {
     const auto w=std::clamp(static_cast<int>(estimate.cx)+p(24),p(56),p(290)),h=p(29);
     const int foundX=(anchor.left+anchor.right-w)/2;
     const int x=std::clamp(foundX,static_cast<int>(screen.rcMonitor.left)+p(9),static_cast<int>(screen.rcMonitor.right)-w-p(9));
-    const int y=GetParent(tipAnchor)==dock?anchor.top-h-p(13):anchor.bottom+p(8);
+    const int y=anchor.bottom+p(8);
     SetWindowPos(tips,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     crop(tips,w,h,p(11));tipSurface.sync(tips,p(11),p(7),materialFor(true));
     InvalidateRect(tips,nullptr,FALSE);

@@ -13,8 +13,10 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <imm.h>
+#include <propkey.h>
 #include <shlwapi.h>
 #include <gdiplus.h>
+#include <uxtheme.h>
 #include <wtsapi32.h>
 #include <winrt/base.h>
 #include <memory>
@@ -42,6 +44,7 @@ unsigned routeNumber(const std::wstring& name) {
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, gridIconTimer=12, tipTimer=13;
+constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, wallpaper, weather, fresh };
@@ -113,7 +116,7 @@ void activate(HWND window) {
     SetForegroundWindow(window);
 }
 struct Index { std::mutex mutex; HWND owner{}; std::vector<AppItem> apps; bool ready{}; };
-struct DockItem { std::wstring exe,title; std::vector<HWND> windows; };
+struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
 struct BarItem { HWND button{}; int pos{},size{}; };
 enum class SettingsColumns { single, equal, action, slider, gallery };
 struct SettingsRow {
@@ -140,7 +143,7 @@ private:
     HPOWERNOTIFY displayNotice{};
     HWND tips{},tipAnchor{},underHover{};
     std::wstring tipText;
-    ui::GlassSurface barSurface,dockSurface,toolSurface,tipSurface,previewSurface;
+    ui::GlassSurface barSurface,dockSurface,toolSurface,tipSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID},previousAlbumTint{CLR_INVALID};
     std::wstring wallpaperSample;
     void refreshWallpaperTint();
@@ -178,7 +181,9 @@ private:
     double dockOffset{},dockFrom{},dockTo{};
     std::vector<double> magnification, magnifyFrom;
     ULONGLONG magnifyStart{};
-    int sourceHover{-1};
+    int dockHover{-1};
+    ULONGLONG dockPreviewDue{};
+    HWND dockForeground{},previewSource{};
     std::unique_ptr<Services> services;
     std::unique_ptr<Wallpaper> wallpaper;
     std::unique_ptr<Weather> weather;
@@ -226,7 +231,7 @@ private:
     Motion motion;
     Notice newest;
     std::wstring status,video,explorer,clock,previewTitle;
-    int page{},hover{-1},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
+    int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
     unsigned displayHz{60};
     HANDLE frameClock{};
     long long motionStarted{},motionLast{},motionFrequency{};
@@ -290,6 +295,8 @@ private:
     void animateTool();
     void closeTool();
     void animateDock();
+    bool dockMotionEnabled() const;
+    void updateDockHover();
     void hoverDock(int at);
     void reorderDock(int from,int to);
     void audioChanged(HWND control);
@@ -309,7 +316,8 @@ private:
     void refreshDockVisibility();
     void selectDock(int at);
     void contextDock(int at);
-    void dockPreview(int at);
+    HWND dockPreviewSource() const;
+    void showDockPreview();
     void closePreview();
     HICON icon(const std::wstring& path);
     void startVideo(const std::wstring& path);
@@ -385,7 +393,6 @@ void App::syncSurface(HWND target) {
         }
     }
     else if(target==tool && tool && !toolClosing)toolSurface.sync(tool,p(25),p(13),materialFor(true));
-    else if(target==preview && preview)previewSurface.sync(preview,p(13),p(8),materialFor(true));
 }
 void App::material() {
     DWORD transparency=1,size=sizeof(transparency);
@@ -424,6 +431,7 @@ void App::material() {
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
     if(tips)SetLayeredWindowAttributes(tips,paintKey,0,LWA_COLORKEY);
+    if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
 void App::display() {
