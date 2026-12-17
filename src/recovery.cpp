@@ -156,6 +156,7 @@ bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
     if (contents.status == JournalStatus::unreadable) log(L"Taskbar journal unreadable; kept");
     const auto result = restoreJournal(contents, explicitlyRequested, {stillRecorded, trays, reveal});
     if (explicitlyRequested && result.revealed) log(L"Taskbar shown by explicit recovery");
+    if (contents.status == JournalStatus::corrupt && result.action == JournalAction::keep) log(L"Taskbar journal corrupt; kept");
     if (result.action == JournalAction::keep) return result.restored;
     const bool settled = settleJournal(path, result.action);
     if (result.action == JournalAction::remove) {
