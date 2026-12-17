@@ -174,6 +174,8 @@ void App::init() {
     ShowWindow(bar,SW_SHOWNOACTIVATE);
     // display() measured the bar before its child buttons were created.
     layoutBar();
+    // layoutBar() skips the backing when the hidden measure already set this geometry.
+    syncSurface(bar);
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
@@ -512,7 +514,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    measureBar();layoutBar();layoutDropdown();layoutDock();
+                    // layoutBar() skips the backing when the geometry is unchanged, as for an opacity change.
+                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();layoutDock();
                 }
                 return 0;
             }
