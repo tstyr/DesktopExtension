@@ -108,10 +108,17 @@ HRGN SurfaceShape::region() const {
     std::memcpy(region->Buffer, rows.data(), bytes);
     return ExtCreateRegion(nullptr, static_cast<DWORD>(sizeof(RGNDATAHEADER)) + bytes, region);
 }
-void clipSurface(HWND window, int w, int h, int radius) {
-    if (auto region = SurfaceShape{w, h, radius}.region()) {
-        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+void clipSurface(HWND window, int w, int h, int radius, int visibleHeight, bool redraw) {
+    if(!window||w<=0||h<=0)return;
+    const auto corner=std::clamp(radius,0,std::min(w,h)/2);
+    const auto region=visibleHeight<0?SurfaceShape{w,h,corner}.region():
+        CreateRoundRectRgn(0,0,w+1,h+1,corner*2,corner*2);
+    if(!region)return;
+    if(visibleHeight>=0){
+        const auto slice=CreateRectRgn(0,0,w,std::min(h,visibleHeight));
+        if(slice){CombineRgn(region,region,slice,RGN_AND);DeleteObject(slice);}
     }
+    if(!SetWindowRgn(window,region,redraw))DeleteObject(region);
 }
 GlassSurface::~GlassSurface() { reset(); }
 bool GlassSurface::create() {
@@ -189,7 +196,7 @@ void GlassSurface::rasterize(const SurfaceShape& s, int fringe, const Material& 
         for (int x = width_ - strip; x < width_; ++x) row[x] = sample(x);
     }
 }
-bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, bool interactive) {
+bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, bool interactive, int visibleHeight) {
     RECT contentRect{};
     if (!content || !IsWindowVisible(content) || !GetWindowRect(content, &contentRect)) { hide(); return false; }
     if (!create()) return false;
@@ -221,14 +228,23 @@ bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& ma
             radius_ = -1; hide(); return false;
         }
     }
+    if(visibleHeight>=0)revealHeight(visibleHeight);
     if (input_) {
         SetWindowPos(input_, content, contentRect.left, contentRect.top, width(contentRect), height(contentRect),
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
-        if (repaint || newInput) clipSurface(input_, width(contentRect), height(contentRect), radius);
+        if (visibleHeight<0&&(repaint || newInput)) clipSurface(input_, width(contentRect), height(contentRect), radius);
     }
     SetWindowPos(window_, input_ ? input_ : content, contentRect.left - fringe, contentRect.top - fringe, w, h,
         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
     return true;
+}
+void GlassSurface::revealHeight(int height) {
+    const int bodyWidth=width_-fringe_*2,bodyHeight=height_-fringe_*2;
+    if(!window_||bodyWidth<=0||bodyHeight<=0)return;
+    if(input_)clipSurface(input_,bodyWidth,bodyHeight,radius_,height,false);
+    if(height>=bodyHeight){SetWindowRgn(window_,nullptr,FALSE);return;}
+    if(const auto clip=CreateRectRgn(0,0,width_,fringe_+height))
+        if(!SetWindowRgn(window_,clip,FALSE))DeleteObject(clip);
 }
 void GlassSurface::hide() {
     if (window_ && IsWindowVisible(window_)) ShowWindow(window_, SW_HIDE);

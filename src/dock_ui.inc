@@ -353,7 +353,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     auto dc=item.hDC;
     const auto id=static_cast<int>(item.CtlID);
     const auto ownParent=GetParent(item.hwndItem);
-    const bool onBar=parent==bar,onDock=parent==dock,onTool=parent==tool;
+    const bool onBar=parent==bar,onDropdown=parent==dropdown,onDock=parent==dock,onTool=parent==tool;
     const bool onSettingsBody=onTool&&ownParent==settingsBody.window;
     const bool isNav=onTool&&id>=nav&&id<nav+static_cast<int>(pages.size());
     const bool selected=isNav&&id==nav+page;
@@ -362,11 +362,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool focused=(item.itemState&ODS_FOCUS)!=0;
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
-    const bool controlRow=onBar&&panel==Panel::control&&controlPage==ControlPage::overview&&
+    const bool controlRow=onDropdown&&panel==Panel::control&&controlPage==ControlPage::overview&&
         (id==detail+8||id==detail+9||id==detail+12||id==detail+17);
     const bool sample=onSettingsBody&&page==1&&(id==setting+6||id==setting+7);
     const auto background=controlRow||onSettingsBody&&!sample?c.card:
-        (onBar&&barGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
+        (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
     const auto caption=windowText(item.hwndItem);
     ui::fill(dc,r,background);
     const auto centered=[&](Glyph glyph,int size,COLORREF color){
@@ -397,9 +397,9 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         return;
     }
     if(onBar&&id>=1&&id<=9){
-        if(pressed||focused||isHover)
-            ui::card(dc,cardBox,p(12),pressed||focused?c.hover:c.raised,focused?c.focus:CLR_INVALID);
-        if(id==3&&panel==Panel::media){centered(Glyph::minus,p(18),c.quiet);return;}
+        const bool open=id==selectedModule;
+        if(open||pressed||focused||isHover)
+            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed||focused?c.hover:c.raised,open?c.accent:focused?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
             if(id==3&&art)drawArtwork(dc,symbolAt(p(5),p(5),p(22)));
@@ -497,7 +497,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         ui::label(dc,caption,r,chosen?bold:font,chosen?c.accent:tint,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
         return;
     }
-    if(onBar&&id>=detail){
+    if(onDropdown&&id>=detail){
         const int choice=id-detail;
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
             const bool network=choice==10;

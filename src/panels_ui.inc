@@ -1,17 +1,18 @@
 void App::panelWidgets() {
     for(auto ctrl:panelChildren)DestroyWindow(ctrl);
     panelChildren.clear();list=nullptr;slider=nullptr;
+    const int inset=panel==Panel::fresh?0:26;
     const auto add=[&](const wchar_t* title,int id,int x,int y,int w,int h=34) {
-        auto handle=button(bar,title,detail+id,x,y,w,h);panelChildren.push_back(handle);return handle;
+        auto handle=button(dropdown,title,detail+id,x,y-inset,w,h);panelChildren.push_back(handle);return handle;
     };
     const auto selection=[&](int id,int x,int y,int w,int h,const wchar_t* title) {
-        list=child(bar,L"LISTBOX",title,detail+id,x,y,w,h,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS,false);
+        list=child(dropdown,L"LISTBOX",title,detail+id,x,y-inset,w,h,WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
         SetWindowSubclass(list,scrollSkin,0,0);
         panelChildren.push_back(list);
         SendMessageW(list,LB_SETITEMHEIGHT,0,p(listItemHeight(detail+id)));
     };
     const auto range=[&](int id,const wchar_t* title,int x,int y,int w,int maximum,int value) {
-        auto handle=child(bar,TRACKBAR_CLASSW,title,detail+id,x,y,w,31,WS_TABSTOP|TBS_NOTICKS,false);
+        auto handle=child(dropdown,TRACKBAR_CLASSW,title,detail+id,x,y-inset,w,31,WS_TABSTOP|TBS_NOTICKS);
         SetWindowSubclass(handle,sliderSkin,0,reinterpret_cast<DWORD_PTR>(this));
         SendMessageW(handle,TBM_SETRANGE,FALSE,MAKELPARAM(0,maximum));SendMessageW(handle,TBM_SETPOS,TRUE,value);
         panelChildren.push_back(handle);
@@ -101,7 +102,7 @@ void App::panelCommand(int id,int event) {
     if(id==4&&services){cfg.notificationAccess=true;services->requestNotifications();dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
     if(id==5)launchTarget(L"ms-settings:notifications");
     if(id==18)launchTarget(L"ms-settings:privacy-notifications");
-    if(id==6){history=!history;panelWidgets();layoutBar();}
+    if(id==6){history=!history;panelWidgets();layoutDropdown();}
     if((id==7||id==24)&&services&&list){
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
         for(size_t i=0;i<visibleNotices.size();++i){
@@ -116,18 +117,18 @@ void App::panelCommand(int id,int event) {
             const bool requested=!mute;
             defaultVolume(volume,mute,nullptr,&requested);
         }
-        panelWidgets();layoutBar();
+        panelWidgets();layoutDropdown();
     }
     if(id==9||id==10||id==11||id==17||id==25){
         audio.clear();
         controlPage=id==9?ControlPage::output:id==10?ControlPage::network:id==11?ControlPage::radio:id==17?
             ControlPage::mixer:ControlPage::overview;
         if(controlPage==ControlPage::mixer)audio=audioStreams();
-        panelWidgets();measureBar();layoutBar();
+        panelWidgets();layoutDropdown();
     }
     if(id==12)launchTarget(L"ms-settings:display");
     if(id==13)showTool(Tool::settings);
-    if(id==14)applyWallpaper(selectFile(bar,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
+    if(id==14)applyWallpaper(selectFile(dropdown,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
     if(id==15){page=4;showTool(Tool::settings);}
     if(id==16){cfg.video.clear();startVideo({});dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
     if(id==19)launchTarget(controlPage==ControlPage::network?L"ms-settings:network-wifi":controlPage==ControlPage::radio?
@@ -140,7 +141,7 @@ void App::panelCommand(int id,int event) {
         const auto sources=snapshot.mediaSources;
         for(size_t i=0;i<sources.size();++i)AppendMenuW(menu,MF_STRING,i+2,sources[i].c_str());
         POINT cursor{};GetCursorPos(&cursor);
-        const auto item=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
+        const auto item=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,dropdown,nullptr);
         DestroyMenu(menu);
         if(item==1)services->selectMedia({});
         else if(item>=2&&static_cast<size_t>(item-2)<sources.size())services->selectMedia(sources[item-2]);
@@ -157,7 +158,7 @@ void App::panelCommand(int id,int event) {
                 if(SUCCEEDED(stream.control->SetMute(!stream.muted,nullptr)))stream.muted=!stream.muted;
             }
             if(slider)SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(stream.volume*100));
-            SetDlgItemTextW(bar,detail+26,stream.muted?L"消音解除":L"消音");
+            SetDlgItemTextW(dropdown,detail+26,stream.muted?L"消音解除":L"消音");
         }
     }
     if(id==27)launchTarget(L"ms-settings:apps-volume");
@@ -166,22 +167,26 @@ void App::drawBar(HDC dc,RECT area) {
     const auto& c=palette();
     ui::fill(dc,area,barGlass?paintKey:c.base);
     if(!barGlass)ui::card(dc,area,currentBarRadius(),CLR_INVALID,c.line);
-    if(mediaMorph>0)drawMediaMorph(dc,area);
-    if(panel==Panel::closed||height(area)<p(57))return;
-    if(panel!=Panel::fresh&&panel!=Panel::media&&panel!=Panel::control)
-        ui::fill(dc,{p(21),p(41),area.right-p(21),p(41)+1},c.line);
+}
+void App::drawDropdown(HDC dc,RECT area) {
+    const auto& c=palette();
+    ui::fill(dc,area,dropdownGlass?paintKey:c.base);
+    if(!dropdownGlass)ui::card(dc,area,p(cfg.corner),CLR_INVALID,c.line);
+    if(panel==Panel::closed)return;
+
+    if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);
     if(panel==Panel::monitor){
-        surfaceText(dc,L"システム監視",{p(22),p(54),area.right-p(20),p(81)},heading,c.text);
+        surfaceText(dc,L"システム監視",dropdownContent({p(22),p(54),area.right-p(20),p(81)}),heading,c.text);
         const std::array<std::pair<std::wstring,std::wstring>,3> values{{{L"CPU",pct(metrics.cpu)},
             {L"メモリ",pct(metrics.ram)},{L"GPU 3D",pct(telemetry.gpu)}}};
         for(int i=0;i<3;++i){
             const int x=p(21+i*125);
-            ui::card(dc,{x,p(89),x+p(115),p(150)},p(12),c.card,c.line);
-            surfaceText(dc,values[i].first,{x+p(12),p(96),x+p(112),p(114)},smallFont,c.quiet);
-            surfaceText(dc,values[i].second,{x+p(12),p(115),x+p(112),p(141)},heading,c.text);
+            ui::card(dc,dropdownContent({x,p(89),x+p(115),p(150)}),p(12),c.card,c.line);
+            surfaceText(dc,values[i].first,dropdownContent({x+p(12),p(96),x+p(112),p(114)}),smallFont,c.quiet);
+            surfaceText(dc,values[i].second,dropdownContent({x+p(12),p(115),x+p(112),p(141)}),heading,c.text);
         }
-        RECT graph{p(22),p(163),p(396),p(230)};
+        RECT graph=dropdownContent({p(22),p(163),p(396),p(230)});
         ui::card(dc,graph,p(12),c.card,c.line);
         InflateRect(&graph,-p(9),-p(9));
         if(metrics.history.size()>1){
@@ -196,20 +201,20 @@ void App::drawBar(HDC dc,RECT area) {
         }
         auto net=telemetry.networkAvailable?L"受信 "+std::to_wstring(static_cast<int>(telemetry.received/1024))+L" / 送信 "+
             std::to_wstring(static_cast<int>(telemetry.sent/1024))+L" KiB/s":L"通信速度  —";
-        surfaceText(dc,net,{p(22),p(238),area.right-p(20),p(263)},smallFont,c.quiet);
+        surfaceText(dc,net,dropdownContent({p(22),p(238),area.right-p(20),p(263)}),smallFont,c.quiet);
     }
     if(panel==Panel::weather){
-        ui::icon(dc,Glyph::cloud,symbolAt(p(22),p(61),p(35)),c.accent);
-        surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,{p(72),p(55),area.right-p(22),p(85)},heading,c.text);
+        ui::icon(dc,Glyph::cloud,dropdownContent(symbolAt(p(22),p(61),p(35))),c.accent);
+        surfaceText(dc,forecast.place.empty()?L"天気":forecast.place,dropdownContent({p(72),p(55),area.right-p(22),p(85)}),heading,c.text);
         const auto value=forecast.current.empty()?(forecast.busy?L"取得中":L"天気を取得できません"):forecast.current;
-        surfaceText(dc,value,{p(72),p(87),area.right-p(22),p(113)},bold,c.accent);
+        surfaceText(dc,value,dropdownContent({p(72),p(87),area.right-p(22),p(113)}),bold,c.accent);
         surfaceText(dc,forecast.updated.empty()?L"":(forecast.stale?L"前回の取得  ":L"更新  ")+forecast.updated,
-            {p(22),p(113),area.right-p(22),p(142)},smallFont,c.quiet);
-        ui::card(dc,{p(18),p(149),p(259),p(328)},p(13),c.card,c.line);
-        ui::card(dc,{p(271),p(149),area.right-p(18),p(328)},p(13),c.card,c.line);
-        surfaceText(dc,L"週間予報",{p(32),p(161),p(244),p(186)},bold,c.text);
-        surfaceText(dc,L"時間別",{p(285),p(161),area.right-p(32),p(186)},bold,c.text);
-        ui::label(dc,forecast.daily,{p(31),p(192),p(249),p(319)},smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
-        ui::label(dc,forecast.hourly,{p(284),p(192),area.right-p(27),p(319)},smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
+            dropdownContent({p(22),p(113),area.right-p(22),p(142)}),smallFont,c.quiet);
+        ui::card(dc,dropdownContent({p(18),p(149),p(259),p(328)}),p(13),c.card,c.line);
+        ui::card(dc,dropdownContent({p(271),p(149),area.right-p(18),p(328)}),p(13),c.card,c.line);
+        surfaceText(dc,L"週間予報",dropdownContent({p(32),p(161),p(244),p(186)}),bold,c.text);
+        surfaceText(dc,L"時間別",dropdownContent({p(285),p(161),area.right-p(32),p(186)}),bold,c.text);
+        ui::label(dc,forecast.daily,dropdownContent({p(31),p(192),p(249),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
+        ui::label(dc,forecast.hourly,dropdownContent({p(284),p(192),area.right-p(27),p(319)}),smallFont,c.quiet,DT_WORDBREAK|DT_EDITCONTROL);
     }
 }

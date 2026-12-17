@@ -25,8 +25,9 @@ public:
     GlassSurface(const GlassSurface&) = delete;
     GlassSurface& operator=(const GlassSurface&) = delete;
     ~GlassSurface();
-    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false);
     bool isInputWindow(HWND window) const { return window && window == input_; }
+    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false, int visibleHeight = -1);
+    void revealHeight(int height);
     void hide();
     void reset();
 private:
@@ -43,5 +44,5 @@ private:
     int width_{}, height_{}, stride_{}, capacityHeight_{}, radius_{}, fringe_{};
     Material material_{};
 };
-void clipSurface(HWND window, int width, int height, int radius);
+void clipSurface(HWND window, int width, int height, int radius, int visibleHeight = -1, bool redraw = true);
 }

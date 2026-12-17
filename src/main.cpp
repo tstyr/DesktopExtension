@@ -28,6 +28,7 @@
 namespace dx {
 namespace {
 constexpr wchar_t dockClass[] = L"DesktopExtension.Dock";
+constexpr wchar_t dropdownClass[] = L"DesktopExtension.Dropdown";
 constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
 constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
@@ -48,6 +49,8 @@ constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, wallpaper, weather, fresh };
+constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::monitor,Panel::monitor,
+    Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
 enum class Tool { settings, search, apps };
 const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
@@ -131,6 +134,11 @@ struct SettingsPane {
     std::vector<RECT> sections, rules;
 };
 struct Motion { int x{},y{},wx{},wy{},h{},w{},duration{}; ULONGLONG start{}; };
+struct PanelReveal {
+    int from{},to{},height{},duration{},updates{};
+    long long started{},last{};
+    double maxInterval{};
+};
 class App {
 public:
     Config cfg;
@@ -139,11 +147,11 @@ public:
     int run();
     static LRESULT CALLBACK callback(HWND window,UINT msg,WPARAM w,LPARAM l);
 private:
-    HWND bar{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
+    HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND tips{},tipAnchor{},underHover{};
     std::wstring tipText;
-    ui::GlassSurface barSurface,dockSurface,toolSurface,tipSurface;
+    ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface,tipSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID},previousAlbumTint{CLR_INVALID};
     std::wstring wallpaperSample;
     void refreshWallpaperTint();
@@ -169,6 +177,7 @@ private:
     Metrics metrics;
     SystemTelemetry telemetry;
     ControlPage controlPage{ControlPage::overview};
+    ControlPage requestedControlPage{ControlPage::overview};
     std::shared_ptr<AsyncSurface> async;
     RadioStatus radio;
     std::vector<AudioStream> audio;
@@ -197,6 +206,11 @@ private:
     std::shared_ptr<Index> index;
     ServiceSnapshot snapshot;
     Panel panel{Panel::closed};
+    Panel requestedPanel{Panel::closed};
+    PanelReveal reveal;
+    SIZE dropdownSize{};
+    int selectedModule{};
+    bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
     std::array<BarItem,9> barItems;
     std::vector<HWND> panelChildren,toolChildren,dockChildren;
@@ -221,27 +235,25 @@ private:
     ComPtr<IStream> artStream,previousArtStream;
     ULONGLONG artworkAt{};
     bool mediaBlend{};
-    float mediaFrom{},mediaMorph{},mediaTarget{};
-    int foldedMediaOffset{},foldedMediaWidth{};
     int measuredMediaWidth{};
     std::wstring measuredMediaTitle;
-    std::array<HFONT,9> mediaFonts{};
     void loadArtwork();
-    void drawMediaMorph(HDC dc,RECT area);
+    void drawMediaDetails(HDC dc,RECT area);
     Motion motion;
     Notice newest;
     std::wstring status,video,explorer,clock,previewTitle;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
     unsigned displayHz{60};
     HANDLE frameClock{};
-    long long motionStarted{},motionLast{},motionFrequency{};
+    long long motionStarted{},motionLast{},motionFrequency{},frameDue{};
+    bool frameArmed{};
     int motionFrames{};
     double largestFrame{};
     int dragDock{-1};POINT dragOrigin{};bool dragActive{};
     std::vector<std::wstring> galleryDisplayed;
     void loadGridImages();
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
-    bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
+    bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
     int p(int amount) const { return dip(amount,static_cast<UINT>(MulDiv(dpi,cfg.uiScale,100))); }
     bool lightTheme() const { return cfg.systemTheme?systemLight:cfg.light; }
@@ -277,11 +289,21 @@ private:
     void layoutBar();
     void animate();
     void scheduleFrame();
-    void setPanel(Panel next);
+    void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
+    void changePanel();
+    void layoutDropdown();
+    void showDropdownHeight(int height);
+    void startReveal(int height);
+    void animateDropdown(long long now);
+    bool animationsEnabled() const;
+    bool overDropdown(POINT position) const;
+    int dropdownInset() const {return panel==Panel::fresh?0:p(26);}
+    RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
     void panelCommand(int id,int event);
     void drawBar(HDC dc,RECT rect);
+    void drawDropdown(HDC dc,RECT rect);
     void drawDock(HDC dc,RECT rect);
     void drawButton(const DRAWITEMSTRUCT& item,HWND parent);
     static LRESULT CALLBACK buttonSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
@@ -338,7 +360,7 @@ HWND App::child(HWND parent,const wchar_t* cls,const wchar_t* value,int id,int x
     return control;
 }
 HWND App::button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h) {
-    auto handle=child(parent,L"BUTTON",text,id,x,y,w,h,BS_OWNERDRAW|WS_TABSTOP|BS_NOTIFY,parent!=bar||id<detail);
+    auto handle=child(parent,L"BUTTON",text,id,x,y,w,h,BS_OWNERDRAW|WS_TABSTOP|BS_NOTIFY,true);
     if(handle) {
         SetWindowSubclass(handle,buttonSkin,1,reinterpret_cast<DWORD_PTR>(this));
     }
@@ -350,8 +372,7 @@ HICON App::icon(const std::wstring& path) {
     return icons.emplace(path,targetIcon(path)).first->second;
 }
 int App::currentBarRadius() const {
-    const float t=static_cast<float>(std::max(0,motion.h-p(ui::capsuleHeight)))/std::max(1,p(62));
-    return static_cast<int>(std::lerp(static_cast<float>(p(ui::capsuleHeight)/2),static_cast<float>(p(cfg.corner)),std::clamp(t,0.0f,1.0f)));
+    return p(ui::capsuleHeight)/2;
 }
 ui::Material App::materialFor(bool soft,bool media,float density) const {
     const auto c=palette();
@@ -383,9 +404,12 @@ void App::refreshWallpaperTint() {
 }
 void App::syncSurface(HWND target) {
     if(target==bar&&barGlass&&IsWindowVisible(bar)){
-        const float density=std::clamp((motion.h-p(ui::capsuleHeight))/static_cast<float>(std::max(1,p(90))),0.f,1.f);
-        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(false,mediaMorph>0,density),true)){
+        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),true)){
             barGlass=false;InvalidateRect(bar,nullptr,FALSE);log(L"Capsule backing unavailable; clipped opaque fallback");
+        }
+    }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),true,reveal.height)){
+            dropdownGlass=false;dropdownSurface.hide();InvalidateRect(dropdown,nullptr,FALSE);
         }
     }else if(target==dock&&dockGlass&&IsWindowVisible(dock)){
         if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),true)){
@@ -422,8 +446,8 @@ void App::material() {
         RedrawWindow(surface,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         return keyed;
     };
-    barGlass=set(bar);dockGlass=set(dock);
-    syncSurface(bar); syncSurface(dock); syncSurface(tool);
+    barGlass=set(bar);dropdownGlass=set(dropdown);dockGlass=set(dock);
+    syncSurface(bar); syncSurface(dropdown); syncSurface(dock); syncSurface(tool);
     log(barGlass?L"Glass PBGRA surface; keyed Win32 content":L"Glass surface unavailable; opaque content fallback");
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
@@ -452,22 +476,18 @@ void App::display() {
     heading=make(20,FW_SEMIBOLD);hero=make(29,FW_SEMIBOLD);
     mono=CreateFontW(-p(13),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Cascadia Mono");
-    for(size_t i=0;i<mediaFonts.size();++i){
-        if(mediaFonts[i])DeleteObject(mediaFonts[i]);
-        mediaFonts[i]=make(13+static_cast<int>(i),FW_SEMIBOLD);
-    }
     measuredMediaWidth=0;
     for (auto& item:barItems) if(item.button) SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
     for (HWND ctrl:dockChildren) SendMessageW(ctrl,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
     if (tool) buildTool();
-    if (!panelChildren.empty()) panelWidgets();
+    if (panel!=Panel::closed) panelWidgets();
     for (auto handle:oldFonts) if(handle) DeleteObject(handle);
     MONITORINFOEXW mi{}; mi.cbSize=sizeof(mi); GetMonitorInfoW(monitor,&mi);
     DEVMODEW mode{}; mode.dmSize=sizeof(mode); EnumDisplaySettingsW(mi.szDevice,ENUM_CURRENT_SETTINGS,&mode);
     log(L"Display "+std::to_wstring(width(screen.rcMonitor))+L"x"+std::to_wstring(height(screen.rcMonitor))+
         L" dpi="+std::to_wstring(dpi)+L" refresh="+std::to_wstring(mode.dmDisplayFrequency));
     reserve();
-    measureBar(); layoutBar(); layoutDock();
+    measureBar(); layoutBar(); layoutDropdown(); layoutDock();
     if (wallpaper&&wallpaper->active()&&!EqualRect(&old,&screen.rcMonitor)&&!wallpaper->reconnect(screen.rcMonitor))
         startVideo(video);
 }
@@ -517,14 +537,14 @@ void App::measureBar() {
     const auto& media=snapshot.media;
     clock=clockText();
     const std::array<std::wstring,9> captions{L"検索",L"タスクビュー",
-        panel==Panel::media?L"メディアを収納":media.title.empty()?L"メディア":media.title,
+        media.title.empty()?L"メディア":media.title,
         L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clock,
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
         measuredMediaWidth=media.title.empty()?36:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+49,71,207);
     }
-    const std::array<int,9> spans{36,36,panel==Panel::media?36:measuredMediaWidth,99,86,48,36,36,108};
+    const std::array<int,9> spans{36,36,measuredMediaWidth,99,86,48,36,36,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
@@ -536,44 +556,14 @@ void App::measureBar() {
         if (item.size||total+p(spans[id-1])>maximum) return;
         item.pos=total-p(cfg.spacing); item.size=p(spans[id-1]); total+=item.size;
     };
-    if (panel==Panel::closed) {
-        int expected=std::accumulate(cfg.modules.begin(),cfg.modules.end(),p(20),[&](int n,int id){return n+p(spans[id-1]);});
-        if (expected>maximum) {add(5);add(7);}
-        for (int id:cfg.modules) {
-            if ((id==3&&!cfg.showMedia)||(id==4&&!cfg.showMetrics)||(id==6&&!cfg.showNotifications)||(id==9&&!cfg.weatherBar)) continue;
-            add(id);
-        }
-        add(5);add(7);
-    } else if(panel==Panel::media) {
-        add(3);
-    } else if(panel!=Panel::fresh) {
-        add(1);
-        if(panel==Panel::monitor)add(4);
-        if(panel==Panel::notice)add(6);
-        if(panel==Panel::wallpaper)add(8);
-        if(panel==Panel::weather)add(9);
-        add(5);
-        add(7);
+    const int expected=std::accumulate(cfg.modules.begin(),cfg.modules.end(),p(20),[&](int n,int id){return n+p(spans[id-1]);});
+    if (expected>maximum) {add(5);add(7);}
+    for (int id:cfg.modules) {
+        if ((id==3&&!cfg.showMedia)||(id==4&&!cfg.showMetrics)||(id==6&&!cfg.showNotifications)||(id==9&&!cfg.weatherBar)) continue;
+        add(id);
     }
-    const int content=total;
-    int h=p(ui::capsuleHeight);
-    switch (panel) {
-    case Panel::media: h=p(211); total=std::max(total,p(446)); break;
-    case Panel::notice: h=p(378); total=std::max(total,p(466)); break;
-    case Panel::control: h=p(controlPage==ControlPage::overview?(radio.battery.empty()?374:396):340); total=std::max(total,p(430)); break;
-    case Panel::monitor: h=p(278); total=std::max(total,p(422)); break;
-    case Panel::wallpaper: h=p(312); total=std::max(total,p(480)); break;
-    case Panel::weather: h=p(395); total=std::max(total,p(482)); break;
-    case Panel::fresh: h=p(126); total=p(416); break;
-    default: break;
-    }
-    total=std::min(total,maximum);
-    for (auto& item:barItems) if (item.size) item.pos+=(total-content)/2;
-    if(panel==Panel::media)barItems[2].pos=total-p(52);
-    if(panel==Panel::closed&&barItems[2].size){
-        foldedMediaOffset=barItems[2].pos-total/2;
-        foldedMediaWidth=barItems[2].size;
-    }
+    add(5);add(7);
+    const int h=p(ui::capsuleHeight);
     if (motion.wx==total&&motion.wy==h&&motion.w) {
         const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),[](auto& a,auto& b){
             return a.pos==b.pos&&a.size==b.size;
@@ -581,12 +571,9 @@ void App::measureBar() {
         if(moved)layoutBar();
         return;
     }
-    BOOL systemAnimation=TRUE;
-    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&systemAnimation,0);
-    mediaFrom=mediaMorph;
-    motion={motion.w,motion.h,total,h,motion.h,motion.w,h>motion.h?ui::openDuration:h<motion.h?ui::closeDuration:ui::widthDuration,ticks()};
-    if (!motion.w||!systemAnimation||cfg.reduceMotion) {
-        mediaMorph=mediaTarget;motion.start=0;
+    motion={motion.w,h,total,h,h,motion.w,ui::widthDuration,ticks()};
+    if (!motion.w||!animationsEnabled()) {
+        motion.start=0;
         motion.w=total; motion.h=h; layoutBar();
     } else {
         LARGE_INTEGER stamp{},frequency{};
@@ -605,90 +592,61 @@ void App::layoutBar() {
     syncSurface(bar);
     for (auto& item:barItems) if (item.button) {
         int x=item.pos+(w-motion.wx)/2;
-        bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3)&&
-            (&item!=&barItems[2]||(panel==Panel::media?mediaMorph>=.94f:mediaMorph==0));
+        const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
         const bool newlyVisible=visible&&!IsWindowVisible(item.button);
         SetWindowPos(item.button,nullptr,x,p(3),item.size,p(ui::capsuleHeight-6),
             SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
-    for(auto ctrl:panelChildren){
-        RECT bounds{};GetWindowRect(ctrl,&bounds);
-        POINT end{bounds.right,bounds.bottom};ScreenToClient(bar,&end);
-        const bool visible=end.y<=h-p(8)&&(panel!=Panel::media||mediaMorph>=.72f);
-        if(visible!=(IsWindowVisible(ctrl)!=FALSE)){
-            SetWindowPos(ctrl,nullptr,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|
-                (visible?SWP_SHOWWINDOW|SWP_NOREDRAW:SWP_HIDEWINDOW));
-            if(visible)RedrawWindow(ctrl,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
-        }
-    }
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
 void App::scheduleFrame() {
-    if(!frameClock){SetTimer(bar,animationTimer,10,nullptr);return;}
-    LARGE_INTEGER time{};
+    if(frameArmed)return;
+    if(!frameClock||!motionFrequency){SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;return;}
     LARGE_INTEGER now{};QueryPerformanceCounter(&now);
-    const double frameUs=1000000.0/std::max(30u,displayHz);
-    const double elapsed=motionFrequency?1000000.0*(now.QuadPart-motionStarted)/motionFrequency:0;
-    const double next=(std::floor(elapsed/frameUs)+1)*frameUs;
-    time.QuadPart=-std::max(2500LL,static_cast<long long>((next-elapsed)*10.0));
-    SetWaitableTimer(frameClock,&time,0,nullptr,nullptr,FALSE);
+    const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
+    if(!frameDue)frameDue=now.QuadPart+period;
+    else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
+    LARGE_INTEGER time{};
+    time.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
+    if(SetWaitableTimer(frameClock,&time,0,nullptr,nullptr,FALSE))frameArmed=true;
+    else {SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;}
 }
 void App::animate() {
-    if(!motion.start){
-        if(mediaBlend&&panel==Panel::media){
-            syncSurface(bar);InvalidateRect(bar,nullptr,FALSE);
-            mediaBlend=ticks()-artworkAt<ui::fadeDuration;
-            if(mediaBlend){scheduleFrame();return;}
-            previousArt.reset();previousArtStream.Reset();
-        }
-        KillTimer(bar,animationTimer);
-        return;
-    }
+    frameArmed=false;
+    KillTimer(bar,animationTimer);
     LARGE_INTEGER frame{};QueryPerformanceCounter(&frame);
-    const double age=motionFrequency?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motion.start);
-    if(motionFrequency&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
-    motionLast=frame.QuadPart;++motionFrames;
-    const double t=std::min(1.0,age/motion.duration);
-    const auto easing=ui::ease(t);
-    mediaMorph=std::lerp(mediaFrom,mediaTarget,static_cast<float>(easing));
-    motion.w=static_cast<int>(std::lround(motion.x+(motion.wx-motion.x)*easing));
-    motion.h=static_cast<int>(std::lround(motion.y+(motion.wy-motion.y)*easing));
-    layoutBar();
-    if (t>=1) {
-        KillTimer(bar,animationTimer);
-        motion.start=0;
-        log(L"Capsule settled "+std::to_wstring(motion.w)+L"x"+std::to_wstring(motion.h)+L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
-            L"; largest interval="+std::to_wstring(static_cast<int>(std::round(largestFrame)))+L" ms");
+    if(motion.start){
+        const double age=motionFrequency?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motion.start);
+        if(motionFrequency&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
+        motionLast=frame.QuadPart;++motionFrames;
+        const double t=std::clamp(age/motion.duration,0.0,1.0);
+        motion.w=static_cast<int>(std::lround(std::lerp(static_cast<double>(motion.x),static_cast<double>(motion.wx),ui::ease(t))));
+        layoutBar();
+        if(t>=1){
+            motion.start=0;
+            log(L"Capsule settled "+std::to_wstring(motion.w)+L"x"+std::to_wstring(motion.h)+L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
+                L"; largest interval="+std::to_wstring(static_cast<int>(std::round(largestFrame)))+L" ms");
+        }
     }
-    if(frameClock&&(motion.start||mediaBlend))scheduleFrame();
-}
-void App::setPanel(Panel next) {
-    if (next==panel) next=Panel::closed;
-    if (next==panel) return;
-    mediaFrom=mediaMorph;
-    mediaTarget=next==Panel::media?1.f:0.f;
-    panel=next;clearTip();
-    if(panel==Panel::control){controlPage=ControlPage::overview;requestRadios();}
-    if(panel==Panel::notice&&services){services->markRead();snapshot.unread=0;}
-    if(panel!=Panel::media)KillTimer(bar,mediaTimer);
-    else SetTimer(bar,mediaTimer,230,nullptr);
-    if(panel!=Panel::monitor)telemetry.update(false);
-    panelWidgets(); measureBar();
-    refreshDockVisibility();
-    dismissAfter=ticks()+350;
-    if (panel!=Panel::closed&&panel!=Panel::fresh) SetForegroundWindow(bar);
+    animateDropdown(frame.QuadPart);
+    if(mediaBlend){
+        if(panel==Panel::media&&dropdown)InvalidateRect(dropdown,nullptr,FALSE);
+        mediaBlend=panel==Panel::media&&ticks()-artworkAt<ui::fadeDuration;
+        if(!mediaBlend){previousArt.reset();previousArtStream.Reset();syncSurface(dropdown);}
+    }
+    if(motion.start||reveal.started||mediaBlend)scheduleFrame();
+    else frameDue=0;
 }
 void App::mainCommand(int id) {
     switch(id) {
     case 1: showTool(Tool::search); break;
     case 2: launchTarget(L"shell:::{3080F90E-D7AD-11D9-BD98-0000947B0257}"); break;
-    case 3: setPanel(Panel::media); break;
-    case 4: case 5: setPanel(Panel::monitor); break;
-    case 6: setPanel(Panel::notice); break;
-    case 7: setPanel(Panel::control); break;
-    case 8: setPanel(Panel::wallpaper); break;
-    case 9: setPanel(Panel::weather); break;
+    default:{
+        const auto selected=modulePanels[id-1];
+        setPanel(selected==requestedPanel?Panel::closed:selected,id);
+        break;
+    }
     }
 }
 void App::startVideo(const std::wstring& path) {
@@ -698,7 +656,7 @@ void App::startVideo(const std::wstring& path) {
     if (path.empty()) {wallpaper->close();status=L"静止画を表示中";}
     else if (wallpaper->open(path,screen.rcMonitor)) status=L"動画を準備中";
     else status=wallpaper->status();
-    InvalidateRect(bar,nullptr,FALSE);
+    if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
 }
 void App::applyWallpaper(const std::wstring& path) {
     if (path.empty()) return;
@@ -711,7 +669,7 @@ void App::applyWallpaper(const std::wstring& path) {
     std::erase(cfg.gallery,path);cfg.gallery.insert(cfg.gallery.begin(),path);
     if (cfg.gallery.size()>80) cfg.gallery.pop_back();
     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-    if (panel==Panel::wallpaper) {panelWidgets();layoutBar();}
+    if (panel==Panel::wallpaper) {panelWidgets();layoutDropdown();}
     if (tool&&toolType==Tool::settings&&page==4) buildTool();
 }
 void App::policy() {
@@ -722,9 +680,9 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();clearTip();}
+        if(full){barSurface.hide();dockSurface.hide();clearTip();setPanel(Panel::closed);}
         else syncSurface(bar);
-        if (full) {closePreview();if(panel==Panel::fresh)setPanel(Panel::closed);}
+        if (full) closePreview();
         refreshDockVisibility();
     }
     if (!wallpaper||!wallpaper->loaded()) return;
@@ -791,6 +749,7 @@ void App::drawArtwork(HDC dc,RECT r) {
     paint(*art,fade?static_cast<float>(ui::ease(static_cast<double>(ticks()-artworkAt)/ui::fadeDuration)):1.f);
 }
 #include "surface_ui.inc"
+#include "dropdown.inc"
 #include "panels_ui.inc"
 #include "dock_ui.inc"
 #include "settings_ui.inc"

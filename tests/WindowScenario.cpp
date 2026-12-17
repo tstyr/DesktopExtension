@@ -2,6 +2,7 @@
 #include <string>
 #include <shellapi.h>
 #include <fstream>
+#include <array>
 #include "../src/glass.h"
 
 namespace {
@@ -141,6 +142,55 @@ int checkBarControls(const std::wstring& path) {
     }
     return pass ? 0 : 10;
 }
+int checkDropdown(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if(!result)return 4;
+    const auto bar=FindWindowW(L"DesktopExtension.Bar",nullptr);
+    const auto detail=FindWindowW(L"DesktopExtension.Dropdown",nullptr);
+    RECT original{};
+    if(!bar||!detail||!IsWindowVisible(bar)||!GetWindowRect(bar,&original))return 3;
+    std::array<RECT,9> originalTabs{};
+    for(int id=1;id<=9;++id)GetWindowRect(GetDlgItem(bar,id),&originalTabs[id-1]);
+    const auto unchanged=[&]{
+        RECT bounds{};
+        if(!GetWindowRect(bar,&bounds)||!EqualRect(&bounds,&original))return false;
+        for(int id=1;id<=9;++id){
+            RECT tab{};
+            GetWindowRect(GetDlgItem(bar,id),&tab);
+            if(!EqualRect(&tab,&originalTabs[id-1]))return false;
+        }
+        return true;
+    };
+    const auto waitFor=[&](auto finished){
+        const auto deadline=GetTickCount64()+3000;
+        do {
+            if(!unchanged())return false;
+            if(finished())return true;
+            Sleep(10);
+        }while(GetTickCount64()<deadline);
+        return false;
+    };
+    const auto opened=[&](int control){
+        return waitFor([&]{
+            RECT bounds{},clip{};
+            return IsWindowVisible(detail)&&GetWindowRect(detail,&bounds)&&bounds.top>original.bottom&&
+                GetWindowRgnBox(detail,&clip)!=ERROR&&clip.bottom>=bounds.bottom-bounds.top&&
+                IsWindowVisible(GetDlgItem(detail,control));
+        });
+    };
+    const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
+    const bool control=click(7)&&opened(113);
+    result<<L"Control area below unchanged tabs: "<<(control?L"PASS\n":L"FAIL\n");
+    const bool weather=control&&click(9)&&opened(120);
+    result<<L"Switch to weather without moving the bar or tabs: "<<(weather?L"PASS\n":L"FAIL\n");
+    const bool closing=weather&&click(9);
+    Sleep(35);
+    const bool reverse=closing&&click(9)&&opened(120);
+    result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");
+    const bool escape=reverse&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
+    result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");
+    return escape?0:11;
+}
 struct SurfaceLocation {
     const wchar_t* className;
     HWND window{};
@@ -249,6 +299,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
     if(mode==L"check-bar-controls")return checkBarControls(detail);
+    if(mode==L"check-dropdown")return checkDropdown(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");
     if(mode==L"locate-settings")return locateActiveSettings(detail);
