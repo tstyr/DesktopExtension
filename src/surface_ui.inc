@@ -58,6 +58,23 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
     }
+    if(hwnd==app.barItems[4].button){
+        if(msg==WM_MOUSEMOVE&&!app.clockHoverTracking&&app.cfg.showAdditionalClocks&&
+            app.requestedPanel!=Panel::calendar&&app.panel!=Panel::calendar&&
+            !IsWindowVisible(app.clockTip.window)){
+            TRACKMOUSEEVENT event{sizeof(event),TME_HOVER|TME_LEAVE,hwnd,HOVER_DEFAULT};
+            app.clockHoverTracking=TrackMouseEvent(&event)!=FALSE;
+        }
+        if(msg==WM_MOUSEHOVER){
+            app.clockHoverTracking=false;
+            app.showClockTip();
+        }
+        if(msg==WM_MOUSELEAVE||msg==WM_NCDESTROY){
+            app.clockHoverTracking=false;
+            app.hideTip(app.clockTip);
+        }
+        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.hideTip(app.clockTip);
+    }
     if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
@@ -163,16 +180,22 @@ void App::syncTip(Tooltip& tip) {
 }
 void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
     const int margin=p(9);
+    const int textWidth=std::max(ui::textWidth(tip.lines[0],smallFont),ui::textWidth(tip.lines[1],smallFont));
     const int w=std::min({maxWidth,width(screen.rcMonitor)-2*margin,
-        std::clamp(ui::textWidth(tip.text,smallFont)+p(24),p(56),p(290))});
-    if(tip.text.empty()||w<=0)return;
+        std::clamp(textWidth+p(24),p(56),p(290))});
+    if(tip.lines[0].empty()||w<=0)return;
     if(!tip.window){
         tip.window=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
         if(!tip.window)return;
     }
-    const int h=p(tooltipHeight);
+    const int h=p(tooltipHeight+(tip.lines[1].empty()?0:19));
     const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+margin,
         static_cast<int>(screen.rcMonitor.right)-w-margin);
+    RECT old{},next{x,y,x+w,y+h};
+    if(IsWindowVisible(tip.window)&&GetWindowRect(tip.window,&old)&&EqualRect(&old,&next)){
+        InvalidateRect(tip.window,nullptr,FALSE);
+        return;
+    }
     crop(tip.window,w,h,p(11));
     SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     syncTip(tip);

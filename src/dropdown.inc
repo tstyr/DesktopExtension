@@ -42,7 +42,11 @@ void App::layoutDropdown() {
     case Panel::notice:size={466,378};break;
     case Panel::control:size={430,controlPage==ControlPage::overview?371:340};break;
     case Panel::monitor:size={422,278};break;
-    case Panel::calendar:size={316,298};break;
+    case Panel::calendar:{
+        const int count=additionalClockCount();
+        size={316,298+(count?12+count*25:0)};
+        break;
+    }
     case Panel::wallpaper:size={480,312};break;
     case Panel::weather:size={508,forecast.current.empty()?138:weatherPanelHeight};break;
     case Panel::fresh:size={328,94};break;
@@ -164,7 +168,7 @@ void App::changePanel(bool changingTab) {
     panel=requestedPanel;
     panelModule=panel==Panel::fresh?0:selectedModule;
     refreshRadioPanel=false;
-    if(panel==Panel::calendar)changeCalendarMonth(0);
+    if(panel==Panel::calendar){refreshAdditionalClocks();changeCalendarMonth(0);}
     else SetWindowTextW(dropdown,panel==Panel::monitor?L"DesktopExtension システム監視":L"DesktopExtension 詳細");
     if(panel==Panel::control){
         controlPage=requestedControlPage;
@@ -188,6 +192,7 @@ void App::changePanel(bool changingTab) {
 
 void App::setPanel(Panel next,int module,ControlPage detailPage) {
     if(full&&next!=Panel::closed)return;
+    if(next==Panel::calendar)hideTip(clockTip);
     if(next==Panel::control&&panel==next&&requestedPanel==next&&controlPage!=detailPage){
         controlPage=detailPage;
         audio.clear();

@@ -382,6 +382,7 @@ void App::settingsCommand(int id,int event) {
     case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;changed=true;break;
     case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
     case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
+    case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
     case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
     case 55:{
         auto at=galleryChoice;
@@ -406,6 +407,8 @@ void App::settingsCommand(int id,int event) {
     default:return;
     }
     if(changed){
+        if(!cfg.showAdditionalClocks)hideTip(clockTip);
+        if(panel==Panel::calendar)updateCalendarClocks();
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
