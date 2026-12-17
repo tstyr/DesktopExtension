@@ -52,7 +52,7 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
         const std::wstring_view controlType(type);
-        if (controlType == TRACKBAR_CLASSW) {
+        if (controlType == TRACKBAR_CLASSW || controlType == WC_LISTBOXW) {
             // Color-keyed pixels route the press through this backing window.
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             MapWindowPoints(hwnd, target, &point, 1);
@@ -65,6 +65,16 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (GetCapture() == hwnd) ReleaseCapture();
         if (pressed && pressed == controlUnderPointer())
             PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED), reinterpret_cast<LPARAM>(pressed));
+        return 0;
+    }
+    if (msg == WM_MOUSEWHEEL && content && !aboveContent) {
+        // The same applies to the wheel over a list row. Its position is in screen pixels.
+        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(content, &point);
+        const auto target = ChildWindowFromPointEx(content, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+        wchar_t type[32]{};
+        GetClassNameW(target, type, static_cast<int>(std::size(type)));
+        if (std::wstring_view(type) == WC_LISTBOXW) SendMessageW(target, msg, w, l);
         return 0;
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);
