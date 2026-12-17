@@ -454,7 +454,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             if(next&&IsWindow(next)){
                 SetPropW(next,buttonHover,reinterpret_cast<HANDLE>(1));
                 InvalidateRect(next,nullptr,FALSE);
-                trackTip(next);
+                if(hwnd==bar)trackTip(next);
             }else clearTip();
         }
         return 0;

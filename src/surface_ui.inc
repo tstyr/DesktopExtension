@@ -47,7 +47,7 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.bar||GetParent(hwnd)==app.dropdown)app.trackTip(hwnd);
+        if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE){
         RemovePropW(hwnd,buttonHover);
