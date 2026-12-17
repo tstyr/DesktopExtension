@@ -208,7 +208,7 @@ private:
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
     bool filePending{},fileUnavailable{},indexReady{},toolClosing{};
-    ULONGLONG toolStart{},dockStart{},mediaAt{};
+    ULONGLONG toolStart{},dockStart{};
     RECT toolFinal{};
     double dockOffset{},dockFrom{},dockTo{};
     std::vector<double> magnification, magnifyFrom;
@@ -272,6 +272,8 @@ private:
     void refreshSpectrum();
     void drawSpectrum(HDC dc,RECT bounds);
     long long mediaPosition() const;
+    long long mediaSeekTarget(int sliderValue) const;
+    void commitMediaSeek();
     void updateMediaControls();
     void updateMediaProgress(bool timelineChanged=false);
     void drawMediaDetails(HDC dc,RECT area);

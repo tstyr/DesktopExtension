@@ -21,10 +21,12 @@ void App::serviceChanged(WPARAM reason) {
     const bool playbackChanged=next.media.playing!=snapshot.media.playing;
     const bool titleChanged=next.media.title!=snapshot.media.title;
     const bool mediaDetailsChanged=titleChanged||next.media.artist!=snapshot.media.artist||next.media.app!=snapshot.media.app;
-    const bool timelineChanged=next.media.length!=snapshot.media.length;
+    const bool timelineChanged=next.media.length!=snapshot.media.length||next.media.start!=snapshot.media.start;
+    const bool cancelSeek=panel==Panel::media&&slider&&GetCapture()==slider&&
+        (timelineChanged||next.media.item!=snapshot.media.item||!next.media.canSeek());
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
     snapshot=std::move(next);
-    if(reason==1)mediaAt=ticks();
+    if(cancelSeek)ReleaseCapture();
     if(artChanged){
         const auto oldTint=albumTint;
         loadArtwork();
@@ -468,8 +470,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dropdown&&l){
             auto ctrl=reinterpret_cast<HWND>(l);
             const int id=GetDlgCtrlID(ctrl);
-            if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
-                if(id==detail+31||id==detail+30||id==detail+32||id==detail+33)audioChanged(ctrl);
+            const auto code=LOWORD(w);
+            if(panel==Panel::media&&ctrl==slider){
+                if(GetCapture()!=slider&&(code==TB_LINEUP||code==TB_LINEDOWN||code==TB_PAGEUP||
+                    code==TB_PAGEDOWN||code==TB_TOP||code==TB_BOTTOM))commitMediaSeek();
+            }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
+                if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
             return 0;
         }

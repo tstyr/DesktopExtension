@@ -1,4 +1,5 @@
 #include "glass.h"
+#include <commctrl.h>
 #include <cstring>
 #include <windowsx.h>
 
@@ -48,9 +49,15 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
     if (msg == WM_LBUTTONDOWN && content) {
         const auto target = controlUnderPointer();
-        wchar_t type[16]{};
+        wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
-        if (std::wstring_view(type) == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+        const std::wstring_view controlType(type);
+        if (controlType == TRACKBAR_CLASSW) {
+            // Color-keyed pixels route the press through this backing window.
+            POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+            MapWindowPoints(hwnd, target, &point, 1);
+            SendMessageW(target, msg, w, MAKELPARAM(point.x, point.y));
+        } else if (controlType == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
         return 0;
     }
     if (msg == WM_LBUTTONUP && content) {
