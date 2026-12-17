@@ -5,7 +5,8 @@ namespace dx::ui {
 enum class SettingsColumns { single, equal, action, slider, gallery };
 
 struct SettingsRowMetrics {
-    int equalColumnWidth;
+    int equalColumnWidth;   // minimum column width of a grouped equal row
+    int materialCardWidth;  // minimum column width of an ungrouped equal row
     int galleryThreeColumnWidth;
     int gutter;
     int cardPadding;

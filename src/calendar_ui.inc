@@ -1,4 +1,11 @@
 namespace {
+std::wstring additionalClockValue(const wchar_t* key,const wchar_t* value) {
+    wchar_t data[256]{};
+    DWORD size=sizeof(data);
+    if(RegGetValueW(HKEY_CURRENT_USER,key,value,RRF_RT_REG_SZ,nullptr,data,&size)!=ERROR_SUCCESS)return {};
+    return data;
+}
+
 std::chrono::year_month_day localDate() {
     SYSTEMTIME time{};
     GetLocalTime(&time);
@@ -15,6 +22,74 @@ unsigned firstWeekday() {
         reinterpret_cast<wchar_t*>(&mondayBased),sizeof(mondayBased)/sizeof(wchar_t)))return 0;
     return (mondayBased+1)%7;
 }
+}
+
+bool App::refreshAdditionalClocks() {
+    constexpr std::array keys{L"Control Panel\\TimeDate\\AdditionalClocks\\1",L"Control Panel\\TimeDate\\AdditionalClocks\\2"};
+    SYSTEMTIME utc{};
+    GetSystemTime(&utc);
+    bool changed=false;
+    for(size_t i=0;i<keys.size();++i){
+        auto& entry=additionalClocks[i];
+        DWORD enabled{},size=sizeof(enabled);
+        std::wstring name,time;
+        if(cfg.showAdditionalClocks&&RegGetValueW(HKEY_CURRENT_USER,keys[i],L"Enable",
+            RRF_RT_REG_DWORD,nullptr,&enabled,&size)==ERROR_SUCCESS&&enabled){
+            auto zoneId=additionalClockValue(keys[i],L"TzRegKeyName");
+            if(zoneId!=entry.zoneId){
+                entry.zoneId=std::move(zoneId);
+                entry.valid=false;
+                for(DWORD zoneIndex=0;!entry.zoneId.empty()&&EnumDynamicTimeZoneInformation(zoneIndex,&entry.zone)==ERROR_SUCCESS;++zoneIndex){
+                    if(equal(entry.zone.TimeZoneKeyName,entry.zoneId)){entry.valid=true;break;}
+                }
+            }
+            SYSTEMTIME local{};
+            if(entry.valid&&SystemTimeToTzSpecificLocalTimeEx(&entry.zone,&utc,&local)){
+                time=clockText(&local);
+                name=additionalClockValue(keys[i],L"DisplayName");
+                if(name.empty())name=entry.zoneId;
+            }
+        }
+        changed|=entry.name!=name||entry.time!=time;
+        entry.name=std::move(name);
+        entry.time=std::move(time);
+    }
+    return changed;
+}
+
+int App::additionalClockCount() const {
+    return static_cast<int>(std::ranges::count_if(additionalClocks,[](const auto& clock){return !clock.time.empty();}));
+}
+
+void App::updateCalendarClocks() {
+    const int count=additionalClockCount();
+    if(!refreshAdditionalClocks())return;
+    if(count!=additionalClockCount())layoutDropdown();
+    else InvalidateRect(dropdown,nullptr,FALSE);
+}
+
+void App::showClockTip() {
+    if(requestedPanel==Panel::calendar||panel==Panel::calendar)return;
+    const bool changed=refreshAdditionalClocks();
+    if(!changed&&IsWindowVisible(clockTip.window))return;
+    clockTip.lines={};
+    size_t row=0;
+    for(const auto& entry:additionalClocks){
+        if(!entry.time.empty())clockTip.lines[row++]=entry.name+L"  "+entry.time;
+    }
+    layoutClockTip();
+}
+
+void App::layoutClockTip() {
+    const auto button=barItems[4].button;
+    RECT anchor{};
+    POINT cursor{};
+    if(clockTip.lines[0].empty()||!IsWindowVisible(button)||!GetWindowRect(button,&anchor)||
+        !GetCursorPos(&cursor)||!PtInRect(&anchor,cursor)){
+        hideTip(clockTip);
+        return;
+    }
+    placeTip(clockTip,(anchor.left+anchor.right)/2,anchor.bottom+p(7),p(290));
 }
 
 void App::changeCalendarMonth(int direction) {
@@ -60,5 +135,16 @@ void App::drawCalendar(HDC dc,RECT area) {
         }
         const auto ink=current?(lightTheme()?c.card:c.base):date.month()==calendarMonth.month()?c.text:ui::mix(c.quiet,c.base,.30);
         centered(std::to_wstring(unsigned(date.day())),cell,current?bold:font,ink);
+    }
+    if(!additionalClockCount())return;
+    ui::fill(dc,{left,p(294),area.right-left,p(294)+1},c.line);
+    int y=302;
+    for(const auto& entry:additionalClocks){
+        if(entry.time.empty())continue;
+        const int right=area.right-left;
+        ui::label(dc,entry.name,{left,p(y),right-p(68),p(y+24)},font,c.text,
+            DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        ui::label(dc,entry.time,{right-p(62),p(y),right,p(y+24)},mono,c.text,DT_SINGLELINE|DT_VCENTER|DT_RIGHT);
+        y+=25;
     }
 }

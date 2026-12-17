@@ -11,12 +11,8 @@ void App::updateWidgets() {
 }
 void App::serviceChanged(WPARAM reason) {
     if(reason==4&&weather){
-        const bool hadWeather=!forecast.current.empty();
         forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
-        if(panel==Panel::weather){
-            if(hadWeather!=!forecast.current.empty())layoutDropdown();
-            else InvalidateRect(dropdown,nullptr,FALSE);
-        }
+        if(panel==Panel::weather)layoutDropdown();
         if(tool&&toolType==Tool::settings&&page==8&&GetFocus()!=cityEdit)buildTool();
         return;
     }
@@ -70,6 +66,10 @@ void App::timer(UINT_PTR id) {
     case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
     case spectrumTimer:refreshSpectrum();break;
     case tickTimer:{
+        if(refreshRadioPanel&&!dropdownMotion.started&&!GetCapture()){
+            refreshRadioPanel=false;
+            if(panel==Panel::control&&controlPage==ControlPage::overview){panelWidgets();layoutDropdown();}
+        }
         if(guard){
             recovery.heartbeat();
             if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
@@ -81,7 +81,11 @@ void App::timer(UINT_PTR id) {
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
         const bool minuteChanged=clock!=currentClock;
         if(secondaryVisible||minuteChanged||panel==Panel::monitor)measureBar();
-        if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
+        if(panel==Panel::calendar){
+            updateCalendarClocks();
+            if(minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
+        }
+        if(IsWindowVisible(clockTip.window))showClockTip();
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         updateSpectrumActivity();
@@ -214,13 +218,17 @@ void App::shutdown() {
     WTSUnRegisterSessionNotification(bar);
     UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
     services.reset();weather.reset();thumbs.reset();widgets.clear();wallpaper.reset();
+    weatherArt.reset();weatherChart.reset();
+    if(weatherTemperatureFont){DeleteObject(weatherTemperatureFont);weatherTemperatureFont=nullptr;}
     spectrum.setEnabled(false);
     art.reset();artStream.Reset();
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
-    dockTip.surface.reset();
-    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
+    for(auto* tip:{&dockTip,&clockTip}){
+        tip->surface.reset();
+        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
+    }
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
@@ -287,11 +295,18 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
-        if(hwnd==dockTip.window){
-            ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
-            ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
-                DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
-        }
+        // Buffered because the clock tooltip repaints every second while it is shown.
+        if(hwnd==dockTip.window||hwnd==clockTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
+            const auto& tip=hwnd==dockTip.window?dockTip:clockTip;
+            ui::fill(output,rect,tip.glass?paintKey:materialFor(true).tone);
+            const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
+            for(size_t i=0;i<tip.lines.size();++i){
+                if(tip.lines[i].empty())continue;
+                const int offset=i==0?0:p(19);
+                ui::label(output,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
+                    DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+            }
+        });
         if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
         if(hwnd==preview){
             const auto material=materialFor(true);
@@ -343,7 +358,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=reinterpret_cast<HDC>(w);
-        bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
+        const bool settingsEdit=hwnd==tool&&toolType==Tool::settings&&msg==WM_CTLCOLOREDIT;
+        const bool field=(msg==WM_CTLCOLOREDIT&&!settingsEdit)||msg==WM_CTLCOLORLISTBOX;
         SetTextColor(dc,palette().text);
         if((hwnd==bar&&barGlass)||(hwnd==dropdown&&dropdownGlass)||(hwnd==dock&&dockGlass)){
             SetBkColor(dc,paintKey);
@@ -363,6 +379,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==tool&&toolType==Tool::apps&&GetForegroundWindow()!=tool)closeTool();
         return 0;
     case WM_LBUTTONDOWN:
+        if(hwnd==tool&&toolType==Tool::settings&&focusSettingsEditAt(hwnd,{GET_X_LPARAM(l),GET_Y_LPARAM(l)}))
+            return 0;
         if(hwnd==tool&&toolType==Tool::apps){
             RECT area{};GetClientRect(tool,&area);
             const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
@@ -384,7 +402,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window||hwnd==clockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -407,8 +425,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             return 0;
         }
         break;
+    case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:
+        if(hwnd==dropdown&&weatherWheel(msg,w,l))return 0;
+        break;
     case WM_COMMAND:{
         int id=LOWORD(w),event=HIWORD(w);
+        if(hwnd==tool&&toolType==Tool::settings&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)&&l){
+            const auto edit=reinterpret_cast<HWND>(l);
+            const auto frame=settingsEditFrame(edit);
+            InvalidateRect(GetParent(edit),&frame,FALSE);
+            if(edit==find)InvalidateRect(edit,nullptr,FALSE);
+        }
         if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
         if(hwnd==dropdown&&id>=detail&&id<detail+80){
             if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
@@ -420,7 +447,11 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 if(event==BN_CLICKED)openGridItem(static_cast<size_t>(id-gridItemId));
                 return 0;
             }
-            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS))InvalidateRect(hwnd,nullptr,FALSE);
+            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)){
+                RECT area{};GetClientRect(hwnd,&area);
+                const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
+                InvalidateRect(hwnd,&field,FALSE);
+            }
         }
         if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
             // Rebuilding the controls also sends button focus notifications.
@@ -444,16 +475,22 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case slideFinished:if(hwnd==bar)audioChanged(reinterpret_cast<HWND>(l));return 0;
     case radiosReady:
         {
-        const bool hadBrightness=radio.brightness>=0;
+        const bool wasEthernet=radio.usesEthernet();
         if(async){std::lock_guard lock(async->mutex);radio=async->radio;}
+        const bool networkChanged=wasEthernet!=radio.usesEthernet();
         if(panel==Panel::control){
-            if(controlPage==ControlPage::overview&&!GetCapture()){
-                if(dropdownMotion.started)refreshRadioPanel=true;
-                else {
-                    if(hadBrightness!=(radio.brightness>=0))panelWidgets();
-                    else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+            if(controlPage==ControlPage::overview){
+                if(networkChanged)SetDlgItemTextW(dropdown,detail+10,radio.networkName());
+                const bool hasBrightness=GetDlgItem(dropdown,detail+33)!=nullptr;
+                refreshRadioPanel=hasBrightness!=(radio.brightness>=0);
+                if(refreshRadioPanel&&!dropdownMotion.started&&!GetCapture()){
+                    refreshRadioPanel=false;
+                    panelWidgets();
                     layoutDropdown();
                 }
+                for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+            }else if(controlPage==ControlPage::network&&networkChanged){
+                SetDlgItemTextW(dropdown,detail+19,networkSettingsLabel());
             }
             InvalidateRect(dropdown,nullptr,FALSE);
         }
@@ -495,6 +532,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
                 if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
+            if(code==TB_THUMBTRACK&&(id==detail+31||id==detail+33))InvalidateRect(dropdown,nullptr,FALSE);
             return 0;
         }
         break;
@@ -611,6 +649,8 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
+        if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
+            weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
         if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
             POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
             RECT area{};
@@ -625,6 +665,11 @@ int App::run() {
         if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
             tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
+            if(panel==Panel::weather&&(msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd))&&
+                (msg.wParam==VK_LEFT||msg.wParam==VK_RIGHT)){
+                scrollWeatherHours(msg.wParam==VK_LEFT?-1:1);
+                continue;
+            }
             if(msg.wParam==VK_ESCAPE){
                 if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
                 else if(inTool)closeTool();
@@ -676,9 +721,16 @@ int App::run() {
                 if(!composing){openResult();continue;}
             }
         }
-        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))&&IsDialogMessageW(tool,&msg)){
-            if(toolType==Tool::settings)ensureSettingVisible(GetFocus());
-            continue;
+        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
+            const auto previousFocus=toolType==Tool::settings?GetFocus():nullptr;
+            if(IsDialogMessageW(tool,&msg)){
+                // Dialog processing also dispatches mouse messages. Only reveal newly focused controls.
+                if(toolType==Tool::settings){
+                    const auto focused=GetFocus();
+                    if(focused!=previousFocus)ensureSettingVisible(focused);
+                }
+                continue;
+            }
         }
         if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
         if(msg.hwnd!=dropdown&&IsChild(dropdown,msg.hwnd)&&IsDialogMessageW(dropdown,&msg))continue;

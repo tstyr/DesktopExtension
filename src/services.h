@@ -12,6 +12,7 @@ struct Config {
     int widgetCorner{1}, widgetOpacity{94}, uiScale{100}, corner{26}, spacing{10}, tint{}, surfaceOpacity{97};
     std::wstring face{L"Segoe UI"};
     bool showMetrics{true}, showMedia{true}, showNotifications{true}, reduceMotion{};
+    bool showAdditionalClocks{true};
     std::wstring game, keepPlaying, video, image, city;
     std::vector<std::wstring> pins, gallery, favorites;
     std::vector<int> modules{1, 2, 3, 9, 4, 5, 6, 7, 8};

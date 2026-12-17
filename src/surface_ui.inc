@@ -10,6 +10,9 @@ void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {
     EndBufferedPaint(buffer,TRUE);
 }
 constexpr int mediaSliderMax=1000;
+constexpr int controlRowLeft=20,controlRowRight=410;
+constexpr int controlVolumeTop=152,controlRowStep=51,controlRowHeight=44;
+constexpr int controlSliderLeft=151,controlSliderWidth=211;
 int mediaSliderValue(long long position,long long length) {
     return length>0?static_cast<int>(std::lround(mediaSliderMax*(static_cast<double>(position)/length))):0;
 }
@@ -18,6 +21,7 @@ RECT sliderTrack(RECT area,int pad,int line) {
     return {pad,middle-line/2,area.right-pad,middle+line/2+1};
 }
 RECT symbolAt(int x,int y,int s) {return {x,y,x+s,y+s};}
+Glyph networkGlyph(const RadioStatus& radio) {return radio.usesEthernet()?Glyph::ethernet:Glyph::wifi;}
 void surfaceText(HDC dc,std::wstring_view text,RECT area,HFONT font,COLORREF color) {
     ui::label(dc,text,area,font,color,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
 }
@@ -66,6 +70,23 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_CAPTURECHANGED&&app.dragActive){app.dragActive=false;app.dockMenuOpen=false;app.dragDock=-1;}
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
+    }
+    if(hwnd==app.barItems[4].button){
+        if(msg==WM_MOUSEMOVE&&!app.clockHoverTracking&&app.cfg.showAdditionalClocks&&
+            app.requestedPanel!=Panel::calendar&&app.panel!=Panel::calendar&&
+            !IsWindowVisible(app.clockTip.window)){
+            TRACKMOUSEEVENT event{sizeof(event),TME_HOVER|TME_LEAVE,hwnd,HOVER_DEFAULT};
+            app.clockHoverTracking=TrackMouseEvent(&event)!=FALSE;
+        }
+        if(msg==WM_MOUSEHOVER){
+            app.clockHoverTracking=false;
+            app.showClockTip();
+        }
+        if(msg==WM_MOUSELEAVE||msg==WM_NCDESTROY){
+            app.clockHoverTracking=false;
+            app.hideTip(app.clockTip);
+        }
+        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.hideTip(app.clockTip);
     }
     if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
@@ -172,16 +193,22 @@ void App::syncTip(Tooltip& tip) {
 }
 void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
     const int margin=p(9);
+    const int textWidth=std::max(ui::textWidth(tip.lines[0],smallFont),ui::textWidth(tip.lines[1],smallFont));
     const int w=std::min({maxWidth,width(screen.rcMonitor)-2*margin,
-        std::clamp(ui::textWidth(tip.text,smallFont)+p(24),p(56),p(290))});
-    if(tip.text.empty()||w<=0)return;
+        std::clamp(textWidth+p(24),p(56),p(290))});
+    if(tip.lines[0].empty()||w<=0)return;
     if(!tip.window){
         tip.window=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
         if(!tip.window)return;
     }
-    const int h=p(tooltipHeight);
+    const int h=p(tooltipHeight+(tip.lines[1].empty()?0:19));
     const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+margin,
         static_cast<int>(screen.rcMonitor.right)-w-margin);
+    RECT old{},next{x,y,x+w,y+h};
+    if(IsWindowVisible(tip.window)&&GetWindowRect(tip.window,&old)&&EqualRect(&old,&next)){
+        InvalidateRect(tip.window,nullptr,FALSE);
+        return;
+    }
     crop(tip.window,w,h,p(11));
     SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     syncTip(tip);
@@ -335,33 +362,35 @@ void App::drawPanelContent(HDC dc,RECT area) {
     };
     if(panel==Panel::control){
         if(controlPage==ControlPage::overview){
+            const auto brightness=GetDlgItem(dropdown,detail+33);
+            const int outputTop=controlVolumeTop+controlRowStep*(brightness?2:1);
             text(L"コントロール",20,45,290,30,heading,c.text);
-            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(196)}),p(12),c.card);
-            ui::card(dc,dropdownContent({p(18),p(203),p(412),p(247)}),p(12),c.card);
-            ui::card(dc,dropdownContent({p(18),p(254),p(412),p(335)}),p(12),c.card);
-            ui::fill(dc,dropdownContent({p(37),p(294),p(392),p(294)+1}),c.line);
-            text(L"音量",53,155,36,37,bold,c.text);
-            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(29),p(166),p(16))),c.quiet);
-            int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
-            text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",91,155,35,37,smallFont,c.quiet);
-            if(radio.brightness>=0){
-                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(217),p(16))),c.quiet);
-                text(L"明るさ",53,206,71,37,bold,c.text);
-            }
+            const auto levelRow=[&](int top,Glyph glyph,const wchar_t* label,HWND level){
+                ui::card(dc,dropdownContent({p(controlRowLeft),p(top),p(controlRowRight),p(top+controlRowHeight)}),p(12),c.card);
+                ui::icon(dc,glyph,dropdownContent(symbolAt(p(36),p(top+14),p(17))),c.quiet);
+                text(label,62,top,48,controlRowHeight,font,c.text);
+                const auto value=level&&IsWindowEnabled(level)?std::to_wstring(SendMessageW(level,TBM_GETPOS,0,0))+L"%":L"—";
+                text(value,113,top,36,controlRowHeight,smallFont,c.quiet);
+            };
+            levelRow(controlVolumeTop,Glyph::sound,L"音量",slider);
+            if(brightness)levelRow(controlVolumeTop+controlRowStep,Glyph::brightness,L"明るさ",brightness);
+            ui::card(dc,dropdownContent({p(controlRowLeft),p(outputTop),p(controlRowRight),p(outputTop+81)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(outputTop+40),p(392),p(outputTop+40)+1}),c.line);
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(343),p(16))),c.quiet);
-                text(radio.battery,48,338,190,28,smallFont,c.quiet);
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(outputTop+89),p(16))),c.quiet);
+                text(radio.battery,48,outputTop+84,190,28,smallFont,c.quiet);
             }
         }else{
             const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":
-                controlPage==ControlPage::network?L"Wi-Fi":L"Bluetooth";
+                controlPage==ControlPage::network?radio.networkName():L"Bluetooth";
             text(caption,69,51,322,31,heading,c.text);
             if(controlPage==ControlPage::mixer&&audio.empty())text(L"現在の出力にアプリ セッションはありません。",24,113,380,32,font,c.quiet);
             if(controlPage==ControlPage::network||controlPage==ControlPage::radio){
                 const bool network=controlPage==ControlPage::network;
                 ui::card(dc,dropdownContent({p(21),p(105),p(403),p(186)}),p(14),c.card,c.line);
-                ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,dropdownContent(symbolAt(p(42),p(128),p(28))),c.accent);
-                text(network?radio.wifi:radio.bluetooth,86,123,280,39,heading,c.text);
+                const auto glyph=network?networkGlyph(radio):Glyph::bluetooth;
+                ui::icon(dc,glyph,dropdownContent(symbolAt(p(42),p(128),p(28))),c.accent);
+                text(network?radio.networkStatus():radio.bluetooth,86,123,280,39,heading,c.text);
             }
         }
     }
@@ -406,14 +435,14 @@ void App::refreshSpectrum() {
     const auto button=barItems[2].button;
     RECT bounds{};
     if(GetClientRect(button,&bounds)){
-        bounds.left=bounds.right-p(26);
+        bounds.left=bounds.right-p(29);
         InvalidateRect(button,&bounds,FALSE);
     }
 }
 
 void App::drawSpectrum(HDC dc,RECT bounds) {
     const auto& c=palette();
-    const int middle=height(bounds)/2,start=bounds.right-p(24);
+    const int middle=height(bounds)/2,start=bounds.right-p(27);
     for(size_t i=0;i<spectrumLevels.size();++i){
         const int column=start+p(4*static_cast<int>(i));
         const int barHeight=p(3+static_cast<int>(spectrumLevels[i]));

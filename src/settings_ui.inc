@@ -119,6 +119,7 @@ void App::buildTool() {
     for(auto* pane:{&settingsBody,&settingsNav}){
         if(pane->window)DestroyWindow(pane->window);
         pane->window=nullptr;pane->sections.clear();pane->rules.clear();pane->dragOffset=-1;
+        pane->scrollHover=false;
     }
     settingsRows.clear();settingsLinks.clear();
     for(auto ctrl:toolChildren)if(IsWindow(ctrl))DestroyWindow(ctrl);
@@ -388,6 +389,7 @@ void App::settingsCommand(int id,int event) {
     case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;changed=true;break;
     case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
     case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
+    case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
     case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
     case 55:{
         auto at=galleryChoice;
@@ -412,6 +414,8 @@ void App::settingsCommand(int id,int event) {
     default:return;
     }
     if(changed){
+        if(!cfg.showAdditionalClocks)hideTip(clockTip);
+        if(panel==Panel::calendar)updateCalendarClocks();
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
@@ -453,7 +457,7 @@ void App::drawTool(HDC dc,RECT rect) {
         const bool grid=toolType==Tool::apps;
         const int fieldTop=p(grid?gridSearchTop:13);
         if(grid){
-            const auto title=gridFolders.empty()?L"アプリ一覧":gridFolders.back().name.c_str();
+            const auto title=gridFolders.empty()?L"アプリ一覧":gridFolders.back().item.name.c_str();
             surfaceText(dc,title,{p(gridFolders.empty()?gridInset:58),p(12),rect.right-p(64),p(52)},heading,c.text);
         }
         const auto fieldRight=rect.right-p(grid?gridInset:56);
@@ -481,9 +485,7 @@ void App::drawTool(HDC dc,RECT rect) {
     ui::fill(dc,{sidebar,p(1),sidebar+1,rect.bottom-p(1)},c.line);
     ui::icon(dc,Glyph::settings,symbolAt(p(17),p(19),p(22)),c.accent);
     surfaceText(dc,L"設定",{p(49),p(10),sidebar-p(13),p(48)},heading,c.text);
-    ui::card(dc,{p(12),p(settingsSearchTop),sidebar-p(11),p(settingsSearchBottom)},p(8),c.card,c.line);
-    const int searchIconY=(p(settingsSearchTop)+p(settingsSearchBottom)-p(15))/2;
-    ui::icon(dc,Glyph::search,symbolAt(p(20),searchIconY,p(15)),c.quiet);
+    drawSettingsEdit(dc,find,c);
     surfaceText(dc,pages[page],{sidebar+p(23),p(19),rect.right-p(51),p(59)},hero,c.text);
     const std::array<const wchar_t*,14> descriptions{
         L"設定を保存、復元、初期化します。",L"表面の素材と表示の密度を調整します。",L"カプセルに表示する情報を整理します。",

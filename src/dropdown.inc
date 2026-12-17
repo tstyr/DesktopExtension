@@ -40,11 +40,17 @@ void App::layoutDropdown() {
     switch(panel){
     case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
-    case Panel::control:size={430,controlPage==ControlPage::overview?371:340};break;
+    case Panel::control:
+        size={430,controlPage==ControlPage::overview?371-(GetDlgItem(dropdown,detail+33)?0:controlRowStep):340};
+        break;
     case Panel::monitor:size={422,278};break;
-    case Panel::calendar:size={316,298};break;
+    case Panel::calendar:{
+        const int count=additionalClockCount();
+        size={316,298+(count?12+count*25:0)};
+        break;
+    }
     case Panel::wallpaper:size={480,312};break;
-    case Panel::weather:size={502,forecast.current.empty()?132:409};break;
+    case Panel::weather:size={508,forecast.current.empty()?138:weatherPanelHeight};break;
     case Panel::fresh:size={328,94};break;
     default:return;
     }
@@ -63,8 +69,11 @@ void App::layoutDropdown() {
         syncSurface(dropdown);
     }
     if(panel==Panel::weather){
-        SetWindowPos(GetDlgItem(dropdown,detail+21),nullptr,p(14),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
-        SetWindowPos(GetDlgItem(dropdown,detail+20),nullptr,w-p(120),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        const int footerTop=h-p(weatherFooterOffset);
+        SetWindowPos(GetDlgItem(dropdown,detail+21),nullptr,p(weatherPanelInset),footerTop,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        SetWindowPos(GetDlgItem(dropdown,detail+20),nullptr,w-p(weatherPanelInset+106),footerTop,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
+        layoutWeatherHours({0,0,w,h});
+        describeWeather();
     }
     const int radius=p(cfg.corner);
     if(width(old)!=w||height(old)!=h||dropdownRadius!=radius){
@@ -168,7 +177,7 @@ void App::animateDropdown(long long now) {
         L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(dropdownMotion.updates)+
         L"; largest update interval="+std::to_wstring(dropdownMotion.maxInterval)+L" ms");
     if(!opening&&panel!=requestedPanel)changePanel(requestedPanel!=Panel::closed);
-    else if(std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
+    else if(!GetCapture()&&std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
         panelWidgets();layoutDropdown();
     }
 }
@@ -184,7 +193,7 @@ void App::changePanel(bool changingTab) {
     panel=requestedPanel;
     panelModule=panel==Panel::fresh?0:selectedModule;
     refreshRadioPanel=false;
-    if(panel==Panel::calendar)changeCalendarMonth(0);
+    if(panel==Panel::calendar){refreshAdditionalClocks();changeCalendarMonth(0);}
     else SetWindowTextW(dropdown,panel==Panel::monitor?L"DesktopExtension システム監視":L"DesktopExtension 詳細");
     if(panel==Panel::control){
         controlPage=requestedControlPage;
@@ -192,7 +201,11 @@ void App::changePanel(bool changingTab) {
         if(controlPage==ControlPage::mixer)audio=audioStreams();
         requestRadios();
     }
-    if(panel==Panel::weather&&weather){weather->update(cfg.city);forecast=weather->values();}
+    if(panel==Panel::weather){
+        weatherHourOffset=weatherWheelRemainder=0;
+        SetWindowTextW(dropdown,L"DesktopExtension 天気");
+        if(weather){weather->update(cfg.city);forecast=weather->values();}
+    }else if(weatherAccessibility)describeWeather();
     if(panel==Panel::notice&&services){services->markRead();snapshot.unread=0;InvalidateRect(barItems[5].button,nullptr,FALSE);}
     if(panel==Panel::media)SetTimer(bar,mediaTimer,230,nullptr);
     else KillTimer(bar,mediaTimer);
@@ -204,6 +217,7 @@ void App::changePanel(bool changingTab) {
 
 void App::setPanel(Panel next,int module,ControlPage detailPage) {
     if(full&&next!=Panel::closed)return;
+    if(next==Panel::calendar)hideTip(clockTip);
     if(next==Panel::control&&panel==next&&requestedPanel==next&&controlPage!=detailPage){
         controlPage=detailPage;
         audio.clear();

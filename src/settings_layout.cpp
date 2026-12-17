@@ -8,8 +8,10 @@ SettingsRowLayout measureSettingsRow(SettingsColumns kind, int count, bool group
     int width, int rowHeight, const SettingsRowMetrics& metrics) {
     int columns = std::max(1, count);
     if (kind == SettingsColumns::gallery) columns = width >= metrics.galleryThreeColumnWidth ? 3 : 2;
-    if (kind == SettingsColumns::equal)
-        columns = std::max(1, std::min(count, (width + metrics.gutter) / metrics.equalColumnWidth));
+    if (kind == SettingsColumns::equal) {
+        const int minimum = grouped ? metrics.equalColumnWidth : metrics.materialCardWidth;
+        columns = std::max(1, std::min(count, (width + metrics.gutter) / minimum));
+    }
     const int lines = count ? (count + columns - 1) / columns : 1;
     return {kind, width, rowHeight, columns, lines, grouped};
 }
@@ -19,8 +21,10 @@ SettingsCell settingsCell(const SettingsRowLayout& row, int index, bool isEdit,
     const int column = index % row.columns;
     const int line = index / row.columns;
     const bool grid = row.kind == SettingsColumns::equal || row.kind == SettingsColumns::gallery;
-    const bool cards = row.kind == SettingsColumns::gallery || (!row.grouped && row.kind == SettingsColumns::equal);
-    const int padding = cards ? metrics.cardPadding : metrics.rowPadding;
+    // Ungrouped equal rows are material cards, which span the full row width.
+    const bool materialCards = !row.grouped && row.kind == SettingsColumns::equal;
+    const int padding = materialCards ? 0 :
+        row.kind == SettingsColumns::gallery ? metrics.cardPadding : metrics.rowPadding;
     SettingsCell cell{padding, line * row.rowHeight + metrics.topInset,
         row.width - padding * 2, row.rowHeight - metrics.verticalPadding};
 

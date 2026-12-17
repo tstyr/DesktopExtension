@@ -1,8 +1,11 @@
 namespace {
 constexpr int settingsSidebar = 206;
 constexpr int settingsHeader = 97;
-constexpr int settingsScrollRail = 12;
-constexpr int settingsSearchTop = 50, settingsSearchBottom = 85;
+constexpr int settingsScrollRail = 14;
+constexpr int settingsFieldHeight = 35;
+constexpr int settingsFieldPadding = 10;
+constexpr int settingsSearchPadding = 28;
+constexpr wchar_t settingsSearchCue[] = L"設定を検索";
 }
 
 void App::buildSettings() {
@@ -18,8 +21,10 @@ void App::buildSettings() {
     settingsRows.clear();settingsLinks.clear();
     find=child(tool,L"EDIT",L"",setting+90,40,55,145,30,WS_TABSTOP|ES_AUTOHSCROLL);
     toolChildren.push_back(find);
-    SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"設定を検索"));
+    SendMessageW(find,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(settingsSearchCue));
+    // Zero margins keep typed text aligned with the custom-drawn cue.
     SendMessageW(find,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(0,0));
+    if(find)SetWindowSubclass(find,settingsSearchSkin,0,reinterpret_cast<DWORD_PTR>(this));
     for(size_t i=0;i<pages.size();++i)
         settingsLinks.push_back(button(settingsNav.window,pages[i],nav+static_cast<int>(i),0,0,1));
 
@@ -56,7 +61,7 @@ void App::buildSettings() {
         add(49,SettingsColumns::action,true,{label(name),control});
     };
     const auto edit=[&](const std::wstring& value,int id) {
-        return child(body,L"EDIT",value.c_str(),setting+id,0,0,1,1,WS_TABSTOP|ES_AUTOHSCROLL|WS_BORDER);
+        return child(body,L"EDIT",value.c_str(),setting+id,0,0,1,1,WS_TABSTOP|ES_AUTOHSCROLL);
     };
     const auto selected=[&](const wchar_t* name,int id,bool active) {
         auto control=action(name,id);
@@ -105,6 +110,8 @@ void App::buildSettings() {
     case 2:
         group(L"配置");
         toggle(L"画面上端の作業領域を確保",11,cfg.reserveTop);
+        group(L"時計");
+        toggle(L"Windows の追加時計を表示",63,cfg.showAdditionalClocks);
         group(L"モジュール順");
         toolList=child(body,L"LISTBOX",L"モジュール順",setting+92,0,0,1,1,
             WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
@@ -218,16 +225,20 @@ void App::layoutSettings() {
         if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),SWP_NOZORDER|SWP_NOACTIVATE);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
-    int searchHeight=p(19);
+    // Keep the native EDIT one line tall and draw its padded frame in the parent.
+    int lineHeight=p(20);
     if(const auto dc=GetDC(tool)){
         const auto previous=SelectObject(dc,font);
         TEXTMETRICW text{};
-        if(GetTextMetricsW(dc,&text))searchHeight=text.tmHeight;
+        if(GetTextMetricsW(dc,&text)&&text.tmHeight)lineHeight=text.tmHeight;
         SelectObject(dc,previous);
         ReleaseDC(tool,dc);
     }
-    const int searchMiddle=(p(settingsSearchTop)+p(settingsSearchBottom))/2;
-    move(find,p(40),searchMiddle-searchHeight/2,sidebar-p(58),searchHeight);
+    const auto moveEdit=[&](HWND control,int x,int top,int w,int leftPadding) {
+        move(control,x+leftPadding,top+(p(settingsFieldHeight)-lineHeight)/2,
+            w-leftPadding-p(settingsFieldPadding),lineHeight);
+    };
+    moveEdit(find,p(12),p(50),sidebar-p(11)-p(12),p(settingsSearchPadding));
     // Leave the window's native resize grips outside both clipped viewports.
     const int grip=p(7);
     move(settingsNav.window,grip,header,sidebar-grip,toolArea.bottom-header-p(15));
@@ -242,7 +253,8 @@ void App::layoutSettings() {
         move(settingsLinks[i],p(9)-grip,p(4)+static_cast<int>(i)*p(35)-navigation.scroll,sidebar-p(23),p(33));
 
     const int left=p(22), content=std::max(p(200),width(mainArea)-left*2-p(settingsScrollRail));
-    const ui::SettingsRowMetrics rowMetrics{p(102),p(420),p(8),p(5),p(9),p(4),p(8),p(102),p(210),p(57),p(29)};
+    const ui::SettingsRowMetrics rowMetrics{p(102),p(150),p(420),p(8),p(5),p(9),p(4),p(8),p(102),p(210),p(57),
+        p(settingsFieldHeight)};
     const auto layoutRow=[&](const SettingsRow& row) {
         return ui::measureSettingsRow(row.columns,static_cast<int>(row.controls.size()),
             row.grouped,content,p(row.height),rowMetrics);
@@ -265,9 +277,11 @@ void App::layoutSettings() {
         }
         inSection=row.grouped;
         for(size_t i=0;i<row.controls.size();++i) {
-            wchar_t kind[16]{};GetClassNameW(row.controls[i],kind,static_cast<int>(std::size(kind)));
-            const auto cell=ui::settingsCell(layout,static_cast<int>(i),std::wstring_view(kind)==L"Edit",rowMetrics);
-            move(row.controls[i],left+cell.x,y+cell.y,cell.width,cell.height);
+            const auto control=row.controls[i];
+            const bool framed=control==gameEdit||control==ruleEdit||control==cityEdit;
+            const auto cell=ui::settingsCell(layout,static_cast<int>(i),framed,rowMetrics);
+            if(framed)moveEdit(control,left+cell.x,y+cell.y,cell.width,p(settingsFieldPadding));
+            else move(control,left+cell.x,y+cell.y,cell.width,cell.height);
         }
         y+=totalHeight;
     }
@@ -276,13 +290,45 @@ void App::layoutSettings() {
     InvalidateRect(settingsNav.window,nullptr,FALSE);
 }
 
-RECT App::settingsThumb(const SettingsPane& pane) const {
+RECT App::settingsEditFrame(HWND edit) const {
+    RECT frame{};
+    GetWindowRect(edit,&frame);
+    MapWindowPoints(HWND_DESKTOP,GetParent(edit),reinterpret_cast<POINT*>(&frame),2);
+    frame.left-=p(edit==find?settingsSearchPadding:settingsFieldPadding);
+    frame.right+=p(settingsFieldPadding);
+    frame.top-=(p(settingsFieldHeight)-height(frame))/2;
+    frame.bottom=frame.top+p(settingsFieldHeight);
+    return frame;
+}
+
+void App::drawSettingsEdit(HDC dc,HWND edit,const ui::Theme& c) const {
+    if(!edit)return;
+    const auto frame=settingsEditFrame(edit);
+    ui::card(dc,frame,p(8),c.base,GetFocus()==edit?c.focus:c.line);
+    if(edit==find)
+        ui::icon(dc,Glyph::search,symbolAt(frame.left+p(8),frame.top+(height(frame)-p(15))/2,p(15)),c.quiet);
+}
+
+bool App::focusSettingsEditAt(HWND parent,POINT point) const {
+    for(auto edit:{find,gameEdit,ruleEdit,cityEdit}){
+        if(!edit||GetParent(edit)!=parent)continue;
+        const auto frame=settingsEditFrame(edit);
+        if(PtInRect(&frame,point)){SetFocus(edit);return true;}
+    }
+    return false;
+}
+
+RECT App::settingsScrollTrack(const SettingsPane& pane) const {
     RECT area{};GetClientRect(pane.window,&area);
     if(pane.extent<=height(area)||height(area)<p(55))return {};
-    const int usable=height(area)-p(14);
-    const int h=std::max(p(24),MulDiv(usable,height(area),pane.extent));
-    const int y=p(7)+MulDiv(pane.scroll,usable-h,pane.extent-height(area));
-    return {area.right-p(9),y,area.right-p(5),y+h};
+    return {area.right-p(settingsScrollRail),p(7),area.right,area.bottom-p(7)};
+}
+
+RECT App::settingsThumb(const SettingsPane& pane,RECT track) const {
+    const int viewport=height(track)+2*p(7);
+    const int h=std::max(p(24),MulDiv(height(track),viewport,pane.extent));
+    const int y=track.top+MulDiv(pane.scroll,height(track)-h,pane.extent-viewport);
+    return {track.left,y,track.right,y+h};
 }
 
 void App::scrollSettings(SettingsPane& pane,int scroll) {
@@ -313,20 +359,32 @@ LRESULT App::settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM
         PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
         RECT client{};GetClientRect(window,&client);
         bufferedPaint(dc,ps.rcPaint,[&](HDC output){
-            ui::fill(output,client,window==settingsNav.window?c.sidebar:c.base);
+            const auto background=window==settingsNav.window?c.sidebar:c.base;
+            ui::fill(output,client,background);
             for(const auto& section:pane.sections)if(RectVisible(output,&section))ui::card(output,section,p(11),c.card);
             for(const auto& line:pane.rules)if(RectVisible(output,&line))ui::fill(output,line,c.line);
-            const auto thumb=settingsThumb(pane);
-            if(RectVisible(output,&thumb))ui::card(output,thumb,p(2),c.track);
+            if(window==settingsBody.window)
+                for(auto edit:{gameEdit,ruleEdit,cityEdit})drawSettingsEdit(output,edit,c);
+            auto track=settingsScrollTrack(pane);
+            if(!IsRectEmpty(&track)){
+                InflateRect(&track,-p(4),0);
+                const auto thumb=settingsThumb(pane,track);
+                const bool dragging=pane.dragOffset>=0;
+                ui::card(output,track,width(track)/2,ui::mix(background,c.line,.75));
+                ui::card(output,thumb,width(thumb)/2,dragging?c.accent:
+                    ui::mix(background,c.quiet,pane.scrollHover?.82:.62));
+            }
         });
         EndPaint(window,&ps);
         return 0;
     }
     if(message==WM_COMMAND||message==WM_NOTIFY||message==WM_HSCROLL||message==WM_DRAWITEM||message==WM_MEASUREITEM) {
-        if(message==WM_COMMAND&&HIWORD(w)==BN_SETFOCUS)ensureSettingVisible(reinterpret_cast<HWND>(l));
+        if(message==WM_COMMAND&&(HIWORD(w)==BN_SETFOCUS||HIWORD(w)==EN_SETFOCUS))
+            ensureSettingVisible(reinterpret_cast<HWND>(l));
         return SendMessageW(tool,message,w,l);
     }
-    if(message==WM_CTLCOLORSTATIC||message==WM_CTLCOLOREDIT||message==WM_CTLCOLORLISTBOX||
+    if(message==WM_CTLCOLOREDIT)return SendMessageW(tool,message,w,l);
+    if(message==WM_CTLCOLORSTATIC||message==WM_CTLCOLORLISTBOX||
         message==WM_CTLCOLORBTN) {
         SetTextColor(reinterpret_cast<HDC>(w),c.text);SetBkColor(reinterpret_cast<HDC>(w),c.card);
         return reinterpret_cast<LRESULT>(cardBrush);
@@ -335,24 +393,39 @@ LRESULT App::settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM
         scrollSettings(pane,pane.scroll-MulDiv(GET_WHEEL_DELTA_WPARAM(w),p(78),WHEEL_DELTA));
         return 0;
     }
+    const POINT cursor{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
     if(message==WM_LBUTTONDOWN){
-        auto thumb=settingsThumb(pane);
-        RECT area{};GetClientRect(window,&area);
-        if(!IsRectEmpty(&thumb)&&GET_X_LPARAM(l)>=thumb.left-p(4)){
-            const auto y=GET_Y_LPARAM(l);
-            pane.dragOffset=y>=thumb.top&&y<=thumb.bottom?y-thumb.top:height(thumb)/2;
+        const auto track=settingsScrollTrack(pane);
+        if(PtInRect(&track,cursor)){
+            const auto thumb=settingsThumb(pane,track);
+            pane.dragOffset=PtInRect(&thumb,cursor)?cursor.y-thumb.top:height(thumb)/2;
             SetCapture(window);
+            InvalidateRect(window,&track,FALSE);
             return settingsPaneMessage(pane,WM_MOUSEMOVE,MK_LBUTTON,l);
         }
+        if(focusSettingsEditAt(window,cursor))return 0;
     }
-    if(message==WM_MOUSEMOVE&&pane.dragOffset>=0&&GetCapture()==window){
-        RECT area{};GetClientRect(window,&area);
-        const int travel=std::max(1,height(area)-p(14)-height(settingsThumb(pane)));
-        scrollSettings(pane,MulDiv(GET_Y_LPARAM(l)-pane.dragOffset-p(7),pane.extent-height(area),travel));
-        return 0;
+    if(message==WM_MOUSEMOVE||message==WM_MOUSELEAVE||message==WM_CAPTURECHANGED){
+        const auto track=settingsScrollTrack(pane);
+        const bool hover=message==WM_MOUSEMOVE&&PtInRect(&track,cursor);
+        if(hover!=pane.scrollHover||message==WM_CAPTURECHANGED){
+            pane.scrollHover=hover;
+            InvalidateRect(window,&track,FALSE);
+            if(hover){
+                TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,window,0};
+                TrackMouseEvent(&tracking);
+            }
+        }
+        if(message==WM_CAPTURECHANGED)pane.dragOffset=-1;
+        if(message==WM_MOUSEMOVE&&pane.dragOffset>=0&&!IsRectEmpty(&track)){
+            const auto thumb=settingsThumb(pane,track);
+            const int travel=height(track)-height(thumb);
+            const int range=pane.extent-height(track)-2*p(7);
+            scrollSettings(pane,MulDiv(cursor.y-pane.dragOffset-track.top,range,std::max(1,travel)));
+            return 0;
+        }
     }
     if(message==WM_LBUTTONUP&&GetCapture()==window){ReleaseCapture();return 0;}
-    if(message==WM_CAPTURECHANGED)pane.dragOffset=-1;
     return DefWindowProcW(window,message,w,l);
 }
 
@@ -394,5 +467,26 @@ LRESULT CALLBACK App::settingLabelSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT
         return result;
     }
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingLabelSkin,key);
+    return DefSubclassProc(hwnd,msg,w,l);
+}
+
+LRESULT CALLBACK App::settingsSearchSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
+    if((msg==WM_PAINT||msg==WM_PRINTCLIENT)&&GetFocus()!=hwnd&&GetWindowTextLengthW(hwnd)==0){
+        const auto& app=*reinterpret_cast<App*>(context);
+        const auto c=app.palette();
+        PAINTSTRUCT ps{};
+        const auto dc=msg==WM_PAINT?BeginPaint(hwnd,&ps):reinterpret_cast<HDC>(w);
+        RECT area{};
+        GetClientRect(hwnd,&area);
+        const auto paint=[&](HDC output){
+            ui::fill(output,area,c.base);
+            surfaceText(output,settingsSearchCue,area,app.font,c.quiet);
+        };
+        // WM_PRINTCLIENT has no paint rectangle, so it draws straight into the given DC.
+        if(msg==WM_PAINT){bufferedPaint(dc,ps.rcPaint,paint);EndPaint(hwnd,&ps);}
+        else paint(dc);
+        return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingsSearchSkin,key);
     return DefSubclassProc(hwnd,msg,w,l);
 }

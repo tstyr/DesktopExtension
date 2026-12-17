@@ -246,7 +246,7 @@ void App::showDockPreview() {
         if(previewImage)SetWindowLongPtrW(previewImage,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(preview));
     }
     previewSource=source;
-    dockTip.text=windowText(dockChildren[dockHover]);
+    dockTip.lines[0]=windowText(dockChildren[dockHover]);
     const int availableWidth=width(screen.rcMonitor)-2*p(9);
     const int inset=p(5),outerRadius=p(11),innerRadius=std::max(0,outerRadius-inset);
     const int w=std::min(p(244),availableWidth),imageHeight=p(116),h=imageHeight+2*inset;
@@ -394,7 +394,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
     const bool controlRow=onDropdown&&panel==Panel::control&&controlPage==ControlPage::overview&&
-        (id==detail+8||id==detail+9||id==detail+12||id==detail+17);
+        (id==detail+8||id==detail+9||id==detail+17);
     const bool sample=onSettingsBody&&page==1&&(id==setting+6||id==setting+7);
     const auto background=controlRow||onSettingsBody&&!sample?c.card:
         (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
@@ -405,6 +405,15 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     };
     RECT cardBox=r;
     InflateRect(&cardBox,-p(2),-p(2));
+    if(onDropdown&&panel==Panel::weather){
+        if(isHover||pressed||focused)
+            ui::card(dc,cardBox,p(9),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        const bool arrow=id==detail+weatherEarlier||id==detail+weatherLater;
+        const auto text=arrow?(id==detail+weatherEarlier?L"‹":L"›"):caption.c_str();
+        ui::label(dc,text,r,arrow?heading:smallFont,disabled?ui::mix(c.quiet,c.base,.55):c.text,
+            DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+        return;
+    }
     if(onDock){
         const auto at=id-dockId;
         const auto scale=at>=0&&static_cast<size_t>(at)<magnification.size()?magnification[at]:0.0;
@@ -437,16 +446,19 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed?c.hover:CLR_INVALID,
                 open?c.accent:focused?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
-        if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
-            if(id==3&&art)drawArtwork(dc,symbolAt(p(5),top+p(5),p(22)));
-            else ui::icon(dc,glyph,symbolAt(p(7),top+p(8),p(17)),c.accent);
+        if(id==3&&!snapshot.media.title.empty()){
+            const int size=p(art?20:17);
+            const int left=p(7)+(p(20)-size)/2;
+            const auto picture=symbolAt(left,(height(r)-size)/2,size);
+            if(art)drawArtwork(dc,picture);
+            else ui::icon(dc,glyph,picture,c.accent);
+            surfaceText(dc,caption,{p(mediaTitleLeftInset),0,r.right-p(mediaTitleRightInset),r.bottom},font,tint);
+            drawSpectrum(dc,r);
+        }else if(id==4||id==5||id==9){
+            ui::icon(dc,glyph,symbolAt(p(7),top+p(8),p(17)),c.accent);
             if(id==4){
                 surfaceText(dc,L"CPU "+pct(metrics.cpu),{p(31),top+p(1),r.right-p(4),top+p(17)},smallFont,tint);
                 surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),top+p(17),r.right-p(4),top+p(33)},smallFont,c.quiet);
-            }else if(id==3){
-                ui::fill(dc,{0,top+p(9),1,r.bottom-top-p(9)},c.line);
-                surfaceText(dc,caption,{p(33),0,r.right-p(29),r.bottom},font,tint);
-                drawSpectrum(dc,r);
             }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},id==5?mono:font,tint);
         }else {
             centered(glyph,p(18),id==1?c.accent:tint);
@@ -454,7 +466,9 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
                 std::wstring count=snapshot.unread>9?L"9+":std::to_wstring(snapshot.unread);
                 const RECT badge{r.right-p(19),top+p(2),r.right-p(3),top+p(16)};
                 ui::card(dc,badge,p(7),c.accent);
-                ui::label(dc,count,badge,smallFont,c.base,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
+                RECT number=badge;
+                OffsetRect(&number,0,-p(1));
+                ui::label(dc,count,number,smallFont,c.base,DT_SINGLELINE|DT_VCENTER|DT_CENTER);
             }
         }
         return;
@@ -479,9 +493,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     if(sample){
         const bool chosen=GetPropW(item.hwndItem,L"DesktopExtension.SettingSelected")!=nullptr;
         const bool frost=id==setting+7;
-        ui::card(dc,cardBox,p(12),isHover?c.hover:c.card,chosen||focused?c.focus:c.line);
-        const int top=p(9),bottom=r.bottom-p(30),middle=width(r)/2;
-        ui::card(dc,{p(12),top,r.right-p(12),bottom},p(7),frost?c.raised:ui::mix(c.raised,c.accent,.18));
+        const int inset=p(8),outerRadius=p(ui::cardRadius);
+        ui::card(dc,r,outerRadius,pressed?c.raised:isHover?c.hover:c.card,focused?c.focus:chosen?c.accent:c.line);
+        const int top=r.top+inset,bottom=r.bottom-inset-p(22),middle=(r.left+r.right)/2;
+        ui::card(dc,{r.left+inset,top,r.right-inset,bottom},outerRadius-inset,
+            frost?c.raised:ui::mix(c.raised,c.accent,.18));
         const auto chipColor=frost?ui::mix(c.base,c.raised,.48):ui::mix(c.base,c.card,.48);
         ui::card(dc,{middle-p(31),top+p(6),middle+p(31),top+p(17)},p(6),chipColor,ui::mix(c.line,c.text,frost?.11:.32));
         ui::icon(dc,Glyph::search,symbolAt(middle-p(24),top+p(8),p(7)),c.quiet);
@@ -491,8 +507,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             const int x=middle+p(-23+13*i),y=bottom-p(14);
             ui::card(dc,symbolAt(x,y,p(7)),p(2),i==1?c.accent:ui::mix(c.raised,c.text,.30));
         }
-        if(chosen)ui::icon(dc,Glyph::check,symbolAt(r.right-p(27),bottom+p(5),p(13)),c.accent);
-        surfaceText(dc,caption,{p(12),bottom+1,r.right-p(29),r.bottom-p(2)},font,tint);
+        const RECT label{r.left+inset,bottom+p(4),r.right-inset,r.bottom-inset};
+        const int check=p(13);
+        if(chosen)ui::icon(dc,Glyph::check,
+            symbolAt(label.right-check,label.top+(height(label)-check)/2,check),c.accent);
+        surfaceText(dc,caption,{label.left,label.top,label.right-check-p(4),label.bottom},font,tint);
         return;
     }
     if(onSettingsBody&&GetPropW(item.hwndItem,L"DesktopExtension.SettingToggle")){
@@ -546,11 +565,12 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
             const bool network=choice==10;
-            const auto detailText=network?radio.wifi:radio.bluetooth;
+            const auto& detailText=network?radio.networkStatus():radio.bluetooth;
             const bool active=detailText==L"接続済み"||detailText==L"オン";
             ui::card(dc,cardBox,p(12),isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
             ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.raised,c.accent,.25):c.raised);
-            ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
+            const auto glyph=network?networkGlyph(radio):Glyph::bluetooth;
+            ui::icon(dc,glyph,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
             surfaceText(dc,caption,{p(62),p(9),r.right-p(12),p(33)},bold,tint);
             surfaceText(dc,detailText,{p(62),p(34),r.right-p(12),p(55)},smallFont,c.quiet);
             return;
@@ -570,12 +590,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             ui::card(dc,cardBox,p(10),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
             centered(Glyph::back,p(19),tint);return;
         }
-        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==12||choice==17)){
+        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==17)){
             if(pressed||focused)ui::card(dc,cardBox,p(7),pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
-            ui::icon(dc,choice==9?Glyph::sound:choice==12?Glyph::brightness:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
-            surfaceText(dc,caption,{p(38),0,r.right-p(155),r.bottom},font,tint);
-            if(choice==12)surfaceText(dc,L"Windows の画面設定",{r.right-p(147),0,r.right-p(25),r.bottom},smallFont,c.quiet);
-            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(10),p(15)),c.quiet);return;
+            ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
+            surfaceText(dc,caption,{p(38),0,r.right-p(34),r.bottom},font,tint);
+            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(26),p(10),p(15)),c.quiet);return;
         }
     }
     ui::card(dc,cardBox,p(10),isHover||pressed||selected?c.hover:c.card,focused?c.focus:c.line);

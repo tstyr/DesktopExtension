@@ -30,6 +30,8 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <initguid.h>
+#include <oleacc.h>
 
 namespace dx {
 namespace {
@@ -55,12 +57,18 @@ constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
 constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
 constexpr int tooltipHeight=29;
+constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
 constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
 constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
+constexpr int weatherPanelInset=18,weatherPanelHeight=463,weatherFooterOffset=36;
+constexpr int weatherEarlier=28,weatherLater=29;
+
+#include "weather_art.inc"
+#include "weather_chart.inc"
 enum class Tool { settings, search, apps };
 const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
@@ -70,9 +78,7 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
     Glyph::bell,Glyph::controls,Glyph::wallpaper,Glyph::cloud};
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
-enum class ControlPage {overview,output,mixer,network,radio};
-constexpr int controlTrackLeft=126,controlTrackWidth=236;
-struct AsyncSurface {
+enum class ControlPage {overview,output,mixer,network,radio};struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};
     RadioStatus radio;
@@ -102,9 +108,9 @@ void rounded(HDC dc,RECT r,int radius,COLORREF c,bool outline=false) {
     DeleteObject(brush); DeleteObject(pen);
 }
 void crop(HWND window,int w,int h,int radius) { ui::clipSurface(window,w,h,radius); }
-std::wstring clockText() {
+std::wstring clockText(const SYSTEMTIME* local=nullptr) {
     wchar_t time[64]{};
-    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,0,nullptr,L"HH':'mm",time,64);
+    GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT,0,local,L"HH':'mm",time,64);
     return time;
 }
 std::wstring pct(int value) { return value<0?L"—":std::to_wstring(value)+L"%"; }
@@ -141,8 +147,13 @@ struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
 struct Tooltip {
     HWND window{};
     ui::GlassSurface surface;
-    std::wstring text;
+    std::array<std::wstring,2> lines;
     bool glass{};
+};
+struct AdditionalClock {
+    std::wstring zoneId,name,time;
+    DYNAMIC_TIME_ZONE_INFORMATION zone{};
+    bool valid{};
 };
 struct BarItem { HWND button{}; int pos{},size{}; };
 using ui::SettingsColumns;
@@ -155,6 +166,7 @@ struct SettingsRow {
 struct SettingsPane {
     HWND window{};
     int scroll{}, extent{}, dragOffset{-1};
+    bool scrollHover{};
     std::vector<RECT> sections, rules;
 };
 struct DropdownPose {double opacity{},offset{};};
@@ -175,7 +187,14 @@ private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
-    Tooltip dockTip;
+    Tooltip dockTip,clockTip;
+    bool clockHoverTracking{};
+    std::array<AdditionalClock,2> additionalClocks;
+    bool refreshAdditionalClocks();
+    int additionalClockCount() const;
+    void updateCalendarClocks();
+    void showClockTip();
+    void layoutClockTip();
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
@@ -228,6 +247,11 @@ private:
     void refreshGalleryIcons();
     WidgetHost widgets;
     Forecast forecast;
+    HFONT weatherTemperatureFont{};
+    int weatherHourOffset{},weatherWheelRemainder{};
+    std::unique_ptr<WeatherArt> weatherArt;
+    std::unique_ptr<WeatherChart> weatherChart;
+    ComPtr<IAccPropServices> weatherAccessibility;
     Index index;
     std::jthread indexWorker;
     ServiceSnapshot snapshot;
@@ -254,9 +278,14 @@ private:
     void layoutSettings();
     void scrollSettings(SettingsPane& pane,int scroll);
     void ensureSettingVisible(HWND child);
-    RECT settingsThumb(const SettingsPane& pane) const;
+    RECT settingsScrollTrack(const SettingsPane& pane) const;
+    RECT settingsThumb(const SettingsPane& pane,RECT track) const;
+    RECT settingsEditFrame(HWND edit) const;
+    void drawSettingsEdit(HDC dc,HWND edit,const ui::Theme& theme) const;
+    bool focusSettingsEditAt(HWND parent,POINT point) const;
     LRESULT settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM l);
     static LRESULT CALLBACK settingLabelSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
+    static LRESULT CALLBACK settingsSearchSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
     std::vector<DockItem> dockItems;
     std::vector<AppItem> results;
     std::vector<unsigned> noticeIds;
@@ -287,10 +316,17 @@ private:
     std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
     int gridWheelRemainder{};
+    struct GridFolder {
+        AppItem item;
+        int parentPage{};
+        std::wstring parentQuery;
+    };
     std::vector<HWND> gridButtons;
-    std::vector<AppItem> gridMatches, gridFolders;
+    std::vector<AppItem> gridMatches;
+    std::vector<GridFolder> gridFolders;
     void filterGrid();
     void showGridPage(int offset=0);
+    void showGridLocation(int targetPage,std::wstring query);
     void openGridItem(size_t at);
     void leaveGridFolder();
     void drawGridItem(const DRAWITEMSTRUCT& item);
@@ -369,8 +405,18 @@ private:
     void drawList(const DRAWITEMSTRUCT& item,HWND parent);
     void requestFiles(const std::wstring& input);
     void requestRadios();
+    const wchar_t* networkSettingsLabel() const {
+        return radio.usesEthernet()?L"Windows イーサネット設定を開く":L"Windows Wi-Fi 設定を開く";
+    }
     void drawPanelContent(HDC dc,RECT area);
     void drawWeather(HDC dc,RECT area);
+    int weatherY(int position,int panelHeight) const;
+    RECT weatherHours(RECT area) const;
+    int weatherHourCount(RECT area) const;
+    void layoutWeatherHours(RECT area);
+    void scrollWeatherHours(int step);
+    bool weatherWheel(UINT message,WPARAM value,LPARAM position);
+    void describeWeather();
     void animateTool();
     void closeTool();
     void animateDock();
@@ -466,7 +512,7 @@ void App::syncSurface(HWND target) {
             log(L"Capsule backing unavailable; clipped opaque fallback");
         }
     }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
-        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),ui::SurfaceInput::behindContent,dropdownAlpha())){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,panel==Panel::weather?.90f:1.f),ui::SurfaceInput::behindContent,dropdownAlpha())){
             dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
             RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         }
@@ -515,6 +561,7 @@ void App::material() {
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
     syncTip(dockTip);
+    syncTip(clockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
@@ -531,9 +578,10 @@ void App::display() {
     auto found=GetDpiForWindow(bar); dpi=found?found:96;
     auto make=[&](int size,int weight) {return CreateFontW(-p(size),0,0,0,weight,FALSE,FALSE,FALSE,
         DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,cfg.face.empty()?L"Segoe UI":cfg.face.c_str());};
-    auto oldFonts=std::array{font,bold,smallFont,heading,hero,mono};
+    auto oldFonts=std::array{font,bold,smallFont,heading,hero,mono,weatherTemperatureFont};
     font=make(14,FW_NORMAL);bold=make(14,FW_SEMIBOLD);smallFont=make(12,FW_NORMAL);
     heading=make(20,FW_SEMIBOLD);hero=make(29,FW_SEMIBOLD);
+    weatherTemperatureFont=make(40,FW_SEMIBOLD);
     mono=CreateFontW(-p(13),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Cascadia Mono");
     measuredMediaWidth=0;
@@ -611,7 +659,9 @@ void App::measureBar() {
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
-        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+62,79,207);
+        const int titleWidth=MulDiv(ui::textWidth(media.title,font),96,std::max(1,p(96)));
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:
+            std::clamp(titleWidth+mediaTitleLeftInset+mediaTitleRightInset+2,79,207);
     }
     const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
@@ -680,6 +730,7 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
             SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
     }
     alignDropdown();
+    if(clockTip.window&&IsWindowVisible(clockTip.window))layoutClockTip();
     updateSpectrumActivity();
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
@@ -795,7 +846,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();hideTip(clockTip);setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();

@@ -58,13 +58,17 @@ void App::panelWidgets() {
         if(home){
             float volume{};bool mute{};
             const bool audioAvailable=SUCCEEDED(defaultVolume(volume,mute));
-            add(L"Wi-Fi",10,18,82,192,61);add(L"Bluetooth",11,220,82,192,61);
-            auto level=range(31,L"システム音量",controlTrackLeft,157,controlTrackWidth,100,static_cast<int>(volume*100));
+            add(radio.networkName(),10,18,82,192,61);add(L"Bluetooth",11,220,82,192,61);
+            auto level=range(31,L"システム音量",controlSliderLeft,controlVolumeTop+6,controlSliderWidth,100,static_cast<int>(volume*100));
             EnableWindow(level,audioAvailable);
-            EnableWindow(add(mute?L"消音解除":L"ミュート",8,366,155,38,38),audioAvailable);
-            if(radio.brightness>=0)range(33,L"ディスプレイの明るさ",controlTrackLeft,208,controlTrackWidth,100,radio.brightness);
-            else add(L"明るさ",12,24,206,382,38);
-            add(L"オーディオ出力",9,24,257,382,36);add(L"アプリ別音量",17,24,295,382,36);
+            EnableWindow(add(mute?L"消音解除":L"ミュート",8,369,controlVolumeTop+4,36,36),audioAvailable);
+            int outputTop=controlVolumeTop+controlRowStep;
+            if(radio.brightness>=0){
+                range(33,L"ディスプレイの明るさ",controlSliderLeft,outputTop+6,controlSliderWidth,100,radio.brightness);
+                outputTop+=controlRowStep;
+            }
+            add(L"オーディオ出力",9,24,outputTop+3,382,36);
+            add(L"アプリ別音量",17,24,outputTop+41,382,36);
             add(L"設定",13,375,45,34,31);
         }else if(controlPage==ControlPage::output){
             selection(42,20,100,387,171,L"出力デバイス");
@@ -85,11 +89,12 @@ void App::panelWidgets() {
                 add(L"消音",26,316,249,88,31);
             }
             add(L"Windows 音量ミキサー",27,21,298,192);
-        }else add(controlPage==ControlPage::network?L"Windows Wi-Fi 設定を開く":L"Windows Bluetooth 設定を開く",19,21,221,243);
+        }else add(controlPage==ControlPage::network?networkSettingsLabel():L"Windows Bluetooth 設定を開く",19,21,221,243);
         break;
     }
     case Panel::weather:
-        add(L"Open-Meteo",21,14,0,102,28);add(L"天気の設定",20,122,0,106,28);break;
+        add(L"前の時間帯",weatherEarlier,0,0,28,25);add(L"次の時間帯",weatherLater,0,0,28,25);
+        add(L"Open-Meteo",21,0,0,89,26);add(L"天気の設定",20,0,0,106,26);break;
     case Panel::calendar:
         add(L"前の月",calendarPrevious,225,14,34,30);
         add(L"次の月",calendarNext,263,14,34,30);
@@ -157,6 +162,10 @@ void App::updateMediaProgress(bool timelineChanged) {
     }
 }
 void App::panelCommand(int id,int event) {
+    if(panel==Panel::weather&&(id==weatherEarlier||id==weatherLater)){
+        scrollWeatherHours(id==weatherEarlier?-1:1);
+        return;
+    }
     if(panel==Panel::calendar){
         if(id==calendarPrevious)changeCalendarMonth(-1);
         if(id==calendarNext)changeCalendarMonth(1);
@@ -191,12 +200,11 @@ void App::panelCommand(int id,int event) {
         if(controlPage==ControlPage::mixer)audio=audioStreams();
         panelWidgets();layoutDropdown();
     }
-    if(id==12)launchTarget(L"ms-settings:display");
     if(id==13)showTool(Tool::settings);
     if(id==14)applyWallpaper(selectFile(dropdown,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
     if(id==15){page=4;showTool(Tool::settings);}
     if(id==16){cfg.video.clear();startVideo({});dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
-    if(id==19)launchTarget(controlPage==ControlPage::network?L"ms-settings:network-wifi":controlPage==ControlPage::radio?
+    if(id==19)launchTarget(controlPage==ControlPage::network?(radio.usesEthernet()?L"ms-settings:network-ethernet":L"ms-settings:network-wifi"):controlPage==ControlPage::radio?
         L"ms-settings:bluetooth":L"ms-settings:sound");
     if(id==20){page=8;showTool(Tool::settings);}
     if(id==21)launchTarget(L"https://open-meteo.com/");
