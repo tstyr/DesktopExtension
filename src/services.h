@@ -19,6 +19,8 @@ struct Config {
     std::vector<std::wstring> pins{defaultPins()}, gallery, favorites;
     std::vector<int> modules{1, 2, 3, 9, 4, 5, 6, 7, 8};
     static Config load(bool safe);
+    // Reads settings.json or its backup from directory; load() logs the reported problem.
+    static Config loadFrom(const fs::path& directory, std::wstring_view* problem = nullptr);
     bool save() const;
     bool exportTo(const fs::path& path) const;
     // userFile: a file picked by the user must contain at least one settings key.

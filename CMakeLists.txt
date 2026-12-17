@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 4.2)
 project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 add_executable(DesktopExtension WIN32
-  src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp
+  src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp
+  src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
   src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/config_effects.cpp
   src/app.rc src/app.manifest)
@@ -25,6 +26,16 @@ if(BUILD_TESTING)
   add_test(NAME settings-layout COMMAND SettingsLayoutScenario)
   set_tests_properties(settings-layout PROPERTIES TIMEOUT 30)
 
+  add_executable(LifetimeScenario WIN32 tests/LifetimeScenario.cpp)
+  target_compile_features(LifetimeScenario PRIVATE cxx_std_20)
+  target_compile_definitions(LifetimeScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(LifetimeScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET LifetimeScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(LifetimeScenario PRIVATE user32 shell32)
+  add_test(NAME startup-release COMMAND LifetimeScenario release)
+  add_test(NAME exit-wait COMMAND LifetimeScenario exit)
+  set_tests_properties(startup-release exit-wait PROPERTIES TIMEOUT 30)
+
   add_executable(WindowScenario WIN32 tests/WindowScenario.cpp src/glass.cpp)
   target_compile_features(WindowScenario PRIVATE cxx_std_20)
   target_compile_definitions(WindowScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -40,6 +51,23 @@ if(BUILD_TESTING)
   add_test(NAME capsule-motion COMMAND CapsuleMotionScenario)
   set_tests_properties(capsule-motion PROPERTIES TIMEOUT 30)
 
+  add_executable(RecoveryJournalScenario tests/RecoveryJournalScenario.cpp src/recovery_journal.cpp)
+  target_compile_features(RecoveryJournalScenario PRIVATE cxx_std_20)
+  target_compile_definitions(RecoveryJournalScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(RecoveryJournalScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET RecoveryJournalScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_test(NAME recovery-journal COMMAND RecoveryJournalScenario "${CMAKE_CURRENT_BINARY_DIR}/Testing/RecoveryJournal/$<CONFIG>")
+  set_tests_properties(recovery-journal PROPERTIES TIMEOUT 30)
+
+  add_executable(GuardScenario tests/GuardScenario.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp)
+  target_compile_features(GuardScenario PRIVATE cxx_std_20)
+  target_compile_definitions(GuardScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(GuardScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET GuardScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(GuardScenario PRIVATE user32 shell32 ole32 uuid)
+  add_test(NAME recovery-guard-restart COMMAND GuardScenario --restart)
+  set_tests_properties(recovery-guard-restart PROPERTIES TIMEOUT 30)
+
   add_executable(DataScenario tests/DataScenario.cpp src/system_data.cpp)
   target_compile_features(DataScenario PRIVATE cxx_std_20)
   target_compile_definitions(DataScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -47,8 +75,8 @@ if(BUILD_TESTING)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
-  add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp src/recovery.cpp
-    src/config_effects.cpp)
+  add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp
+    src/recovery.cpp src/recovery_journal.cpp src/config_effects.cpp)
   target_compile_features(ConfigScenario PRIVATE cxx_std_20)
   target_compile_definitions(ConfigScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ConfigScenario PRIVATE /W4 /utf-8 /EHsc)

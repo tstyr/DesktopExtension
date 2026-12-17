@@ -158,19 +158,34 @@ bool Config::importFrom(const fs::path& path, Config& config, bool userFile) {
     } catch (...) { return false; }
 }
 Config Config::load(bool safe) {
-    Config config;
     if (safe || dataPath().empty()) {
+        Config config;
         config.hideTaskbar = false; config.reserveTop = false; config.glass = false;
         return config;
     }
-    auto path = dataPath() / L"settings.json";
-    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, config)) {
-        log(L"Invalid configuration; attempting backup");
-        auto backup = path; backup += L".bak";
+    std::wstring_view problem;
+    auto config = loadFrom(dataPath(), &problem);
+    if (!problem.empty()) log(problem);
+    return config;
+}
+Config Config::loadFrom(const fs::path& directory, std::wstring_view* problem) {
+    Config config;
+    auto path = directory / L"settings.json";
+    auto backup = path; backup += L".bak";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // An interrupted replace can leave only the backup; the next save keeps it.
+        if (importFrom(backup, config)) {
+            if (problem) *problem = L"Configuration missing; loaded backup";
+        } else if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (problem) *problem = L"Configuration missing; backup unreadable";
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
+    } else if (!importFrom(path, config)) {
+        if (problem) *problem = L"Invalid configuration; attempting backup";
         if (!importFrom(backup, config)) {
             config.hideTaskbar = false; config.reserveTop = false;
         }
-        if (moveAside(path)) config.save();
+        if (moveAside(path)) config.exportTo(path);
     }
     return config;
 }
@@ -689,8 +704,8 @@ void Services::persistHistory(bool enabled) {
     if(state_->persist==enabled)return;
     state_->persist=enabled;
     if(enabled){
-        if(state_->history.entries.empty())state_->history.load();
-        else state_->history.save();
+        if(!state_->history.entries.empty())state_->history.save();
+        else if(!state_->history.load()&&state_->history.unreadable)log(L"Notification history could not be read");
         if(state_->values.access==1)state_->values.recent=state_->history.entries;
     }else NoticeHistory::eraseFile();
 }
