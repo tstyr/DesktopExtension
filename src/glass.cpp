@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "control_input.h"
 #include <commctrl.h>
 #include <cstring>
 #include <windowsx.h>
@@ -20,19 +21,8 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     const bool aboveContent = GetWindowLongPtrW(hwnd, inputModeOffset) == static_cast<LONG_PTR>(SurfaceInput::aboveContent);
     const auto controlUnderPointer = [&] {
         POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        if (aboveContent) {
-            // The bar covers color-keyed pixels as well as the painted glyphs.
-            ClientToScreen(hwnd, &point);
-            for (auto child = GetWindow(content, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-                RECT bounds{};
-                if (IsWindowVisible(child) && IsWindowEnabled(child) &&
-                    GetWindowRect(child, &bounds) && PtInRect(&bounds, point)) return child;
-            }
-            return HWND{};
-        }
-        MapWindowPoints(hwnd, content, &point, 1);
-        const auto target = ChildWindowFromPointEx(content, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        return target == content ? nullptr : target;
+        ClientToScreen(hwnd, &point);
+        return childAt(content, point);
     };
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg == WM_MOUSEMOVE && content) {
@@ -52,7 +42,7 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
         const std::wstring_view controlType(type);
-        if (controlType == TRACKBAR_CLASSW) {
+        if (controlType == TRACKBAR_CLASSW || controlType == WC_LISTBOXW) {
             // Color-keyed pixels route the press through this backing window.
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             MapWindowPoints(hwnd, target, &point, 1);
@@ -65,6 +55,14 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         if (GetCapture() == hwnd) ReleaseCapture();
         if (pressed && pressed == controlUnderPointer())
             PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED), reinterpret_cast<LPARAM>(pressed));
+        return 0;
+    }
+    if (msg == WM_MOUSEWHEEL && content && !aboveContent) {
+        // The same applies to the wheel over a list row. Its position is in screen pixels.
+        const auto target = childAt(content, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+        wchar_t type[32]{};
+        GetClassNameW(target, type, static_cast<int>(std::size(type)));
+        if (std::wstring_view(type) == WC_LISTBOXW) SendMessageW(target, msg, w, l);
         return 0;
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);

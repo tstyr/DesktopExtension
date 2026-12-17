@@ -1,12 +1,18 @@
 #include "../src/services.h"
+#include "../src/config_effects.h"
 #include "../src/data_profile.h"
 #include "../src/history.h"
 
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <stdexcept>
+#include <tuple>
 #include <winrt/base.h>
+
+// The import slot atomicWrite calls through, swapped to reproduce a partial ReplaceFileW failure.
+extern "C" void* __imp_ReplaceFileW;
 
 namespace {
 void require(bool condition, const char* message) {
@@ -79,6 +85,108 @@ std::string readFixture(const dx::fs::path& path) {
     return {std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
 }
 
+void checkStoredValues(const dx::fs::path& directory) {
+    const auto fixture = directory / "input.json";
+    const auto exported = directory / "exported.json";
+
+    dx::Config current;
+    current.city = L"keep";
+    for (const auto json : {R"({})", R"({"name":"other-tool","version":"1.0"})"}) {
+        writeFixture(fixture, json);
+        require(!dx::Config::importFrom(fixture, current, true), "a file without any setting was imported");
+        require(current.city == L"keep", "a rejected import overwrote the current settings");
+        dx::Config stored;
+        require(dx::Config::importFrom(fixture, stored), "startup loading of settings.json changed");
+    }
+    for (const auto json : {R"({"schemaVersion":1})", R"({"light":true})"}) {
+        writeFixture(fixture, json);
+        require(dx::Config::importFrom(fixture, current, true), "a settings file was rejected");
+    }
+
+    for (const auto [stored, loaded] : {std::pair{32, 32}, std::pair{40, 32}, std::pair{10, 16}}) {
+        dx::Config corner;
+        corner.corner = stored;
+        require(corner.exportTo(exported) && dx::Config::importFrom(exported, corner), "corner fixture failed");
+        require(corner.corner == loaded, "corner radius does not match the 16..32 slider");
+    }
+
+    const dx::Config defaults;
+    require(defaults.pins.size() == 2 && defaults.pins[0].ends_with(L"explorer.exe") &&
+        defaults.pins[1].ends_with(L"notepad.exe"), "first run and reset must have the default pins");
+    dx::Config pins;
+    writeFixture(fixture, R"({"light":true})");
+    require(dx::Config::importFrom(fixture, pins) && pins.pins == defaults.pins, "file without pins lost the defaults");
+    writeFixture(fixture, R"({"pins":[]})");
+    require(dx::Config::importFrom(fixture, pins) && pins.pins.empty(), "removed pins came back");
+    require(pins.exportTo(exported) && dx::Config::importFrom(exported, pins) && pins.pins.empty(),
+        "removed pins came back after saving");
+}
+
+void checkSafeModeSave(const dx::fs::path& directory) {
+    // A fresh folder: files set aside by an earlier run would be counted again.
+    const auto folder = directory / "safe-save";
+    dx::fs::remove_all(folder);
+    dx::fs::create_directories(folder);
+    const auto settings = folder / "settings.json";
+    const auto backup = folder / "settings.json.bak";
+    const auto setAside = [&] {
+        std::vector<std::string> contents;
+        for (const auto& entry : dx::fs::directory_iterator(folder))
+            if (entry.path().filename().wstring().starts_with(L"settings.json.invalid-"))
+                contents.push_back(readFixture(entry.path()));
+        return contents;
+    };
+    const std::string good = R"({"persistNotices":true})";
+
+    require(!dx::Config::stored(settings).persistNotices, "no settings must mean no saved history");
+    writeFixture(backup, good);
+    writeFixture(settings, "{");
+    require(dx::Config::stored(settings).persistNotices, "unreadable settings must fall back to the backup");
+
+    require(dx::Config{}.replaceFile(settings), "could not replace unreadable settings");
+    require(readFixture(backup) == good, "unreadable settings replaced the last good backup");
+    require(setAside() == std::vector<std::string>{"{"}, "unreadable settings were not set aside");
+    require(!dx::Config::stored(settings).persistNotices, "readable settings must win over the backup");
+
+    const auto replaced = readFixture(settings);
+    require(dx::Config{}.replaceFile(settings) && readFixture(backup) == replaced, "readable settings must become the backup");
+    require(setAside().size() == 1, "readable settings were set aside");
+}
+
+void checkEffects() {
+    const dx::Config defaults;
+    for (const auto [stored, requested, kept] : {std::tuple{false, false, false}, std::tuple{false, true, true},
+            std::tuple{true, false, true}, std::tuple{true, true, true}}) {
+        dx::Config file, next;
+        file.persistNotices = stored;
+        next.persistNotices = requested;
+        dx::keepSavedHistory(file, next);
+        require(next.persistNotices == kept, "safe mode must keep the stored history setting on");
+    }
+
+    const auto none = dx::configEffects(defaults, defaults);
+    require(!none.history && !none.eraseHistory && !none.notifications && !none.display && !none.reserve &&
+        !none.hideTaskbar && !none.clocks, "unchanged settings must not re-apply anything");
+
+    dx::Config active;
+    active.persistNotices = active.notificationAccess = true;
+    active.uiScale = 120;
+    active.reserveTop = active.hideTaskbar = active.showAdditionalClocks = false;
+
+    const auto reset = dx::configEffects(active, defaults);
+    require(reset.history && reset.eraseHistory, "reset must stop saving history, after asking");
+    require(reset.notifications, "reset must stop reading notifications");
+    require(reset.display && reset.reserve && reset.hideTaskbar && reset.clocks, "reset left the old layout");
+
+    const auto enable = dx::configEffects(defaults, active);
+    require(enable.history && !enable.eraseHistory && enable.notifications, "import must start history and access");
+    require(enable.display && enable.reserve && !enable.hideTaskbar && enable.clocks, "import left the old layout");
+
+    dx::Config face;
+    face.face = L"Meiryo UI";
+    require(dx::configEffects(defaults, face).display, "a font change must rebuild fonts");
+}
+
 void checkProfiles(const dx::fs::path& directory) {
     using dx::DataProfile;
     std::vector<std::wstring> normal{L"--settings"}, development{L"--dev-profile", L"--settings"};
@@ -116,6 +224,182 @@ void checkProfiles(const dx::fs::path& directory) {
         readFixture(product / "diagnostics.log") == "product log", "development save altered product files");
 }
 
+std::vector<dx::fs::path> filesContaining(const dx::fs::path& directory, std::wstring_view part) {
+    std::vector<dx::fs::path> result;
+    for (const auto& entry : dx::fs::directory_iterator(directory))
+        if (entry.path().filename().wstring().find(part) != std::wstring::npos) result.push_back(entry.path());
+    return result;
+}
+
+bool holdReplacement{};
+HANDLE heldReplacement{INVALID_HANDLE_VALUE};
+
+// The documented result of ERROR_UNABLE_TO_MOVE_REPLACEMENT_2: the original already has the backup
+// name, the new data still has its temporary name and nothing is left at the target.
+BOOL WINAPI partialReplace(LPCWSTR replaced, LPCWSTR replacement, LPCWSTR backup, DWORD, LPVOID, LPVOID) {
+    MoveFileExW(replaced, backup, MOVEFILE_REPLACE_EXISTING);
+    if (holdReplacement) heldReplacement = CreateFileW(replacement, GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    SetLastError(ERROR_UNABLE_TO_MOVE_REPLACEMENT_2);
+    return FALSE;
+}
+
+bool writeWithPartialFailure(const dx::fs::path& path, const std::string& bytes) {
+    DWORD protect{};
+    require(VirtualProtect(&__imp_ReplaceFileW, sizeof(void*), PAGE_READWRITE, &protect), "could not patch ReplaceFileW");
+    void* const original = __imp_ReplaceFileW;
+    __imp_ReplaceFileW = reinterpret_cast<void*>(&partialReplace);
+    const bool result = dx::atomicWrite(path, bytes, true);
+    __imp_ReplaceFileW = original;
+    VirtualProtect(&__imp_ReplaceFileW, sizeof(void*), protect, &protect);
+    return result;
+}
+
+void checkPartialReplace(const dx::fs::path& directory) {
+    dx::fs::create_directories(directory);
+    const auto target = directory / "settings.json";
+    const auto backup = directory / "settings.json.bak";
+
+    writeFixture(target, "old");
+    holdReplacement = false;
+    require(writeWithPartialFailure(target, "new"), "partial replace: the new data was not moved into place");
+    require(readFixture(target) == "new" && readFixture(backup) == "old", "partial replace: wrong contents");
+    require(filesContaining(directory, L".tmp-").empty(), "partial replace: a temporary file was left behind");
+
+    writeFixture(target, "old");
+    holdReplacement = true;
+    const bool saved = writeWithPartialFailure(target, "new");
+    require(heldReplacement != INVALID_HANDLE_VALUE, "could not hold the replacement file");
+    CloseHandle(heldReplacement);
+    require(!saved, "unmovable replacement: reported success");
+    require(readFixture(target) == "old", "unmovable replacement: the previous file was not restored");
+    const auto kept = filesContaining(directory, L".tmp-");
+    require(kept.size() == 1 && readFixture(kept.front()) == "new", "unmovable replacement: the new data was deleted");
+}
+
+void checkMissingSettings(const dx::fs::path& directory) {
+    dx::fs::create_directories(directory);
+    const auto path = directory / "settings.json";
+    const auto backup = directory / "settings.json.bak";
+
+    std::wstring_view problem;
+    auto config = dx::Config::loadFrom(directory, &problem);
+    require(config.hideTaskbar && config.reserveTop && !config.light && problem.empty() && !dx::fs::exists(path),
+        "an empty directory must give first-run defaults");
+
+    const std::string saved = R"({"light":true,"hideTaskbar":false})";
+    writeFixture(backup, saved);
+    config = dx::Config::loadFrom(directory, &problem);
+    require(config.light && !config.hideTaskbar, "the backup was ignored while settings.json was missing");
+    require(!problem.empty() && readFixture(backup) == saved, "the backup was changed or its use not reported");
+
+    writeFixture(path, R"({"uiScale":90})");
+    problem = {};
+    config = dx::Config::loadFrom(directory, &problem);
+    require(config.uiScale == 90 && !config.light && problem.empty(), "settings.json must win over its backup");
+
+    writeFixture(path, "{");
+    config = dx::Config::loadFrom(directory, &problem);
+    require(config.light && !config.hideTaskbar && !problem.empty(), "damaged settings did not use the backup");
+    dx::Config rewritten;
+    require(dx::Config::importFrom(path, rewritten) && rewritten.light && readFixture(backup) == saved &&
+        filesContaining(directory, L".invalid-").size() == 1, "damaged settings were not set aside and rewritten");
+
+    const auto broken = directory / "broken-backup";
+    dx::fs::create_directories(broken);
+    writeFixture(broken / "settings.json.bak", "{");
+    problem = {};
+    config = dx::Config::loadFrom(broken, &problem);
+    require(!config.hideTaskbar && !config.reserveTop && !problem.empty(),
+        "an unreadable backup without settings.json was not reported or made safe");
+    require(!dx::fs::exists(broken / "settings.json") && readFixture(broken / "settings.json.bak") == "{",
+        "the unreadable backup was changed");
+}
+
+dx::Notice recentNotice(unsigned id) {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const auto time = (static_cast<ULONGLONG>(now.dwHighDateTime) << 32) | now.dwLowDateTime;
+    return {id, static_cast<long long>(time), L"app", L"title", L"body", L"source"};
+}
+
+// Every call passes a path: the defaults point at the real profile.
+void checkHistory(const dx::fs::path& directory) {
+    dx::fs::create_directories(directory);
+    const auto file = directory / "notification-history.dat";
+    const auto aside = directory / "notification-history.dat.unreadable";
+
+    dx::NoticeHistory fresh;
+    require(!fresh.load(file) && !fresh.unreadable, "a missing history is not a failure");
+    fresh.entries.push_back(recentNotice(1));
+    require(fresh.save(file) && !dx::fs::exists(aside), "could not create the history");
+
+    writeFixture(file, "junk");
+    dx::NoticeHistory history;
+    require(!history.load(file) && readFixture(file) == "junk", "a damaged history was accepted or changed");
+    history.entries.push_back(recentNotice(2));
+    require(history.save(file), "could not save after a failed load");
+    require(dx::fs::exists(aside) && readFixture(aside) == "junk", "the next save destroyed the unreadable history");
+    require(history.save(file) && readFixture(aside) == "junk", "a later save replaced the preserved history");
+    dx::NoticeHistory reloaded;
+    require(reloaded.load(file) && !reloaded.unreadable && reloaded.entries.size() == 1 &&
+        reloaded.entries.front().id == 2, "the new history did not round-trip");
+
+    // A second failure must not replace the first copy, which may be the larger one.
+    const auto second = directory / "notification-history.dat.unreadable-1";
+    writeFixture(file, "more junk");
+    dx::NoticeHistory again;
+    require(!again.load(file) && again.save(file), "could not save after a second failed load");
+    require(readFixture(aside) == "junk" && dx::fs::exists(second) && readFixture(second) == "more junk",
+        "a second failure replaced the preserved history");
+
+    // Locked at logon: it can be neither read nor moved, so it must survive until it can be moved.
+    writeFixture(file, "locked");
+    HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(lock != INVALID_HANDLE_VALUE, "could not lock the history");
+    dx::NoticeHistory locked;
+    const bool loaded = locked.load(file);
+    locked.entries.push_back(recentNotice(3));
+    const bool replaced = locked.save(file);
+    CloseHandle(lock);
+    require(!loaded && !replaced && readFixture(file) == "locked", "a locked history was replaced");
+    const auto third = directory / "notification-history.dat.unreadable-2";
+    require(locked.save(file) && dx::fs::exists(third) && readFixture(third) == "locked",
+        "a history that was locked during load was not preserved");
+
+    dx::NoticeHistory::eraseFile(file);
+    require(!dx::fs::exists(file) && filesContaining(directory, L".unreadable").empty(),
+        "erasing the history left a copy");
+
+    // Erasing after a failed load leaves nothing to set aside, so the next save must still work.
+    writeFixture(file, "junk");
+    dx::NoticeHistory stale;
+    require(!stale.load(file), "a damaged history was accepted");
+    dx::NoticeHistory::eraseFile(file);
+    require(stale.save(file) && dx::fs::exists(file) && !dx::fs::exists(aside), "an erased history blocked the next save");
+    dx::NoticeHistory::eraseFile(file);
+
+    const auto age = [](const dx::fs::path& copy, int days) {
+        writeFixture(copy, "preserved");
+        dx::fs::last_write_time(copy, dx::fs::file_time_type::clock::now() - std::chrono::hours(24 * days));
+    };
+    // Each copy expires on its own.
+    for (const bool firstExpires : {true, false}) {
+        age(aside, firstExpires ? 8 : 6);
+        age(second, firstExpires ? 6 : 8);
+        dx::NoticeHistory().load(file);
+        require(dx::fs::exists(firstExpires ? second : aside), "a preserved history was removed too early");
+        require(!dx::fs::exists(firstExpires ? aside : second), "a preserved history outlived the seven days");
+    }
+}
+
+void checkWriteLoss(const dx::fs::path& directory) {
+    dx::fs::remove_all(directory); // Leftovers from an earlier run would satisfy the checks.
+    checkPartialReplace(directory / "replace");
+    checkMissingSettings(directory / "settings");
+    checkHistory(directory / "history");
+}
+
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -127,7 +411,16 @@ int wmain(int argc, wchar_t** argv) {
     try {
         winrt::init_apartment();
         if (profiles) checkProfiles(argv[1]);
-        else { checkConfig(argv[1]); checkHistoryRemoval(); }
+        else {
+            // A regression that ignores the test paths must not reach the user's own settings or log.
+            dx::setDataProfile(dx::DataProfile::development);
+            checkConfig(argv[1]);
+            checkHistoryRemoval();
+            checkWriteLoss(dx::fs::path(argv[1]) / "write-loss");
+            checkStoredValues(argv[1]);
+            checkSafeModeSave(argv[1]);
+            checkEffects();
+        }
         winrt::uninit_apartment();
     } catch (const winrt::hresult_error& error) {
         std::fprintf(stderr, "ConfigScenario: WinRT error 0x%08lX\n",

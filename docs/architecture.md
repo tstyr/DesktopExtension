@@ -9,7 +9,7 @@
 | App Core | [main.cpp](../src/main.cpp)、[lifecycle.inc](../src/lifecycle.inc)、[common.h](../src/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
 | トップバー・メディア・コントロールセンター | [main.cpp](../src/main.cpp)、[dropdown.inc](../src/dropdown.inc)、[surface_ui.inc](../src/surface_ui.inc)、[panels_ui.inc](../src/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
 | Dock | [dock_ui.inc](../src/dock_ui.inc)、[icon_images.cpp](../src/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
-| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp)、[config_effects.cpp](../src/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
 | テーマ・描画・アニメーション | [design.h](../src/design.h)、[design.cpp](../src/design.cpp)、[glass.h](../src/glass.h)、[glass.cpp](../src/glass.cpp)、[main.cpp](../src/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
 | 通知・メディアサービス | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[history.cpp](../src/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
 | 壁紙・ウィジェット | [desktop.cpp](../src/desktop.cpp)、[thumbnails.cpp](../src/thumbnails.cpp)、[widget.cpp](../src/widget.cpp)、[weather.cpp](../src/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
@@ -54,8 +54,8 @@
 
 ## リソース監査で確認した箇所
 
-- **確認済みのエラー経路**　`wWinMain` は STA を初期化後、診断、mutex の取得失敗、復旧失敗などの早期 return で通常経路の `uninit_apartment` を通らない。起動時に例外が発生すると、生の mutex と GDI+ トークンを通常経路で閉じない。プロセス終了後に OS が回収するハンドルと、同一プロセス内の API の対称性は区別して確認する。起動リソースの小さなスコープ管理と、失敗を注入した試験を独立作業にする。
-- **確認済みの復旧エラー経路**　`restoreTaskbar` はヘッダー確認後、`operator>>` の抽出が途中で失敗した場合もループを抜けてジャーナルを削除する。末尾に壊れたレコードがある場合を、正常な EOF と区別していない。後続 Issue で合成レコードを使い、破損時に記録を保持する条件、明示復旧、既存 #6 の Explorer 再起動試験をそれぞれ検証する。
+- **起動リソースの解放順**　`wWinMain` は `lifetime.h` の `StartupResources` を `try` の外、`App` より前に置く。早期 return と起動時の例外を含め、`App`、GDI+、単一インスタンスの mutex、apartment の順に、取得できたものだけを解放する。例外時も `App` のデストラクターが `shutdown` を通す。`startup-release` の試験が確認するのは `StartupResources` の解放順だけ（`App` は試験内の代役）。`wWinMain` の宣言順は試験ではなくコードレビューで確認した。`--exit` の終了待ちは `exit-wait` の試験で確認する。実アプリの起動失敗と COM／GDI+ の解放は実機で未確認。
+- **復旧ジャーナルの読み取り**　解析と保持・削除・退避の判定は、ウィンドウを操作しない [recovery_journal.cpp](../src/recovery_journal.cpp) にまとめ、[合成データの試験](../tests/RecoveryJournalScenario.cpp) で切断・不正行・読み取り失敗を確認する。扱いは [復旧手順](recovery.md) に記載する。実タスクバーを使う確認と #6 の Explorer 再起動試験は別に行う。
 - **所有権の確認を続ける箇所**　サムネイル、天気、検索のスレッドが短時間で終了するケースと、終了中に COM/WinRT や Shell 呼び出しが待つケースを区別する。共有ポインターで保持する状態と HWND の無効化を追跡する。実機の終了・再起動を反復し、ハンドル数と GDI オブジェクト数を測る。
 - **容量と負荷の確認を続ける箇所**　素材 DIB は確保画素数を制限し、DirectWrite とサムネイルは上限を持つ。Dock のアイコンや App のアイコン表は対象アプリの変化と終了を含めて測り、静的な確認と長時間の保持量を分ける。D3D/MF は初期化失敗、再接続、ロック・スリープからの復帰と GPU 側の解放を実機で追う。
 

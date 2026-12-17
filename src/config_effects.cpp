@@ -1,0 +1,18 @@
+#include "config_effects.h"
+
+namespace dx {
+ConfigEffects configEffects(const Config& before, const Config& after) {
+    ConfigEffects effects;
+    effects.history = before.persistNotices != after.persistNotices;
+    effects.eraseHistory = before.persistNotices && !after.persistNotices;
+    effects.notifications = before.notificationAccess != after.notificationAccess;
+    effects.display = before.uiScale != after.uiScale || before.face != after.face;
+    effects.reserve = before.reserveTop != after.reserveTop;
+    effects.hideTaskbar = !before.hideTaskbar && after.hideTaskbar;
+    effects.clocks = before.showAdditionalClocks != after.showAdditionalClocks;
+    return effects;
+}
+void keepSavedHistory(const Config& stored, Config& next) {
+    if (stored.persistNotices) next.persistNotices = true;
+}
+}

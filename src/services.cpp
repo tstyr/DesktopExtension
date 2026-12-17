@@ -58,7 +58,7 @@ Config interpret(const JsonObject& json) {
     c.weatherWidget = json.GetNamedBoolean(L"weatherWidget", c.weatherWidget);
     c.widgetTransparent = json.GetNamedBoolean(L"widgetTransparent", c.widgetTransparent);
     c.uiScale=static_cast<int>(std::clamp(json.GetNamedNumber(L"uiScale",c.uiScale),80.0,130.0));
-    c.corner=static_cast<int>(std::clamp(json.GetNamedNumber(L"corner",c.corner),16.0,28.0));
+    c.corner=static_cast<int>(std::clamp(json.GetNamedNumber(L"corner",c.corner),16.0,32.0));
     c.spacing=static_cast<int>(std::clamp(json.GetNamedNumber(L"spacing",c.spacing),6.0,16.0));
     c.tint=static_cast<int>(std::clamp(json.GetNamedNumber(L"tint",c.tint),0.0,3.0));
     c.surfaceOpacity=static_cast<int>(std::clamp(json.GetNamedNumber(L"surfaceOpacity",c.surfaceOpacity),75.0,100.0));
@@ -76,7 +76,7 @@ Config interpret(const JsonObject& json) {
     c.city = json.GetNamedString(L"city", L"");
     c.gallery = readStrings(json, L"gallery", 80);
     c.favorites = readStrings(json,L"favorites",80);
-    c.pins = readStrings(json, L"pins", 24);
+    if (json.HasKey(L"pins")) c.pins = readStrings(json, L"pins", 24);
     if (json.HasKey(L"modules")) {
         c.modules.clear();
         for (auto value : json.GetNamedArray(L"modules")) {
@@ -124,8 +124,24 @@ bool packageIdentity() {
     UINT32 size{};
     return GetCurrentPackageFullName(&size, nullptr) == ERROR_INSUFFICIENT_BUFFER;
 }
+bool hasSettingsKey(const JsonObject& json) {
+    const auto known = JsonObject::Parse(to_hstring(serialize(Config{})));
+    for (const auto& member : json)
+        if (known.HasKey(member.Key())) return true;
+    return false;
 }
-bool Config::importFrom(const fs::path& path, Config& config) {
+// Preserve the unreadable file without replacing the valid backup.
+bool moveAside(const fs::path& path) {
+    auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
+    return MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+}
+}
+std::vector<std::wstring> defaultPins() {
+    wchar_t windows[MAX_PATH]{};
+    if (!GetWindowsDirectoryW(windows, MAX_PATH)) return {};
+    return {(fs::path(windows) / L"explorer.exe").wstring(), (fs::path(windows) / L"system32" / L"notepad.exe").wstring()};
+}
+bool Config::importFrom(const fs::path& path, Config& config, bool userFile) {
     std::error_code error;
     const auto size = fs::file_size(path, error);
     if (error || size == 0 || size > 4 * 1024 * 1024) return false;
@@ -135,29 +151,56 @@ bool Config::importFrom(const fs::path& path, Config& config) {
         std::string value(static_cast<size_t>(size), '\0');
         if (!stream.read(value.data(), static_cast<std::streamsize>(size))) return false;
         if (value.starts_with("\xEF\xBB\xBF")) value.erase(0, 3);
-        config = interpret(JsonObject::Parse(to_hstring(value)));
+        const auto json = JsonObject::Parse(to_hstring(value));
+        if (userFile && !hasSettingsKey(json)) return false;
+        config = interpret(json);
         return true;
     } catch (...) { return false; }
 }
 Config Config::load(bool safe) {
-    Config config;
     if (safe || dataPath().empty()) {
+        Config config;
         config.hideTaskbar = false; config.reserveTop = false; config.glass = false;
         return config;
     }
-    auto path = dataPath() / L"settings.json";
-    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, config)) {
-        log(L"Invalid configuration; attempting backup");
-        auto backup = path; backup += L".bak";
+    std::wstring_view problem;
+    auto config = loadFrom(dataPath(), &problem);
+    if (!problem.empty()) log(problem);
+    return config;
+}
+Config Config::loadFrom(const fs::path& directory, std::wstring_view* problem) {
+    Config config;
+    auto path = directory / L"settings.json";
+    auto backup = path; backup += L".bak";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // An interrupted replace can leave only the backup; the next save keeps it.
+        if (importFrom(backup, config)) {
+            if (problem) *problem = L"Configuration missing; loaded backup";
+        } else if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (problem) *problem = L"Configuration missing; backup unreadable";
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
+    } else if (!importFrom(path, config)) {
+        if (problem) *problem = L"Invalid configuration; attempting backup";
         if (!importFrom(backup, config)) {
             config.hideTaskbar = false; config.reserveTop = false;
         }
-        // Preserve the unreadable file without replacing the valid backup.
-        auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
-        if (MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH))
-            config.save();
+        if (moveAside(path)) config.exportTo(path);
     }
     return config;
+}
+Config Config::stored(const fs::path& path) {
+    Config config;
+    auto backup = path; backup += L".bak";
+    if (!importFrom(path, config)) importFrom(backup, config);
+    return config;
+}
+bool Config::replaceFile(const fs::path& path) const {
+    if (path.parent_path().empty()) return false;
+    Config current;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, current) && !moveAside(path))
+        return false;
+    return exportTo(path);
 }
 bool Config::save() const { return !dataPath().empty() && exportTo(dataPath() / L"settings.json"); }
 bool Config::exportTo(const fs::path& path) const {
@@ -661,8 +704,8 @@ void Services::persistHistory(bool enabled) {
     if(state_->persist==enabled)return;
     state_->persist=enabled;
     if(enabled){
-        if(state_->history.entries.empty())state_->history.load();
-        else state_->history.save();
+        if(!state_->history.entries.empty())state_->history.save();
+        else if(!state_->history.load()&&state_->history.unreadable)log(L"Notification history could not be read");
         if(state_->values.access==1)state_->values.recent=state_->history.entries;
     }else NoticeHistory::eraseFile();
 }

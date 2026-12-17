@@ -1,0 +1,161 @@
+#include "../src/lifetime.h"
+
+#include <shellapi.h>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <type_traits>
+
+namespace {
+void require(bool condition,const char* message) {
+    if(!condition){
+        std::fprintf(stderr,"%s\n",message);
+        std::exit(1);
+    }
+}
+
+std::string released;
+struct Recorder {
+    static void stopGraphics(ULONG_PTR){released+="graphics ";}
+    static void closeHandle(HANDLE){released+="mutex ";}
+    static void leaveApartment(){released+="apartment ";}
+};
+using Resources=dx::StartupResources<Recorder>;
+static_assert(!std::is_copy_constructible_v<Resources>&&!std::is_move_constructible_v<Resources>,
+    "a second owner would release twice");
+
+// The acquisition order of wWinMain, with a failure injected before one of its steps.
+std::string startAndFail(int failAt) {
+    released.clear();
+    {
+        Resources resources;
+        try{
+            if(failAt==0)throw failAt;
+            resources.apartment=true;
+            if(failAt==1)throw failAt;
+            resources.single=reinterpret_cast<HANDLE>(1);
+            if(failAt==2)throw failAt;
+            resources.graphics=1;
+            struct App{~App(){released+="app ";}} app;
+            if(failAt==3)throw failAt;
+        }catch(int){released+="handled ";}
+    }
+    return released;
+}
+
+void releaseOrder() {
+    require(startAndFail(0)=="handled ","nothing was acquired, so nothing may be released");
+    require(startAndFail(1)=="handled apartment ","only the apartment was acquired");
+    require(startAndFail(2)=="handled mutex apartment ","the mutex must be closed before the apartment is left");
+    require(startAndFail(3)=="app handled graphics mutex apartment ",
+        "App goes first, and the error is handled while the apartment still exists");
+    require(startAndFail(4)=="app graphics mutex apartment ","wrong order on a normal exit");
+}
+
+// A stand-in for a running instance. It holds the mutex, owns a hidden window and keeps working for a while
+// after that window is gone, as the app does while it shuts down.
+bool ignoreClose{};
+LRESULT CALLBACK instanceProc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    if(message==WM_CLOSE&&ignoreClose)return 0;
+    if(message==WM_TIMER){DestroyWindow(window);return 0;} // Never outlive the test.
+    if(message==WM_DESTROY){PostQuitMessage(0);return 0;}
+    return DefWindowProcW(window,message,w,l);
+}
+
+int runInstance(const std::wstring& mode,const std::wstring& name,const std::wstring& signal) {
+    const HANDLE single=CreateMutexW(nullptr,TRUE,(L"Local\\"+name).c_str());
+    const HANDLE ready=OpenEventW(EVENT_MODIFY_STATE,FALSE,signal.c_str());
+    if(!single||!ready)return 2;
+    if(mode==L"closing"){SetEvent(ready);Sleep(500);return 0;}
+    if(mode==L"starting"){SetEvent(ready);Sleep(500);}
+    ignoreClose=mode==L"stuck";
+    WNDCLASSW type{};
+    type.hInstance=GetModuleHandleW(nullptr);type.lpszClassName=name.c_str();type.lpfnWndProc=instanceProc;
+    RegisterClassW(&type);
+    const HWND window=CreateWindowExW(0,name.c_str(),L"",WS_POPUP,0,0,0,0,nullptr,nullptr,type.hInstance,nullptr);
+    if(!window||!SetTimer(window,1,20000,nullptr))return 2;
+    SetEvent(ready);
+    MSG message{};
+    while(GetMessageW(&message,nullptr,0,0)>0)DispatchMessageW(&message);
+    Sleep(500);
+    CloseHandle(single);
+    return 0;
+}
+
+struct Instance {
+    std::wstring name;
+    PROCESS_INFORMATION process{};
+    explicit Instance(const std::wstring& mode) {
+        static int count{};
+        name=L"DesktopExtension.LifetimeScenario."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(++count);
+        const auto signal=L"Local\\"+name+L".ready";
+        const HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,signal.c_str());
+        wchar_t self[32768]{};
+        GetModuleFileNameW(nullptr,self,32768);
+        auto command=L"\""+std::wstring(self)+L"\" instance "+mode+L" "+name+L" "+signal;
+        STARTUPINFOW startup{sizeof(startup)};
+        require(ready&&CreateProcessW(self,command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process),
+            "the stand-in instance did not start");
+        require(WaitForSingleObject(ready,10000)==WAIT_OBJECT_0,"the stand-in instance did not get ready");
+        CloseHandle(ready);
+    }
+    Instance(const Instance&)=delete;
+    Instance& operator=(const Instance&)=delete;
+    bool running() const{return WaitForSingleObject(process.hProcess,0)==WAIT_TIMEOUT;}
+    bool holdsMutex() const {
+        const HANDLE single=OpenMutexW(SYNCHRONIZE,FALSE,(L"Local\\"+name).c_str());
+        if(single)CloseHandle(single);
+        return single!=nullptr;
+    }
+    int exit(DWORD timeout,bool sameProfile=true) const {
+        return dx::requestExit(name.c_str(),(L"Local\\"+name).c_str(),[=](HWND){return sameProfile;},timeout);
+    }
+    ~Instance() {
+        if(running()){TerminateProcess(process.hProcess,0);WaitForSingleObject(process.hProcess,5000);}
+        CloseHandle(process.hThread);CloseHandle(process.hProcess);
+    }
+};
+
+void exitWait() {
+    require(dx::requestExit(L"DesktopExtension.LifetimeScenario.none",L"Local\\DesktopExtension.LifetimeScenario.none",
+        [](HWND){return true;},5000)==0,"with no instance there is nothing to wait for");
+    {
+        const Instance instance(L"running");
+        require(instance.exit(10000)==0,"a running instance must accept the request");
+        require(!instance.running(),"success was reported while the instance was still running");
+    }
+    {
+        const Instance instance(L"starting");
+        require(instance.exit(10000)==0,"an instance that has no window yet must still be closed");
+        require(!instance.running(),"a starting instance was left running");
+    }
+    {
+        const Instance instance(L"closing");
+        require(instance.exit(10000)==0,"an instance that has no window any more must be waited for");
+        require(!instance.holdsMutex(),"success was reported while the instance was still closing");
+    }
+    {
+        const Instance instance(L"running");
+        require(instance.exit(10000,false)==4,"the other profile must be refused");
+        Sleep(700);
+        require(instance.running(),"the other profile must not be asked to close");
+    }
+    {
+        const Instance instance(L"stuck");
+        require(instance.exit(300)==3,"an instance that does not finish must be reported");
+        require(instance.running(),"a slow instance must never be terminated");
+    }
+}
+}
+
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+    int argc{};
+    const auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if(!argv)return 2;
+    const std::wstring command=argc>1?argv[1]:L"";
+    if(command==L"instance"&&argc==5)return runInstance(argv[2],argv[3],argv[4]);
+    if(command==L"release")releaseOrder();
+    else if(command==L"exit")exitWait();
+    else return 2;
+    return 0;
+}
