@@ -433,8 +433,8 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         const int top=p(3);
         cardBox.top+=top;cardBox.bottom-=top;
         const bool open=id==selectedModule;
-        if(open||pressed||focused||isHover)
-            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed?c.hover:isHover?c.raised:CLR_INVALID,
+        if(open||pressed||focused)
+            ui::card(dc,cardBox,p(12),open?ui::mix(c.raised,c.accent,.10):pressed?c.hover:CLR_INVALID,
                 open?c.accent:focused?c.focus:CLR_INVALID);
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){

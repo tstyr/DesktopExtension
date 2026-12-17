@@ -51,7 +51,6 @@ void App::serviceChanged(WPARAM reason) {
 void App::timer(UINT_PTR id) {
     switch(id) {
     case animationTimer:animate();break;
-    case tipTimer:showTip();break;
     case dockPreviewTimer:
         updateDockHover();
         if(dockPreviewDue&&ticks()>=dockPreviewDue){
@@ -209,11 +208,8 @@ void App::shutdown() {
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
-    clearTip();
-    for(auto tip:{&barTip,&dockTip}){
-        tip->surface.reset();
-        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
-    }
+    dockTip.surface.reset();
+    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
@@ -274,10 +270,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dropdown)drawDropdown(dc,rect);
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
-        if(hwnd==barTip.window||hwnd==dockTip.window){
-            const auto& tip=hwnd==barTip.window?barTip:dockTip;
-            ui::fill(dc,rect,tip.glass?paintKey:materialFor(true).tone);
-            ui::label(dc,tip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
+        if(hwnd==dockTip.window){
+            ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
+            ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
                 DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
         if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
@@ -369,7 +364,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==previewImage||hwnd==barTip.window||hwnd==dockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -486,18 +481,18 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_HOTKEY:if(w==1)taskbar(false,true);else if(w==2)showTool(Tool::search);return 0;
     case ui::WM_SURFACE_HOVER: {
         if(hwnd==dock){updateDockHover();return 0;}
+        if(hwnd!=dropdown)return 0;
         auto next=reinterpret_cast<HWND>(w);
-        if(!next||!tracksButtonHover(next))next=nullptr;
-        if(next!=underHover){
-            if(underHover&&IsWindow(underHover)){
-                RemovePropW(underHover,buttonHover);InvalidateRect(underHover,nullptr,FALSE);
+        if(!next||GetParent(next)!=dropdown||!tracksButtonHover(next))next=nullptr;
+        if(next!=dropdownHover){
+            if(dropdownHover&&IsWindow(dropdownHover)){
+                RemovePropW(dropdownHover,buttonHover);InvalidateRect(dropdownHover,nullptr,FALSE);
             }
-            underHover=next;
-            if(next&&IsWindow(next)){
+            dropdownHover=next;
+            if(next){
                 SetPropW(next,buttonHover,reinterpret_cast<HANDLE>(1));
                 InvalidateRect(next,nullptr,FALSE);
-                if(hwnd==bar)trackTip(next);
-            }else clearTip();
+            }
         }
         return 0;
     }
