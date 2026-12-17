@@ -156,7 +156,12 @@ Config Config::loadFrom(const fs::path& directory, std::wstring_view* problem) {
     auto backup = path; backup += L".bak";
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         // An interrupted replace can leave only the backup; the next save keeps it.
-        if (importFrom(backup, config) && problem) *problem = L"Configuration missing; loaded backup";
+        if (importFrom(backup, config)) {
+            if (problem) *problem = L"Configuration missing; loaded backup";
+        } else if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (problem) *problem = L"Configuration missing; backup unreadable";
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
     } else if (!importFrom(path, config)) {
         if (problem) *problem = L"Invalid configuration; attempting backup";
         if (!importFrom(backup, config)) {

@@ -114,7 +114,7 @@ bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup) {
             ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
             if (!ok) {
                 CopyFileW(old.c_str(), path.c_str(), TRUE);
-                return false; // Keep the temporary file: it holds the only copy of the new data.
+                return false; // Kept for manual recovery (docs/recovery.md): nothing reads or deletes it.
             }
         }
     } else if (ok) {

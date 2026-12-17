@@ -12,13 +12,29 @@ long long oldest(){
     FILETIME f{};GetSystemTimeAsFileTime(&f);
     return stamp(f)-7LL*24*60*60*10000000;
 }
-// Where save() sets aside a file that load() could not read.
+// Where save() sets aside files that load() could not read; later copies add -1, -2 and so on.
 fs::path preserved(fs::path file){file+=L".unreadable";return file;}
-// The preserved file expires with the seven days of history in it.
-void expirePreserved(const fs::path& file){
-    const auto copy=preserved(file);
-    WIN32_FILE_ATTRIBUTE_DATA info{};
-    if(GetFileAttributesExW(copy.c_str(),GetFileExInfoStandard,&info)&&stamp(info.ftLastWriteTime)<oldest())DeleteFileW(copy.c_str());
+// Never replaces an earlier copy. A file that is already gone needs no copy.
+bool setAside(const fs::path& file){
+    for(int number=0;number<1000;++number){
+        auto copy=preserved(file);
+        if(number)copy+=L"-"+std::to_wstring(number);
+        if(MoveFileExW(file.c_str(),copy.c_str(),0))return true;
+        const auto error=GetLastError();
+        if(error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)return error==ERROR_FILE_NOT_FOUND;
+    }
+    return false;
+}
+// Deletes the copies last written before the cutoff. Each expires with the seven days of history in it.
+void erasePreserved(const fs::path& file,long long cutoff){
+    auto pattern=preserved(file);pattern+=L"*";
+    WIN32_FIND_DATAW found{};
+    const auto search=FindFirstFileW(pattern.c_str(),&found);
+    if(search==INVALID_HANDLE_VALUE)return;
+    do{
+        if(stamp(found.ftLastWriteTime)<cutoff)DeleteFileW((file.parent_path()/found.cFileName).c_str());
+    }while(FindNextFileW(search,&found));
+    FindClose(search);
 }
 }
 fs::path NoticeHistory::location(){auto folder=dataPath();return folder.empty()?fs::path{}:folder/L"notification-history.dat";}
@@ -41,7 +57,7 @@ void NoticeHistory::prune() {
 }
 bool NoticeHistory::load(const fs::path& file) {
     if(file.empty())return false;
-    expirePreserved(file);
+    erasePreserved(file,oldest());
     std::error_code error;const auto size=fs::file_size(file,error);
     // Anything but a missing or empty file must survive the next save unless it loads below.
     unreadable=error?error!=std::errc::no_such_file_or_directory:size!=0;
@@ -101,16 +117,15 @@ bool NoticeHistory::save(const fs::path& file) {
         LocalFree(output.pbData);
         if(unreadable){
             // Move it aside once. If it cannot be moved, do not overwrite it.
-            if(!MoveFileExW(file.c_str(),preserved(file).c_str(),MOVEFILE_REPLACE_EXISTING)&&
-                GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+            if(!setAside(file))return false;
             unreadable=false;
         }
-        expirePreserved(file);
+        erasePreserved(file,oldest());
         return atomicWrite(file,payload);
     }catch(...){return false;}
 }
 void NoticeHistory::eraseFile(const fs::path& file){
     if(file.empty())return;
-    DeleteFileW(file.c_str());DeleteFileW(preserved(file).c_str());
+    DeleteFileW(file.c_str());erasePreserved(file,MAXLONGLONG);
 }
 }

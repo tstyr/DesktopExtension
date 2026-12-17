@@ -174,6 +174,16 @@ void checkMissingSettings(const dx::fs::path& directory) {
     dx::Config rewritten;
     require(dx::Config::importFrom(path, rewritten) && rewritten.light && readFixture(backup) == saved &&
         filesContaining(directory, L".invalid-").size() == 1, "damaged settings were not set aside and rewritten");
+
+    const auto broken = directory / "broken-backup";
+    dx::fs::create_directories(broken);
+    writeFixture(broken / "settings.json.bak", "{");
+    problem = {};
+    config = dx::Config::loadFrom(broken, &problem);
+    require(!config.hideTaskbar && !config.reserveTop && !problem.empty(),
+        "an unreadable backup without settings.json was not reported or made safe");
+    require(!dx::fs::exists(broken / "settings.json") && readFixture(broken / "settings.json.bak") == "{",
+        "the unreadable backup was changed");
 }
 
 dx::Notice recentNotice(unsigned id) {
@@ -205,6 +215,14 @@ void checkHistory(const dx::fs::path& directory) {
     require(reloaded.load(file) && !reloaded.unreadable && reloaded.entries.size() == 1 &&
         reloaded.entries.front().id == 2, "the new history did not round-trip");
 
+    // A second failure must not replace the first copy, which may be the larger one.
+    const auto second = directory / "notification-history.dat.unreadable-1";
+    writeFixture(file, "more junk");
+    dx::NoticeHistory again;
+    require(!again.load(file) && again.save(file), "could not save after a second failed load");
+    require(readFixture(aside) == "junk" && dx::fs::exists(second) && readFixture(second) == "more junk",
+        "a second failure replaced the preserved history");
+
     // Locked at logon: it can be neither read nor moved, so it must survive until it can be moved.
     writeFixture(file, "locked");
     HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -215,11 +233,13 @@ void checkHistory(const dx::fs::path& directory) {
     const bool replaced = locked.save(file);
     CloseHandle(lock);
     require(!loaded && !replaced && readFixture(file) == "locked", "a locked history was replaced");
-    require(locked.save(file) && dx::fs::exists(aside) && readFixture(aside) == "locked",
+    const auto third = directory / "notification-history.dat.unreadable-2";
+    require(locked.save(file) && dx::fs::exists(third) && readFixture(third) == "locked",
         "a history that was locked during load was not preserved");
 
     dx::NoticeHistory::eraseFile(file);
-    require(!dx::fs::exists(file) && !dx::fs::exists(aside), "erasing the history left a copy");
+    require(!dx::fs::exists(file) && filesContaining(directory, L".unreadable").empty(),
+        "erasing the history left a copy");
 
     // Erasing after a failed load leaves nothing to set aside, so the next save must still work.
     writeFixture(file, "junk");
@@ -229,14 +249,18 @@ void checkHistory(const dx::fs::path& directory) {
     require(stale.save(file) && dx::fs::exists(file) && !dx::fs::exists(aside), "an erased history blocked the next save");
     dx::NoticeHistory::eraseFile(file);
 
-    const auto age = [&](int days) {
-        writeFixture(aside, "preserved");
-        dx::fs::last_write_time(aside, dx::fs::file_time_type::clock::now() - std::chrono::hours(24 * days));
-        dx::NoticeHistory().load(file);
-        return dx::fs::exists(aside);
+    const auto age = [](const dx::fs::path& copy, int days) {
+        writeFixture(copy, "preserved");
+        dx::fs::last_write_time(copy, dx::fs::file_time_type::clock::now() - std::chrono::hours(24 * days));
     };
-    require(age(6), "the preserved history was removed too early");
-    require(!age(8), "the preserved history outlived the seven days");
+    // Each copy expires on its own.
+    for (const bool firstExpires : {true, false}) {
+        age(aside, firstExpires ? 8 : 6);
+        age(second, firstExpires ? 6 : 8);
+        dx::NoticeHistory().load(file);
+        require(dx::fs::exists(firstExpires ? second : aside), "a preserved history was removed too early");
+        require(!dx::fs::exists(firstExpires ? aside : second), "a preserved history outlived the seven days");
+    }
 }
 
 void checkWriteLoss(const dx::fs::path& directory) {
