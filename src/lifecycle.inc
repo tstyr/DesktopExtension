@@ -188,8 +188,11 @@ void App::shutdown() {
     unreserve();restoreTaskbar();
     recovery.stop();
     clearTip();
-    if(tips){DestroyWindow(tips);tips=nullptr;}
-    tipSurface.reset();barSurface.reset();dockSurface.reset();toolSurface.reset();
+    for(auto tip:{&barTip,&dockTip}){
+        tip->surface.reset();
+        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
+    }
+    barSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
@@ -246,16 +249,16 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar)drawBar(dc,rect);
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
-        if(hwnd==tips){
-            ui::fill(dc,rect,paintKey);
-            ui::label(dc,tipText,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+        if(hwnd==barTip.window||hwnd==dockTip.window){
+            const auto& tip=hwnd==barTip.window?barTip:dockTip;
+            ui::fill(dc,rect,tip.glass?paintKey:materialFor(true).tone);
+            ui::label(dc,tip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
+                DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
         if(hwnd==preview){
             const auto material=materialFor(true);
             ui::fill(dc,rect,material.tone);
-            ui::card(dc,rect,p(dockLabelRadius),CLR_INVALID,palette().line);
-            ui::label(dc,previewTitle,{p(12),rect.bottom-p(dockLabelHeight),rect.right-p(12),rect.bottom},smallFont,
-                palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
+            ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
         }
         EndPaint(hwnd,&drawing);return 0;
     }
@@ -321,7 +324,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==tips)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==barTip.window||hwnd==dockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
