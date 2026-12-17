@@ -7,12 +7,37 @@
 namespace dx {
 namespace {
 using namespace winrt::Windows::Data::Json;
-fs::path location(){auto folder=dataPath();return folder.empty()?fs::path{}:folder/L"notification-history.dat";}
+long long stamp(const FILETIME& f){return static_cast<long long>((static_cast<ULONGLONG>(f.dwHighDateTime)<<32)|f.dwLowDateTime);}
 long long oldest(){
     FILETIME f{};GetSystemTimeAsFileTime(&f);
-    return static_cast<long long>((static_cast<ULONGLONG>(f.dwHighDateTime)<<32)|f.dwLowDateTime)-7LL*24*60*60*10000000;
+    return stamp(f)-7LL*24*60*60*10000000;
+}
+// Where save() sets aside files that load() could not read; later copies add -1, -2 and so on.
+fs::path preserved(fs::path file){file+=L".unreadable";return file;}
+// Never replaces an earlier copy. A file that is already gone needs no copy.
+bool setAside(const fs::path& file){
+    for(int number=0;number<1000;++number){
+        auto copy=preserved(file);
+        if(number)copy+=L"-"+std::to_wstring(number);
+        if(MoveFileExW(file.c_str(),copy.c_str(),0))return true;
+        const auto error=GetLastError();
+        if(error!=ERROR_ALREADY_EXISTS&&error!=ERROR_FILE_EXISTS)return error==ERROR_FILE_NOT_FOUND;
+    }
+    return false;
+}
+// Deletes the copies last written before the cutoff. Each expires with the seven days of history in it.
+void erasePreserved(const fs::path& file,long long cutoff){
+    auto pattern=preserved(file);pattern+=L"*";
+    WIN32_FIND_DATAW found{};
+    const auto search=FindFirstFileW(pattern.c_str(),&found);
+    if(search==INVALID_HANDLE_VALUE)return;
+    do{
+        if(stamp(found.ftLastWriteTime)<cutoff)DeleteFileW((file.parent_path()/found.cFileName).c_str());
+    }while(FindNextFileW(search,&found));
+    FindClose(search);
 }
 }
+fs::path NoticeHistory::location(){auto folder=dataPath();return folder.empty()?fs::path{}:folder/L"notification-history.dat";}
 bool NoticeHistory::accept(const Notice& notice) const {
     const auto key=std::pair{notice.id,notice.time};
     return notice.time>=oldest()&&std::find(ignored.begin(),ignored.end(),key)==ignored.end();
@@ -30,10 +55,12 @@ void NoticeHistory::prune() {
     if(entries.size()>500)entries.resize(500);
     if(ignored.size()>1000)ignored.erase(ignored.begin(),ignored.end()-1000);
 }
-bool NoticeHistory::load() {
-    const auto file=location();
+bool NoticeHistory::load(const fs::path& file) {
     if(file.empty())return false;
+    erasePreserved(file,oldest());
     std::error_code error;const auto size=fs::file_size(file,error);
+    // Anything but a missing or empty file must survive the next save unless it loads below.
+    unreadable=error?error!=std::errc::no_such_file_or_directory:size!=0;
     if(error||size==0||size>6*1024*1024)return false;
     std::ifstream stream(file,std::ios::binary);
     std::vector<BYTE> input(static_cast<size_t>(size));
@@ -56,13 +83,12 @@ bool NoticeHistory::load() {
             if(accept(notice))entries.push_back(std::move(notice));
             if(entries.size()==500)break;
         }
-        prune();ok=true;
+        prune();ok=true;unreadable=false;
     }catch(...){entries.clear();ignored.clear();}
     SecureZeroMemory(plain.pbData,plain.cbData);LocalFree(plain.pbData);
     return ok;
 }
-bool NoticeHistory::save() const {
-    const auto file=location();
+bool NoticeHistory::save(const fs::path& file) {
     if(file.empty())return false;
     try{
         JsonArray stored,hidden;
@@ -89,8 +115,17 @@ bool NoticeHistory::save() const {
         if(!encrypted)return false;
         const std::string payload(reinterpret_cast<char*>(output.pbData),output.cbData);
         LocalFree(output.pbData);
+        if(unreadable){
+            // Move it aside once. If it cannot be moved, do not overwrite it.
+            if(!setAside(file))return false;
+            unreadable=false;
+        }
+        erasePreserved(file,oldest());
         return atomicWrite(file,payload);
     }catch(...){return false;}
 }
-void NoticeHistory::eraseFile(){auto file=location();if(!file.empty())DeleteFileW(file.c_str());}
+void NoticeHistory::eraseFile(const fs::path& file){
+    if(file.empty())return;
+    DeleteFileW(file.c_str());erasePreserved(file,MAXLONGLONG);
+}
 }
