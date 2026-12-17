@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "capsule_motion.h"
 
 namespace dx::ui {
 inline constexpr int capsuleHeight=38;
@@ -32,21 +33,5 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF color);
 void label(HDC dc,std::wstring_view value,RECT area,HFONT font,COLORREF color,UINT flags);
 int textWidth(std::wstring_view value,HFONT font);
 void progress(HDC dc,RECT area,int pct,const Theme& theme,bool knob);
-double ease(double progress);
-// Paints off screen and copies the finished frame once, so a repaint never shows the bare background.
-// draw(dc, area) receives an area of the same size whose origin is (0, 0).
-template<class Draw> void buffered(HDC target,const RECT& area,Draw&& draw) {
-    const int w=area.right-area.left,h=area.bottom-area.top;
-    HDC memory=w>0&&h>0?CreateCompatibleDC(target):nullptr;
-    HBITMAP bitmap=memory?CreateCompatibleBitmap(target,w,h):nullptr;
-    if(bitmap){
-        const auto previous=SelectObject(memory,bitmap);
-        draw(memory,RECT{0,0,w,h});
-        BitBlt(target,area.left,area.top,w,h,memory,0,0,SRCCOPY);
-        SelectObject(memory,previous);
-        DeleteObject(bitmap);
-    }else draw(target,area);
-    if(memory)DeleteDC(memory);
-}
 void releaseResources();
 }

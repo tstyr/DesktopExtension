@@ -114,6 +114,8 @@ void App::buildTool() {
     if(!tool)return;
     const auto focused=GetFocus();
     const int focusId=IsChild(tool,focused)?GetDlgCtrlID(focused):0;
+    const bool freeze=toolType==Tool::settings&&IsWindowVisible(tool);
+    if(freeze)SendMessageW(tool,WM_SETREDRAW,FALSE,0);
     for(auto* pane:{&settingsBody,&settingsNav}){
         if(pane->window)DestroyWindow(pane->window);
         pane->window=nullptr;pane->sections.clear();pane->rules.clear();pane->dragOffset=-1;
@@ -130,6 +132,10 @@ void App::buildTool() {
     toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
     if(toolType==Tool::settings) {
         buildSettings();
+        if(freeze){
+            SendMessageW(tool,WM_SETREDRAW,TRUE,0);
+            RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+        }
         if(focusId){
             auto replacement=GetDlgItem(tool,focusId);
             if(!replacement&&settingsNav.window)replacement=GetDlgItem(settingsNav.window,focusId);
@@ -176,7 +182,7 @@ void App::buildTool() {
         indexApps();fillResults();
     }
     if(!gridButtons.empty()&&focusId)SetFocus(find);
-    InvalidateRect(tool,nullptr,TRUE);
+    InvalidateRect(tool,nullptr,FALSE);
 }
 void App::requestFiles(const std::wstring& input) {
     if(!async)return;
@@ -408,8 +414,7 @@ void App::settingsCommand(int id,int event) {
     default:return;
     }
     if(changed){
-        if(!cfg.showAdditionalClocks)hideTip(clockTip);
-        if(panel==Panel::calendar)updateCalendarClocks();
+        if(id==63)updateCalendarClocks();
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);

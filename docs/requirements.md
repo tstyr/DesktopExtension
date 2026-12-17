@@ -2,6 +2,8 @@
 
 原文は [初期仕様](specification.md)、[alpha.2 仕様](alpha2-specification.md)、[alpha.3 仕様](alpha3-specification.md)、[alpha.4 仕様](alpha4-specification.md) を参照。過去版の状態は各 Git タグに保存した。
 
+最新候補の実装・検証と各 PR の採用判断は [alpha.5 統合台帳](alpha5-integration.md) を参照。
+
 ## alpha.4 の差分と実機検証
 
 | ID | 実装と確認 | 残件 |

@@ -1,10 +1,13 @@
 #include "common.h"
 #include "desktop.h"
 #include "recovery.h"
+#include "data_profile.h"
 #include "services.h"
 #include "weather.h"
 #include "widget.h"
 #include "design.h"
+#include "settings_layout.h"
+#include "capsule_trace.h"
 #include "glass.h"
 #include "icon_images.h"
 #include "system_data.h"
@@ -38,6 +41,7 @@ constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
 constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
 constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
+constexpr wchar_t developmentBarProperty[] = L"DesktopExtension.DevelopmentProfile";
 constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
     L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
     L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
@@ -56,7 +60,6 @@ constexpr int tooltipHeight=29;
 constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
 constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
-constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
@@ -154,7 +157,7 @@ struct AdditionalClock {
     bool valid{};
 };
 struct BarItem { HWND button{}; int pos{},size{}; };
-enum class SettingsColumns { single, equal, action, slider, gallery };
+using ui::SettingsColumns;
 struct SettingsRow {
     std::vector<HWND> controls;
     int height{};
@@ -167,7 +170,6 @@ struct SettingsPane {
     bool scrollHover{};
     std::vector<RECT> sections, rules;
 };
-struct Motion { int x{},y{},wx{},wy{},h{},w{},duration{}; ULONGLONG start{}; };
 struct DropdownPose {double opacity{},offset{};};
 struct DropdownMotion {
     DropdownPose from,to;
@@ -178,7 +180,7 @@ struct DropdownMotion {
 class App {
 public:
     Config cfg;
-    bool safe{},noTaskbar{},exercise{},showSettings{},inspection{},softMaterial{},notificationProbe{};
+    bool safe{},noTaskbar{},exercise{},showSettings{},inspection{},softMaterial{},notificationProbe{},traceCapsule{};
     std::wstring testVideo,gameRule,testCity,initialRoute,reviewAssets;
     int run();
     static LRESULT CALLBACK callback(HWND window,UINT msg,WPARAM w,LPARAM l);
@@ -186,14 +188,11 @@ private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
-    Tooltip dockTip,clockTip;
-    bool clockHoverTracking{};
+    Tooltip dockTip;
     std::array<AdditionalClock,2> additionalClocks;
     bool refreshAdditionalClocks();
     int additionalClockCount() const;
     void updateCalendarClocks();
-    void showClockTip();
-    void layoutClockTip();
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
@@ -205,7 +204,6 @@ private:
     void hideTip(Tooltip& tip);
     void syncTip(Tooltip& tip);
     int currentBarRadius() const;
-    void recordFrame();
     HFONT hero{},mono{};
     HTHUMBNAIL thumbnail{};
     HWND previewImage{};
@@ -260,6 +258,7 @@ private:
     DropdownMotion dropdownMotion;
     DropdownPose dropdownPose;
     RECT dropdownBounds{};
+    int dropdownRadius{-1};
     int selectedModule{};
     ULONGLONG taskViewAt{};
     int panelModule{};
@@ -308,7 +307,9 @@ private:
     void updateMediaControls();
     void updateMediaProgress(bool timelineChanged=false);
     void drawMediaDetails(HDC dc,RECT area);
-    Motion motion;
+    ui::CapsuleMotion motion;
+    std::unique_ptr<ui::CapsuleTrace> capsuleTrace,dropdownTrace;
+    ULONGLONG motionTickStarted{};
     Notice newest;
     std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
@@ -370,7 +371,7 @@ private:
     void taskbar(bool hide,bool explicitlyRequested=false);
     void reconnect();
     void measureBar();
-    void layoutBar();
+    void layoutBar(ui::CapsuleFrameSample* sample=nullptr);
     void animate();
     void scheduleFrame();
     void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
@@ -378,7 +379,7 @@ private:
     void layoutDropdown();
     RECT placeDropdown(int w,int h) const;
     void alignDropdown();
-    void presentDropdown(DropdownPose pose);
+    void presentDropdown(DropdownPose pose,ui::CapsuleFrameSample* sample=nullptr);
     void startDropdown(bool opening,bool changingTab=false);
     void animateDropdown(long long now);
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
@@ -558,7 +559,6 @@ void App::material() {
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
     syncTip(dockTip);
-    syncTip(clockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
@@ -593,6 +593,7 @@ void App::display() {
         L" dpi="+std::to_wstring(dpi)+L" refresh="+std::to_wstring(mode.dmDisplayFrequency));
     reserve();
     measureBar(); layoutBar(); layoutDropdown(); layoutDock();
+    RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if (wallpaper&&wallpaper->active()&&!EqualRect(&old,&screen.rcMonitor)&&!wallpaper->reconnect(screen.rcMonitor))
         startVideo(video);
 }
@@ -637,14 +638,23 @@ void App::reconnect() {
         auto path=video; startVideo(path);
     }
 }
+void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,std::wstring_view reason) {
+    if(trace){
+        const auto report=trace->finish(ticks(),reason,surface);
+        if(!report.empty())log(report);
+    }
+}
+
 void App::measureBar() {
     constexpr int iconButtonWidth=44;
     const auto previous=barItems;
     const auto& media=snapshot.media;
     clock=clockText();
+    auto clockCaption=clock;
+    for(const auto& entry:additionalClocks)if(!entry.time.empty())clockCaption+=L"、"+entry.name+L" "+entry.time;
     const std::array<std::wstring,9> captions{L"検索",L"タスクビュー",
         media.title.empty()?L"メディア":media.title,
-        L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clock,
+        L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clockCaption,
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
@@ -652,7 +662,8 @@ void App::measureBar() {
         measuredMediaWidth=media.title.empty()?iconButtonWidth:
             std::clamp(titleWidth+mediaTitleLeftInset+mediaTitleRightInset+2,79,207);
     }
-    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
+    const int clockWidth=additionalClockCount()>1?114:86;
+    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,clockWidth,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
@@ -671,77 +682,96 @@ void App::measureBar() {
         add(id);
     }
     add(5);add(7);
-    const int h=p(ui::capsuleHeight);
-    if (motion.wx==total&&motion.wy==h&&motion.w) {
+    if(motion.targetWidth()==total&&(!motion.active()||animationsEnabled())){
         const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),[](auto& a,auto& b){
             return a.pos==b.pos&&a.size==b.size;
         });
         if(moved)layoutBar();
         return;
     }
-    motion={motion.w,h,total,h,h,motion.w,ui::widthDuration,ticks()};
-    if (!motion.w||!animationsEnabled()) {
-        motion.start=0;
-        motion.w=total; motion.h=h; layoutBar();
-    } else {
-        LARGE_INTEGER stamp{},frequency{};
-        QueryPerformanceCounter(&stamp);QueryPerformanceFrequency(&frequency);
-        motionStarted=motionLast=stamp.QuadPart;motionFrequency=frequency.QuadPart;
-        motionFrames=0;largestFrame=0;
-        scheduleFrame();
+
+    logCapsuleTrace(capsuleTrace.get(),L"bar",L"retargeted");
+    motion.retarget(total,ui::widthDuration,animationsEnabled());
+    if(!motion.active()){
+        layoutBar();
+        return;
     }
+    LARGE_INTEGER stamp{};
+    motionStarted=motionFrequency&&QueryPerformanceCounter(&stamp)?stamp.QuadPart:0;
+    motionLast=motionStarted;
+    motionTickStarted=ticks();
+    motionFrames=0;largestFrame=0;
+    if(capsuleTrace)capsuleTrace->begin(motionTickStarted);
+    scheduleFrame();
 }
-void App::layoutBar() {
-    if (!motion.w) return;
-    auto w=motion.w,h=motion.h;
-    SetWindowPos(bar,HWND_TOPMOST,screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,screen.rcMonitor.top+p(ui::topInset),
-        w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-    crop(bar,w,h,currentBarRadius());
-    syncSurface(bar);
+void App::layoutBar(ui::CapsuleFrameSample* sample) {
+    const int w=motion.currentWidth(),h=p(ui::capsuleHeight);
+    if(!w)return;
+    const auto layoutStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+    const int x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,y=screen.rcMonitor.top+p(ui::topInset);
+    const RECT bounds{x,y,x+w,y+h};
+    RECT old{};GetWindowRect(bar,&old);
+    if(!EqualRect(&old,&bounds)){
+        SetWindowPos(bar,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        if(width(old)!=w||height(old)!=h)crop(bar,w,h,currentBarRadius());
+        const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+        syncSurface(bar);
+        if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
+    }
     for (auto& item:barItems) if (item.button) {
-        int x=item.pos+(w-motion.wx)/2;
-        const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
-        const bool newlyVisible=visible&&!IsWindowVisible(item.button);
-        SetWindowPos(item.button,nullptr,x,0,item.size,h,
-            SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
-        if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
+        const int left=item.pos+(w-motion.targetWidth())/2;
+        const bool visible=item.size&&left>=p(3)&&left+item.size<=w-p(3);
+        const bool wasVisible=(GetWindowLongPtrW(item.button,GWL_STYLE)&WS_VISIBLE)!=0;
+        if(!visible){if(wasVisible)ShowWindow(item.button,SW_HIDE);continue;}
+        RECT previous{};GetWindowRect(item.button,&previous);
+        MapWindowPoints(HWND_DESKTOP,bar,reinterpret_cast<POINT*>(&previous),2);
+        const RECT next{left,0,left+item.size,h};
+        if(!wasVisible||!EqualRect(&previous,&next))SetWindowPos(item.button,nullptr,left,0,item.size,h,
+            SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
     }
     alignDropdown();
-    if(clockTip.window&&IsWindowVisible(clockTip.window))layoutClockTip();
     updateSpectrumActivity();
-    RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
 void App::scheduleFrame() {
     if(frameArmed)return;
-    if(!frameClock||!motionFrequency){SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;return;}
-    LARGE_INTEGER now{};QueryPerformanceCounter(&now);
-    const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
-    if(!frameDue)frameDue=now.QuadPart+period;
-    else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
-    LARGE_INTEGER time{};
-    time.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
-    if(SetWaitableTimer(frameClock,&time,0,nullptr,nullptr,FALSE))frameArmed=true;
-    else {SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;}
+    LARGE_INTEGER now{};
+    if(frameClock&&motionFrequency&&QueryPerformanceCounter(&now)){
+        const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
+        if(!frameDue)frameDue=now.QuadPart+period;
+        else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
+        if(SetWaitableTimer(frameClock,&due,0,nullptr,nullptr,FALSE)){
+            frameArmed=true;
+            return;
+        }
+        CloseHandle(frameClock);frameClock=nullptr;
+    }
+    frameArmed=SetTimer(bar,animationTimer,8,nullptr)!=0;
+    if(!frameArmed)log(L"Capsule timer unavailable");
 }
 void App::animate() {
     frameArmed=false;
     KillTimer(bar,animationTimer);
-    LARGE_INTEGER frame{};QueryPerformanceCounter(&frame);
-    if(motion.start){
-        const double age=motionFrequency?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motion.start);
-        if(motionFrequency&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
+    LARGE_INTEGER frame{};
+    const bool hasCounter=motionFrequency&&QueryPerformanceCounter(&frame);
+    if(motion.active()){
+        const bool timed=hasCounter&&motionStarted;
+        const double age=timed?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motionTickStarted);
+        if(timed&&motionLast&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
         motionLast=frame.QuadPart;++motionFrames;
-        const double t=std::clamp(age/motion.duration,0.0,1.0);
-        motion.w=static_cast<int>(std::lround(std::lerp(static_cast<double>(motion.x),static_cast<double>(motion.wx),ui::ease(t))));
-        layoutBar();
-        if(t>=1){
-            motion.start=0;
-            log(L"Capsule settled "+std::to_wstring(motion.w)+L"x"+std::to_wstring(motion.h)+L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
+        motion.advance(age);
+        layoutBar(capsuleTrace?capsuleTrace->beginFrame(age):nullptr);
+        if(!motion.active()){
+            logCapsuleTrace(capsuleTrace.get(),L"bar",L"settled");
+            log(L"Capsule settled "+std::to_wstring(motion.currentWidth())+L"x"+std::to_wstring(p(ui::capsuleHeight))+
+                L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
                 L"; largest interval="+std::to_wstring(static_cast<int>(std::round(largestFrame)))+L" ms");
         }
     }
-    animateDropdown(frame.QuadPart);
-    if(motion.start||dropdownMotion.started)scheduleFrame();
+    if(hasCounter)animateDropdown(frame.QuadPart);
+    if(motion.active()||dropdownMotion.started)scheduleFrame();
     else frameDue=0;
 }
 void App::mainCommand(int id) {
@@ -815,7 +845,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();hideTip(clockTip);setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();

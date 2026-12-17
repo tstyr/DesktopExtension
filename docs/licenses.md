@@ -1,5 +1,7 @@
 # 依存・素材
 
+DesktopExtension 本体の公開ライセンスは未決定です。採用する利用条件は開発者二人で合意した上で記録します。
+
 - Win32、C++/WinRT、Media Foundation、D3D11、Common Controls は Windows の API と SDK を使用。外部ランタイムや OSS のバイナリを同梱していません。
 - 実アプリのアイコンは Windows Shell から取得します。各アプリのアイコンファイルは同梱せず、MSIX アイコンはプロジェクトのスクリプトで生成します。
 - ベクター操作アイコンと DesktopExtension のブランドマークは本プロジェクトで作成しました。Pillow は ICO と PNG の再生成にのみ使用します。Release の実行時は Python/Pillow を必要としません。

@@ -13,3 +13,9 @@ Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 - ポータブル版は、終了、単独復旧、タスクバーの表示確認、展開先の削除の順で取り除けます。設定フォルダーは %LOCALAPPDATA%\DesktopExtension です。壁紙の原本は参照元に残ります。
 - 永続通知履歴を有効にした場合、同じフォルダーに notification-history.dat ができます。設定で永続履歴を無効化すると、そのファイルを削除します。標準通知はこの操作で削除されません。
 - 署名済みパッケージではアプリ内の復旧と終了を先に行い、Windows の「インストールされているアプリ」で削除します。MSIX のデータ仮想化と削除後の復元は未検証です。
+
+## 開発プロファイルの復旧
+
+`--dev-profile` で起動しても、単一インスタンスの制御と `%LOCALAPPDATA%\DesktopExtension\taskbar-<セッションID>.state` は配布版と共通です。通常の `--restore-windows` はどちらのモードでも使えます。ガードの診断ログ、設定、履歴は起動時に選んだプロファイルに記録されます。 [開発プロファイル](../CONTRIBUTING.md#開発プロファイル)
+
+開発版を終了するには `DesktopExtension.exe --dev-profile --exit` を使います。標準タスクバーの表示を先に戻したい場合は、同じ EXE の `--restore-windows` を実行します。

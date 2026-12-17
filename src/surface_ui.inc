@@ -1,5 +1,14 @@
 namespace {
 constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
+template<class Paint>
+void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {
+    if(IsRectEmpty(&dirty))return;
+    HDC bufferDc{};
+    const auto buffer=BeginBufferedPaint(target,&dirty,BPBF_COMPATIBLEBITMAP,nullptr,&bufferDc);
+    if(!buffer){paint(target);return;}
+    paint(bufferDc);
+    EndBufferedPaint(buffer,TRUE);
+}
 constexpr int mediaSliderMax=1000;
 constexpr int controlRowLeft=20,controlRowRight=410;
 constexpr int controlVolumeTop=152,controlRowStep=51,controlRowHeight=44;
@@ -62,23 +71,6 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
     }
-    if(hwnd==app.barItems[4].button){
-        if(msg==WM_MOUSEMOVE&&!app.clockHoverTracking&&app.cfg.showAdditionalClocks&&
-            app.requestedPanel!=Panel::calendar&&app.panel!=Panel::calendar&&
-            !IsWindowVisible(app.clockTip.window)){
-            TRACKMOUSEEVENT event{sizeof(event),TME_HOVER|TME_LEAVE,hwnd,HOVER_DEFAULT};
-            app.clockHoverTracking=TrackMouseEvent(&event)!=FALSE;
-        }
-        if(msg==WM_MOUSEHOVER){
-            app.clockHoverTracking=false;
-            app.showClockTip();
-        }
-        if(msg==WM_MOUSELEAVE||msg==WM_NCDESTROY){
-            app.clockHoverTracking=false;
-            app.hideTip(app.clockTip);
-        }
-        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.hideTip(app.clockTip);
-    }
     if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
@@ -101,19 +93,19 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     const bool mediaTrack=app.panel==Panel::media&&hwnd==app.slider;
     if(msg==WM_ERASEBKGND)return 1;
     if(msg==WM_PAINT){
-        PAINTSTRUCT ps{};auto screenDc=BeginPaint(hwnd,&ps);RECT client{};GetClientRect(hwnd,&client);
+        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
         const auto& c=app.palette();
         const auto parent=GetParent(hwnd);
         const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
-        ui::buffered(screenDc,client,[&](HDC dc,const RECT& area){
-            ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,area,controlRow||parent==app.settingsBody.window?c.card:
                 parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
             const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
             const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
             const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
-            ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
+            ui::progress(output,track,value,c,IsWindowEnabled(hwnd));
             if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
-                ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+                ui::card(output,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
         });
         EndPaint(hwnd,&ps);return 0;
     }

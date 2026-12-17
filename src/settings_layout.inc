@@ -22,6 +22,8 @@ void App::buildSettings() {
     find=child(tool,L"EDIT",L"",setting+90,40,55,145,30,WS_TABSTOP|ES_AUTOHSCROLL);
     toolChildren.push_back(find);
     SendMessageW(find,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(settingsSearchCue));
+    // Zero margins keep typed text aligned with the custom-drawn cue.
+    SendMessageW(find,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(0,0));
     if(find)SetWindowSubclass(find,settingsSearchSkin,0,reinterpret_cast<DWORD_PTR>(this));
     for(size_t i=0;i<pages.size();++i)
         settingsLinks.push_back(button(settingsNav.window,pages[i],nav+static_cast<int>(i),0,0,1));
@@ -203,7 +205,7 @@ void App::buildSettings() {
         break;
     case 13:
         group(L"バージョン");
-        note(L"DesktopExtension v0.1.0-alpha.4");
+        note(L"DesktopExtension v0.1.0-alpha.5");
         note(L"Windows 11 x64");
         break;
     }
@@ -216,18 +218,22 @@ void App::layoutSettings() {
     RECT toolArea{};GetClientRect(tool,&toolArea);
     const int sidebar=p(settingsSidebar), header=p(settingsHeader);
     auto move=[](HWND control,int x,int y,int w,int h) {
-        if(control)SetWindowPos(control,nullptr,x,y,std::max(1,w),std::max(1,h),
-            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
+        if(!control)return;
+        const RECT next{x,y,x+std::max(1,w),y+std::max(1,h)};
+        RECT previous{};GetWindowRect(control,&previous);
+        MapWindowPoints(HWND_DESKTOP,GetParent(control),reinterpret_cast<POINT*>(&previous),2);
+        if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),SWP_NOZORDER|SWP_NOACTIVATE);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
     // Keep the native EDIT one line tall and draw its padded frame in the parent.
-    TEXTMETRICW fontMetrics{};
+    int lineHeight=p(20);
     if(const auto dc=GetDC(tool)){
         const auto previous=SelectObject(dc,font);
-        GetTextMetricsW(dc,&fontMetrics);
-        SelectObject(dc,previous);ReleaseDC(tool,dc);
+        TEXTMETRICW text{};
+        if(GetTextMetricsW(dc,&text)&&text.tmHeight)lineHeight=text.tmHeight;
+        SelectObject(dc,previous);
+        ReleaseDC(tool,dc);
     }
-    const int lineHeight=fontMetrics.tmHeight?fontMetrics.tmHeight:p(20);
     const auto moveEdit=[&](HWND control,int x,int top,int w,int leftPadding) {
         move(control,x+leftPadding,top+(p(settingsFieldHeight)-lineHeight)/2,
             w-leftPadding-p(settingsFieldPadding),lineHeight);
@@ -246,26 +252,22 @@ void App::layoutSettings() {
     for(size_t i=0;i<settingsLinks.size();++i)
         move(settingsLinks[i],p(9)-grip,p(4)+static_cast<int>(i)*p(35)-navigation.scroll,sidebar-p(23),p(33));
 
-    const int outer=p(22), gutter=p(8);
-    const int left=outer, content=std::max(p(200),width(mainArea)-outer*2-p(settingsScrollRail));
-    const auto columns=[&](const SettingsRow& row) {
-        if(row.columns==SettingsColumns::gallery)return content>=p(420)?3:2;
-        if(row.columns==SettingsColumns::equal)
-            return std::max(1,std::min(static_cast<int>(row.controls.size()),(content+gutter)/p(row.grouped?102:150)));
-        return static_cast<int>(row.controls.size());
-    };
-    const auto lines=[&](const SettingsRow& row) {
-        const int count=static_cast<int>(row.controls.size()), cols=columns(row);
-        return count&&cols?(count+cols-1)/cols:1;
+    const int left=p(22), content=std::max(p(200),width(mainArea)-left*2-p(settingsScrollRail));
+    const ui::SettingsRowMetrics rowMetrics{p(102),p(150),p(420),p(8),p(5),p(9),p(4),p(8),p(102),p(210),p(57),
+        p(settingsFieldHeight)};
+    const auto layoutRow=[&](const SettingsRow& row) {
+        return ui::measureSettingsRow(row.columns,static_cast<int>(row.controls.size()),
+            row.grouped,content,p(row.height),rowMetrics);
     };
     main.extent=p(26);
-    for(const auto& row:settingsRows)main.extent+=p(row.height)*lines(row);
+    for(const auto& row:settingsRows)main.extent+=layoutRow(row).height();
     main.scroll=std::clamp(main.scroll,0,std::max(0,main.extent-height(mainArea)));
     main.sections.clear();main.rules.clear();
     int y=p(4)-main.scroll;
     bool inSection=false;
     for(const auto& row:settingsRows) {
-        const int cols=std::max(1,columns(row)), rowHeight=p(row.height), totalHeight=lines(row)*rowHeight;
+        const auto layout=layoutRow(row);
+        const int totalHeight=layout.height();
         if(row.grouped) {
             if(!inSection)main.sections.push_back({left,y,left+content,y+totalHeight});
             else{
@@ -275,33 +277,17 @@ void App::layoutSettings() {
         }
         inSection=row.grouped;
         for(size_t i=0;i<row.controls.size();++i) {
-            const auto cell=static_cast<int>(i), col=cell%cols, line=cell/cols;
-            const bool materialCards=!row.grouped&&row.columns==SettingsColumns::equal;
-            const int padding=materialCards?0:row.columns==SettingsColumns::gallery?p(5):p(9);
-            int x=left+padding, w=content-padding*2;
-            int top=y+line*rowHeight+p(4), h=rowHeight-p(8);
-            if(row.columns==SettingsColumns::equal||row.columns==SettingsColumns::gallery){
-                const int step=(w+gutter)/cols;
-                x+=step*col;w=step-gutter;
-            }else if(row.columns==SettingsColumns::action){
-                const int right=std::clamp(w*43/100,p(102),p(210));
-                if(col==0)w-=right+gutter;
-                else{x+=w-right;w=right;}
-            }else if(row.columns==SettingsColumns::slider){
-                const int labelWidth=w*38/100, value=p(57);
-                if(col==0)w=labelWidth;
-                else if(col==1){x+=labelWidth;w-=labelWidth+value;}
-                else{x+=w-value;w=value;}
-            }
             const auto control=row.controls[i];
-            if(control==gameEdit||control==ruleEdit||control==cityEdit)
-                moveEdit(control,x,top+(h-p(settingsFieldHeight))/2,w,p(settingsFieldPadding));
-            else move(control,x,top,w,h);
+            const bool framed=control==gameEdit||control==ruleEdit||control==cityEdit;
+            const auto cell=ui::settingsCell(layout,static_cast<int>(i),framed,rowMetrics);
+            if(framed)moveEdit(control,left+cell.x,y+cell.y,cell.width,p(settingsFieldPadding));
+            else move(control,left+cell.x,y+cell.y,cell.width,cell.height);
         }
         y+=totalHeight;
     }
     settingsLayout=false;
-    RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE|RDW_UPDATENOW);
+    InvalidateRect(settingsBody.window,nullptr,FALSE);
+    InvalidateRect(settingsNav.window,nullptr,FALSE);
 }
 
 RECT App::settingsEditFrame(HWND edit) const {
@@ -370,22 +356,22 @@ LRESULT App::settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM
     const auto c=palette();
     if(message==WM_ERASEBKGND)return 1;
     if(message==WM_PAINT) {
-        PAINTSTRUCT ps{};auto screenDc=BeginPaint(window,&ps);
+        PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
         RECT client{};GetClientRect(window,&client);
-        ui::buffered(screenDc,client,[&](HDC dc,const RECT& area){
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
             const auto background=window==settingsNav.window?c.sidebar:c.base;
-            ui::fill(dc,area,background);
-            for(auto section:pane.sections)ui::card(dc,section,p(11),c.card);
-            for(auto line:pane.rules)ui::fill(dc,line,c.line);
+            ui::fill(output,client,background);
+            for(const auto& section:pane.sections)if(RectVisible(output,&section))ui::card(output,section,p(11),c.card);
+            for(const auto& line:pane.rules)if(RectVisible(output,&line))ui::fill(output,line,c.line);
             if(window==settingsBody.window)
-                for(auto edit:{gameEdit,ruleEdit,cityEdit})drawSettingsEdit(dc,edit,c);
+                for(auto edit:{gameEdit,ruleEdit,cityEdit})drawSettingsEdit(output,edit,c);
             auto track=settingsScrollTrack(pane);
             if(!IsRectEmpty(&track)){
                 InflateRect(&track,-p(4),0);
                 const auto thumb=settingsThumb(pane,track);
                 const bool dragging=pane.dragOffset>=0;
-                ui::card(dc,track,width(track)/2,ui::mix(background,c.line,.75));
-                ui::card(dc,thumb,width(thumb)/2,dragging?c.accent:
+                ui::card(output,track,width(track)/2,ui::mix(background,c.line,.75));
+                ui::card(output,thumb,width(thumb)/2,dragging?c.accent:
                     ui::mix(background,c.quiet,pane.scrollHover?.82:.62));
             }
         });
@@ -449,30 +435,31 @@ LRESULT CALLBACK App::settingLabelSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT
         auto& app=*reinterpret_cast<App*>(context);
         auto& pane=app.settingsBody;
         const auto& c=app.palette();
-        PAINTSTRUCT ps{};auto screenDc=BeginPaint(hwnd,&ps);
+        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);
         RECT client{};GetClientRect(hwnd,&client);
         POINT origin{};MapWindowPoints(hwnd,pane.window,&origin,1);
         const bool grouped=std::any_of(pane.sections.begin(),pane.sections.end(),[&](const RECT& group){return PtInRect(&group,origin)!=FALSE;});
-        ui::buffered(screenDc,client,[&](HDC dc,RECT area){
-            ui::fill(dc,area,grouped?c.card:c.base);
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,client,grouped?c.card:c.base);
+            auto area=client;
             area.left+=app.p(5);area.right-=app.p(3);
             const auto text=windowText(hwnd);
             const HFONT font=key?app.smallFont:app.font;
-            auto previous=SelectObject(dc,font);
+            auto previous=SelectObject(output,font);
             RECT measured=area;
-            DrawTextW(dc,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
-            SelectObject(dc,previous);
-            if(height(measured)<=app.p(25))surfaceText(dc,text,area,font,key?c.quiet:c.text);
-            else {
+            DrawTextW(output,text.c_str(),-1,&measured,DT_CALCRECT|DT_WORDBREAK|DT_NOPREFIX);
+            SelectObject(output,previous);
+            if(height(measured)<=app.p(25))surfaceText(output,text,area,font,key?c.quiet:c.text);
+            else{
                 area.top+=std::max(0,(height(area)-height(measured))/2);
-                ui::label(dc,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
+                ui::label(output,text,area,font,key?c.quiet:c.text,DT_WORDBREAK|DT_END_ELLIPSIS);
             }
         });
         EndPaint(hwnd,&ps);
         return 0;
     }
     if(msg==WM_SETTEXT&&IsWindowVisible(hwnd)){
-        // A static control draws new text itself, outside WM_PAINT; suppress that and repaint once.
+        // The native STATIC normally repaints outside WM_PAINT after setting text.
         SendMessageW(hwnd,WM_SETREDRAW,FALSE,0);
         const auto result=DefSubclassProc(hwnd,msg,w,l);
         SendMessageW(hwnd,WM_SETREDRAW,TRUE,0);
@@ -491,11 +478,13 @@ LRESULT CALLBACK App::settingsSearchSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UI
         const auto dc=msg==WM_PAINT?BeginPaint(hwnd,&ps):reinterpret_cast<HDC>(w);
         RECT area{};
         GetClientRect(hwnd,&area);
-        ui::buffered(dc,area,[&](HDC buffer,RECT bounds){
-            ui::fill(buffer,bounds,c.base);
-            surfaceText(buffer,settingsSearchCue,bounds,app.font,c.quiet);
-        });
-        if(msg==WM_PAINT)EndPaint(hwnd,&ps);
+        const auto paint=[&](HDC output){
+            ui::fill(output,area,c.base);
+            surfaceText(output,settingsSearchCue,area,app.font,c.quiet);
+        };
+        // WM_PRINTCLIENT has no paint rectangle, so it draws straight into the given DC.
+        if(msg==WM_PAINT){bufferedPaint(dc,ps.rcPaint,paint);EndPaint(hwnd,&ps);}
+        else paint(dc);
         return 0;
     }
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingsSearchSkin,key);

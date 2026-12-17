@@ -1,0 +1,55 @@
+#include "../src/settings_layout.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+using namespace dx::ui;
+
+void require(bool condition, const char* message) {
+    if (!condition) {
+        std::fprintf(stderr, "%s\n", message);
+        std::exit(1);
+    }
+}
+
+void cellIs(SettingsCell cell, int x, int y, int width, int height, const char* message) {
+    require(cell.x == x && cell.y == y && cell.width == width && cell.height == height, message);
+}
+}
+
+int main() {
+    const SettingsRowMetrics normal{102, 150, 420, 8, 5, 9, 4, 8, 102, 210, 57, 29};
+    auto row = measureSettingsRow(SettingsColumns::gallery, 5, true, 419, 70, normal);
+    require(row.columns == 2 && row.height() == 210, "narrow gallery must wrap to two columns");
+    cellIs(settingsCell(row, 4, false, normal), 5, 144, 200, 62, "last narrow gallery cell");
+
+    row = measureSettingsRow(SettingsColumns::gallery, 5, true, 420, 70, normal);
+    require(row.columns == 3 && row.height() == 140, "gallery threshold must allow three columns");
+    cellIs(settingsCell(row, 4, false, normal), 144, 74, 131, 62, "last wide gallery cell");
+
+    row = measureSettingsRow(SettingsColumns::equal, 3, false, 200, 38, normal);
+    require(row.columns == 1 && row.height() == 114, "narrow material cards must stack");
+    cellIs(settingsCell(row, 2, false, normal), 0, 80, 200, 30, "material cards span the row");
+    row = measureSettingsRow(SettingsColumns::equal, 3, false, 292, 38, normal);
+    require(row.columns == 2 && row.height() == 76, "material cards need the wider column");
+    cellIs(settingsCell(row, 1, false, normal), 150, 4, 142, 30, "second material card");
+    row = measureSettingsRow(SettingsColumns::equal, 3, true, 200, 38, normal);
+    require(row.columns == 2 && row.height() == 76, "grouped equal row must wrap");
+    cellIs(settingsCell(row, 1, false, normal), 104, 4, 87, 30, "grouped row padding");
+
+    row = measureSettingsRow(SettingsColumns::single, 0, true, 200, 34, normal);
+    require(row.height() == 34, "an empty row must still contribute its height");
+    row = measureSettingsRow(SettingsColumns::action, 2, true, 200, 38, normal);
+    cellIs(settingsCell(row, 0, true, normal), 9, 4, 72, 29, "edit and minimum action width");
+    cellIs(settingsCell(row, 1, false, normal), 89, 4, 102, 30, "right action cell");
+    row = measureSettingsRow(SettingsColumns::action, 2, true, 740, 38, normal);
+    cellIs(settingsCell(row, 1, false, normal), 521, 4, 210, 30, "maximum action width");
+
+    // At 150%, p(9) rounds to 14, p(29) to 44, and p(57) to 86.
+    const SettingsRowMetrics scaled{153, 225, 630, 12, 8, 14, 6, 12, 153, 315, 86, 44};
+    row = measureSettingsRow(SettingsColumns::slider, 3, true, 600, 60, scaled);
+    cellIs(settingsCell(row, 0, false, scaled), 14, 6, 217, 48, "scaled slider label");
+    cellIs(settingsCell(row, 1, true, scaled), 231, 8, 269, 44, "scaled slider edit");
+    cellIs(settingsCell(row, 2, false, scaled), 500, 6, 86, 48, "scaled slider value");
+}

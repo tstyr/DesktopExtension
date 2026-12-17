@@ -80,12 +80,9 @@ void App::timer(UINT_PTR id) {
         auto currentClock=clockText();
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
         const bool minuteChanged=clock!=currentClock;
+        if(minuteChanged)updateCalendarClocks();
         if(secondaryVisible||minuteChanged||panel==Panel::monitor)measureBar();
-        if(panel==Panel::calendar){
-            updateCalendarClocks();
-            if(minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
-        }
-        if(IsWindowVisible(clockTip.window))showClockTip();
+        if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         updateSpectrumActivity();
@@ -156,8 +153,12 @@ void App::init() {
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    if(dataProfile()==DataProfile::development&&!SetPropW(bar,developmentBarProperty,reinterpret_cast<HANDLE>(1))){
+        log(L"Development profile window identification failed");PostQuitMessage(2);return;
+    }
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
+    refreshAdditionalClocks();
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
@@ -183,7 +184,7 @@ void App::init() {
     if(!RegisterHotKey(bar,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F12))log(L"Recovery hotkey unavailable; use command or settings");
     if(!RegisterHotKey(bar,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))log(L"Launcher hotkey unavailable; use bar");
     WTSRegisterSessionNotification(bar,NOTIFY_FOR_THIS_SESSION);
-    displayNotice=RegisterPowerSettingNotification(bar,&screenPower,DEVICE_NOTIFY_WINDOW_HANDLE);
+    displayNotice=RegisterPowerSettingNotification(bar,&GUID_SESSION_DISPLAY_STATUS,DEVICE_NOTIFY_WINDOW_HANDLE);
     if(cfg.hideTaskbar)taskbar(true);
     wallpaper=std::make_unique<Wallpaper>(bar);
     if(!safe){
@@ -206,6 +207,8 @@ void App::init() {
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
+    logCapsuleTrace(capsuleTrace.get(),L"bar",L"shutdown");
+    logCapsuleTrace(dropdownTrace.get(),L"dropdown",L"shutdown");
     indexWorker.request_stop();
     if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
     KillTimer(bar,frameTimer);
@@ -220,10 +223,8 @@ void App::shutdown() {
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
-    for(auto* tip:{&dockTip,&clockTip}){
-        tip->surface.reset();
-        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
-    }
+    dockTip.surface.reset();
+    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
@@ -279,30 +280,34 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
-        PAINTSTRUCT drawing{};HDC screenDc=BeginPaint(hwnd,&drawing);RECT client{};GetClientRect(hwnd,&client);
-        ui::buffered(screenDc,client,[&](HDC dc,const RECT& rect){
+        PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
+        if(hwnd==bar||hwnd==dropdown){
+            auto* trace=hwnd==bar?capsuleTrace.get():dropdownTrace.get();
+            auto* sample=trace?trace->currentFrame():nullptr;
+            const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
             if(hwnd==bar)drawBar(dc,rect);
-            if(hwnd==dropdown)drawDropdown(dc,rect);
-            if(hwnd==dock)drawDock(dc,rect);
-            if(hwnd==tool)drawTool(dc,rect);
-            if(hwnd==dockTip.window||hwnd==clockTip.window){
-                const auto& tip=hwnd==dockTip.window?dockTip:clockTip;
-                ui::fill(dc,rect,tip.glass?paintKey:materialFor(true).tone);
-                const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
-                for(size_t i=0;i<tip.lines.size();++i){
-                    if(tip.lines[i].empty())continue;
-                    const int offset=i==0?0:p(19);
-                    ui::label(dc,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
-                        DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-                }
-            }
-            if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
-            if(hwnd==preview){
-                const auto material=materialFor(true);
-                ui::fill(dc,rect,material.tone);
-                ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
+            else bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawDropdown(output,rect);});
+            if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+        }
+        if(hwnd==dock)drawDock(dc,rect);
+        if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
+        if(hwnd==dockTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
+            const auto& tip=dockTip;
+            ui::fill(output,rect,tip.glass?paintKey:materialFor(true).tone);
+            const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
+            for(size_t i=0;i<tip.lines.size();++i){
+                if(tip.lines[i].empty())continue;
+                const int offset=i==0?0:p(19);
+                ui::label(output,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
+                    DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
             }
         });
+        if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
+        if(hwnd==preview){
+            const auto material=materialFor(true);
+            ui::fill(dc,rect,material.tone);
+            ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
+        }
         EndPaint(hwnd,&drawing);return 0;
     }
     case WM_MEASUREITEM:
@@ -329,14 +334,20 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 area.left+=p(11);area.right-=p(8);
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
             }else if(item.CtlType==ODT_LISTBOX){
-                // Not buffered: icons scaled off screen come out with different edges.
                 drawList(item,hwnd);
-            }else ui::buffered(item.hDC,item.rcItem,[&](HDC dc,const RECT& area){
-                auto frame=item;frame.hDC=dc;frame.rcItem=area;
-                if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
-                    drawGridItem(frame);
-                else drawButton(frame,hwnd);
-            });
+            }else{
+                auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
+                auto* sample=trace?trace->currentFrame():nullptr;
+                const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+                bufferedPaint(item.hDC,item.rcItem,[&](HDC output){
+                    auto frame=item;
+                    frame.hDC=output;
+                    if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
+                        drawGridItem(frame);
+                    else drawButton(frame,hwnd);
+                });
+                if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+            }
             return TRUE;
         }
         break;
@@ -386,7 +397,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window||hwnd==clockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -557,6 +568,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar&&!exiting){display();refreshWindows();}
         return 0;
     case WM_SETTINGCHANGE:case WM_THEMECHANGED:
+        if(hwnd==bar&&!exiting&&msg==WM_SETTINGCHANGE)updateCalendarClocks();
         if(hwnd==bar&&!exiting){material();reserve();layoutDock();}
         return 0;
     case WM_WTSSESSION_CHANGE:
@@ -568,7 +580,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){sleeping=false;reconnect();}
         if(w==PBT_POWERSETTINGCHANGE&&l){
             auto data=reinterpret_cast<POWERBROADCAST_SETTING*>(l);
-            if(IsEqualGUID(data->PowerSetting,screenPower)&&data->DataLength>=sizeof(DWORD))screenOff=*reinterpret_cast<DWORD*>(data->Data)==0;
+            if(IsEqualGUID(data->PowerSetting,GUID_SESSION_DISPLAY_STATUS)&&data->DataLength>=sizeof(DWORD))
+                screenOff=*reinterpret_cast<const DWORD*>(data->Data)==PowerMonitorOff;
         }
         policy();return TRUE;
     case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;
@@ -613,7 +626,13 @@ int App::run() {
     }
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
-    LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);motionFrequency=frequency.QuadPart;
+    const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
+    LARGE_INTEGER frequency{};
+    if(QueryPerformanceFrequency(&frequency))motionFrequency=frequency.QuadPart;
+    if(traceCapsule){
+        capsuleTrace=std::make_unique<ui::CapsuleTrace>();
+        dropdownTrace=std::make_unique<ui::CapsuleTrace>();
+    }
     init();
     MSG msg{};
     for(;;){
@@ -714,6 +733,7 @@ int App::run() {
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();
+    if(bufferedPaint)BufferedPaintUnInit();
     if(frameClock){CloseHandle(frameClock);frameClock=nullptr;}
     return static_cast<int>(msg.wParam);
 }
@@ -726,6 +746,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     std::vector<std::wstring> args;
     for(int i=1;i<argc;++i)args.emplace_back(argv[i]);
     if(argv)LocalFree(argv);
+    const auto profile=takeDataProfile(args);
+    if(!profile)return 2;
+    setDataProfile(*profile);
+    const auto matchesProfile=[&](HWND window){
+        return (GetPropW(window,developmentBarProperty)!=nullptr)==(*profile==DataProfile::development);
+    };
     if(args.size()==3&&args[0]==L"--guard"){
         try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
     }
@@ -738,10 +764,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         auto existing=FindWindowW(barClass,nullptr);
         const auto route=routeNumber(args[1]);
         if(!route)return 2;
+        if(existing&&!matchesProfile(existing))return 4;
         if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
     }
     if(args.size()==1&&args[0]==L"--exit"){
         auto existing=FindWindowW(barClass,nullptr);
+        if(existing&&!matchesProfile(existing))return 4;
         return !existing||PostMessageW(existing,WM_CLOSE,0,0)?0:3;
     }
     try{
@@ -775,6 +803,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
             else if(args[i]==L"--weather"&&i+1<args.size())app.testCity=args[++i];
             else if(args[i]==L"--exercise-capsule")app.exercise=true;
+            else if(args[i]==L"--trace-capsule")app.traceCapsule=true;
             else if(args[i]==L"--video"&&i+1<args.size())app.testVideo=args[++i];
             else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
         }
