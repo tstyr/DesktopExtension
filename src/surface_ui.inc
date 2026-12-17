@@ -9,6 +9,16 @@ std::wstring mediaLength(long long position) {
     return std::to_wstring(seconds/60)+L":"+(seconds%60<10?L"0":L"")+std::to_wstring(seconds%60);
 }
 }
+bool App::tracksButtonHover(HWND target) const {
+    const auto parent=GetParent(target);
+    if(parent==bar){
+        const auto id=GetDlgCtrlID(target);
+        return id!=3&&id!=7;
+    }
+    if(parent==dropdown)return panel!=Panel::media&&panel!=Panel::control;
+    return toolType!=Tool::settings||
+        (parent!=tool&&parent!=settingsBody.window&&parent!=settingsNav.window);
+}
 LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
     auto& app=*reinterpret_cast<App*>(context);
     if(msg==WM_ERASEBKGND)return 1;
@@ -43,21 +53,19 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
     }
-    if(msg==WM_MOUSEMOVE&&!GetPropW(hwnd,buttonHover)){
+    if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
         if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
     }
-    if(msg==WM_MOUSELEAVE){
-        RemovePropW(hwnd,buttonHover);
+    if(msg==WM_MOUSELEAVE&&RemovePropW(hwnd,buttonHover)){
         InvalidateRect(hwnd,nullptr,FALSE);
         app.clearTip(hwnd);
     }
     if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN){
         app.clearTip(hwnd);
-        if(GetParent(hwnd)==app.bar||(GetParent(hwnd)==app.tool&&app.toolType==Tool::apps))
-            SendMessageW(GetParent(hwnd),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+        SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
     }
     if(msg==WM_NCDESTROY){
         app.clearTip(hwnd);
@@ -81,13 +89,15 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
         RECT track{pad,middle-line/2,area.right-pad,middle+line/2+1};
         ui::progress(dc,track,value,c,IsWindowEnabled(hwnd));
-        if(GetFocus()==hwnd)ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
+            ui::card(dc,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
         EndPaint(hwnd,&ps);return 0;
     }
     if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
+    if(msg==WM_LBUTTONDOWN)SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
     const auto result=DefSubclassProc(hwnd,msg,w,l);
-    if(msg==TBM_SETPOS||msg==WM_LBUTTONDOWN||msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP||
-       msg==WM_KEYDOWN||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_ENABLE)
+    if(msg==TBM_SETPOS||msg==WM_LBUTTONDOWN||(msg==WM_MOUSEMOVE&&(w&MK_LBUTTON))||msg==WM_LBUTTONUP||
+       msg==WM_KEYDOWN||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_UPDATEUISTATE||msg==WM_ENABLE)
         InvalidateRect(hwnd,nullptr,FALSE);
     return result;
 }
@@ -262,6 +272,8 @@ void App::audioChanged(HWND ctrl) {
     if(GetDlgCtrlID(ctrl)==detail+30&&services&&snapshot.media.seek){
         services->transport(4,snapshot.media.start+snapshot.media.length*value/1000);
         snapshot.media.position=snapshot.media.length*value/1000;mediaAt=ticks();
+        updateMediaProgress();
+        return;
     }
     if(GetDlgCtrlID(ctrl)==detail+33&&async){
         std::thread([state=async,display=monitor,target=static_cast<int>(value)]{
@@ -276,7 +288,7 @@ void App::audioChanged(HWND ctrl) {
 void App::drawMediaDetails(HDC dc,RECT area) {
     const auto c=palette();
     const auto& media=snapshot.media;
-    const int x=p(20),y=p(46)-dropdownInset(),side=p(104);
+    const int x=p(20),y=p(44)-dropdownInset(),side=p(80);
     const auto artArea=symbolAt(x,y,side);
     if(art)drawArtwork(dc,artArea);
     else{
@@ -284,7 +296,7 @@ void App::drawMediaDetails(HDC dc,RECT area) {
         const int iconSide=side*2/5;
         ui::icon(dc,Glyph::music,symbolAt(x+(side-iconSide)/2,y+(side-iconSide)/2,iconSide),c.accent);
     }
-    const int titleX=x+side+p(18),titleY=p(43)-dropdownInset();
+    const int titleX=x+side+p(18),titleY=p(47)-dropdownInset();
     const auto caption=media.title.empty()?L"再生中のメディアがありません":media.title;
     surfaceText(dc,caption,{titleX,titleY,area.right-p(18),titleY+p(35)},heading,c.text);
     if(!media.title.empty()){
@@ -337,14 +349,10 @@ void App::drawPanelContent(HDC dc,RECT area) {
     }
     if(panel==Panel::media){
         const auto& m=snapshot.media;
-        const auto elapsed=m.playing&&mediaAt&&ticks()>mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
-        const auto position=m.length>0?std::min(m.length,m.position+elapsed):0LL;
-        text(m.length>0?mediaLength(position):L"—",21,166,48,24,mono,c.quiet);
-        text(m.length>0?mediaLength(m.length):L"—",382,166,55,24,mono,c.quiet);
-        if(m.seek&&m.length>0&&slider&&!GetCapture()){
-            SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(1000*position/m.length));
-        }else if(!slider){
-            ui::progress(dc,dropdownContent({p(75),p(176),p(371),p(181)}),0,c,false);
+        text(m.length>0?mediaLength(mediaPosition()):L"—",19,185,46,24,mono,c.quiet);
+        text(m.length>0?mediaLength(m.length):L"—",345,185,49,24,mono,c.quiet);
+        if(!slider||!(GetWindowLongPtrW(slider,GWL_STYLE)&WS_VISIBLE)){
+            ui::progress(dc,dropdownContent({p(69),p(194),p(332),p(199)}),0,c,false);
         }
     }
     if(panel==Panel::notice){
@@ -356,11 +364,44 @@ void App::drawPanelContent(HDC dc,RECT area) {
     }
     if(panel==Panel::wallpaper)section(Glyph::wallpaper,L"壁紙",status.empty()?L"最近使った壁紙":status);
     if(panel==Panel::fresh){
-        ui::card(dc,{p(14),p(16),p(56),p(58)},p(13),c.card,c.line);
-        ui::icon(dc,Glyph::bell,symbolAt(p(24),p(26),p(22)),c.accent);
-        text(newest.app,69,14,325,24,smallFont,c.accent);
-        text(newest.title,69,42,325,29,heading,c.text);
-        text(newest.body,70,76,325,31,font,c.quiet);
+        ui::card(dc,{p(12),p(12),p(45),p(45)},p(10),c.card,c.line);
+        ui::icon(dc,Glyph::bell,symbolAt(p(20),p(20),p(17)),c.accent);
+        text(newest.app,55,9,255,20,smallFont,c.accent);
+        text(newest.title,55,29,255,24,bold,c.text);
+        text(newest.body,55,54,255,25,font,c.quiet);
+    }
+}
+
+void App::updateSpectrumActivity() {
+    const auto& media=snapshot.media;
+    const bool active=media.playing&&!media.title.empty()&&IsWindowVisible(barItems[2].button)&&animationsEnabled();
+    if(active==spectrumActive)return;
+    spectrumActive=active;
+    spectrum.setEnabled(active);
+    if(active)SetTimer(bar,spectrumTimer,33,nullptr);
+    else {KillTimer(bar,spectrumTimer);refreshSpectrum();}
+}
+
+void App::refreshSpectrum() {
+    const auto current=spectrumActive?spectrum.levels():SpectrumLevels{};
+    if(current==spectrumLevels)return;
+    spectrumLevels=current;
+    const auto button=barItems[2].button;
+    RECT bounds{};
+    if(GetClientRect(button,&bounds)){
+        bounds.left=bounds.right-p(26);
+        InvalidateRect(button,&bounds,FALSE);
+    }
+}
+
+void App::drawSpectrum(HDC dc,RECT bounds) {
+    const auto& c=palette();
+    const int middle=height(bounds)/2,start=bounds.right-p(24);
+    for(size_t i=0;i<spectrumLevels.size();++i){
+        const int column=start+p(4*static_cast<int>(i));
+        const int barHeight=p(3+static_cast<int>(spectrumLevels[i]));
+        ui::card(dc,{column,middle-barHeight/2,column+p(2),middle+(barHeight+1)/2},p(1),
+            spectrumLevels[i]?c.accent:c.quiet);
     }
 }
 

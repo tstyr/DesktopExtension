@@ -38,14 +38,14 @@ void App::layoutDropdown() {
     if(!dropdown||panel==Panel::closed)return;
     SIZE size{};
     switch(panel){
-    case Panel::media:size={446,211};break;
+    case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
     case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
     case Panel::monitor:size={422,278};break;
     case Panel::calendar:size={316,298};break;
     case Panel::wallpaper:size={480,312};break;
     case Panel::weather:size={482,395};break;
-    case Panel::fresh:size={416,126};break;
+    case Panel::fresh:size={328,94};break;
     default:return;
     }
     RECT barBounds{};
@@ -155,7 +155,7 @@ bool App::overDropdown(POINT position) const {
 
 void App::changePanel(bool changingTab) {
     panel=requestedPanel;
-    panelModule=panel==Panel::fresh?6:selectedModule;
+    panelModule=panel==Panel::fresh?0:selectedModule;
     refreshRadioPanel=false;
     clearTip();
     if(panel==Panel::calendar)changeCalendarMonth(0);
