@@ -1,0 +1,34 @@
+name: "性能の問題"
+description: "対象処理の測定条件と改善目標を共有する"
+title: "[性能] "
+body:
+  - type: markdown
+    attributes:
+      value: "添付前に認証情報、通知本文、個人設定、個人パス、不要な位置情報を伏せてください。"
+  - type: textarea
+    id: module
+    attributes:
+      label: "対象モジュール"
+      description: "対象機能、版またはコミット、遅くなる操作を記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: "測定環境と測定条件"
+      description: "Windows ビルド、CPU・GPU、画面数・DPI・Hz、ウォームアップ、採取時間、動画や他アプリの状態、集計対象プロセスを記載してください。"
+  - type: textarea
+    id: baseline
+    attributes:
+      label: "変更前の結果"
+      description: "CPU 平均、Private Working Set、GPU、フレーム間隔と最大遅延を分かる範囲で記載してください。起動の問題では入力準備までの時間も記載してください。"
+  - type: textarea
+    id: cause
+    attributes:
+      label: "想定される原因"
+      description: "確かめた事実と仮説が分かるように記載してください。"
+  - type: textarea
+    id: target
+    attributes:
+      label: "改善目標"
+      description: "対象とする指標、比較条件、維持する画質や操作を記載してください。"

@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "capsule_motion.h"
 
 namespace dx::ui {
 inline constexpr int capsuleHeight=38;
@@ -31,6 +32,5 @@ void icon(HDC dc,Glyph glyph,RECT area,COLORREF color);
 void label(HDC dc,std::wstring_view value,RECT area,HFONT font,COLORREF color,UINT flags);
 int textWidth(std::wstring_view value,HFONT font);
 void progress(HDC dc,RECT area,int pct,const Theme& theme,bool knob);
-double ease(double progress);
 void releaseResources();
 }

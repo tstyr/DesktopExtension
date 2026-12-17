@@ -17,18 +17,12 @@ Windows 11 x64 の標準デスクトップに、可変カプセル、Dock、壁�
 
 [初期仕様](specification.md) と [alpha.4 仕様](alpha4-specification.md) が仕様の出発点です。実装・実機確認・残件の区別は [要求台帳](requirements.md) に記録しています。旧版との差分は [変更履歴](../CHANGELOG.md) を参照してください。
 
-## コードの地図
+## 作業を始めるとき
 
-| 変更対象 | 主な入口 |
-|---|---|
-| 起動・引数・メッセージ・パネル状態 | [`src/main.cpp`](../src/main.cpp)、[`src/lifecycle.inc`](../src/lifecycle.inc) |
-| カプセル・コントロール・ガラス | [`src/surface_ui.inc`](../src/surface_ui.inc)、[`src/panels_ui.inc`](../src/panels_ui.inc)、[`src/glass.cpp`](../src/glass.cpp)、[`src/design.cpp`](../src/design.cpp) |
-| 設定・共通レイアウト | [`src/settings_ui.inc`](../src/settings_ui.inc)、[`src/settings_layout.inc`](../src/settings_layout.inc) |
-| Dock・アイコン | [`src/dock_ui.inc`](../src/dock_ui.inc)、[`src/icon_images.cpp`](../src/icon_images.cpp) |
-| 動画壁紙・重なり・全画面判定 | [`src/desktop.cpp`](../src/desktop.cpp)、[`App::policy` のある main.cpp](../src/main.cpp) |
-| 復旧・ガード | [`src/recovery.cpp`](../src/recovery.cpp)、[`docs/recovery.md`](recovery.md) |
-| メディア・通知・履歴・監視 | [`src/services.cpp`](../src/services.cpp)、[`src/history.cpp`](../src/history.cpp)、[`src/system_data.cpp`](../src/system_data.cpp) |
-| ビルド・配布・検証 | [`CMakePresets.json`](../CMakePresets.json)、[`packaging/`](../packaging/)、[`tests/`](../tests/) |
+- 環境構築、初回ビルド、Codex Cloud・CLI と Claude Code、Issue から PR までの流れを確認します。 [開発ガイド](../CONTRIBUTING.md) · [AI 共通ルール](../AGENTS.md)
+- 対象の実装ファイル、モジュールの依存、二人で共有する設定・描画・メッセージ・復旧処理を確認します。 [アーキテクチャと担当分担](architecture.md)
+- 検証は Windows CI の形状・設定データと実機の操作を分けます。Issue の優先順位、既存 Issue の依存、次期候補を確認し、Windows 環境を使える担当を決めます。 [バックログ](backlog.md)
+- GitHub の運用、管理権限が制限される場合の手順、リリースと配布を確認します。 [管理者ガイド](github-maintenance.md) · [セキュリティと重大障害の報告](../SECURITY.md)
 
 ## 現時点の確認と優先順位
 
@@ -41,10 +35,10 @@ alpha.4 は Windows 11・150% DPI・120 Hz で、設定14ページ、リサイ�
 | 3 | 実機マトリクス | 100・125・200% DPIの実画面、混在DPI、実ゲームの停止・復帰、スリープ復帰を確認する。 |
 | 4 | 通知と復旧の境界条件 | 通知の許可・取消・実履歴、Explorer 再起動からの復旧を検証する。 |
 
-作業の分担例は、片方が設定・描画・性能、もう片方が実機マトリクス・通知・復旧です。Shell 互換、設定の互換性、配布条件は一緒にレビューします。優先順位や担当は [Issues](https://github.com/tstyr/DesktopExtension/issues) で更新します。
+UI・テーマ・アニメーションと Windows 連携・性能検証を分担し、App Core、描画基盤、設定スキーマ、ビルド・配布は一緒にレビューします。優先順位や担当は [Issues](https://github.com/tstyr/DesktopExtension/issues) で更新します。
 
 ガラスは透過と色・縁・影の合成です。真の背景ぼかしは未実装です。ポータブル版で通知イベントが使えない環境では約15秒間隔の差分取得になります。署名済み MSIX でのインストールと削除は未検証です。 [既知の問題](known-issues.md) · [性能の条件と生データの見方](alpha4-performance.md)
 
 ## 友達に送る文面
 
-> DesktopExtension を一緒に開発するために、非公開の GitHub リポジトリを用意しました。招待を承認したら、まず [引き継ぎガイド](https://github.com/tstyr/DesktopExtension/blob/main/docs/handoff.md) と [alpha.4の配布版](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) を見てください。Windows 11 で標準タスクバーを表示したまま試せます。最初にあなたのPCでビルド・起動できるか確認して、DPIや動画壁紙の挙動の違いを [Issues](https://github.com/tstyr/DesktopExtension/issues) に残せると助かります。作業は Issue ごとに分担し、PR でお互いにレビューしましょう。
+> DesktopExtension を一緒に開発するため、まず [引き継ぎガイド](https://github.com/tstyr/DesktopExtension/blob/main/docs/handoff.md) と [alpha.4の配布版](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) を見てください。Windows 11 で標準タスクバーを表示したまま試せます。最初にあなたのPCでビルド・起動できるか確認して、DPIや動画壁紙の挙動の違いを [Issues](https://github.com/tstyr/DesktopExtension/issues) に残せると助かります。作業は Issue ごとに分担し、PR でお互いにレビューしましょう。

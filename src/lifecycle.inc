@@ -182,6 +182,8 @@ void App::init() {
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
+    logCapsuleTrace(capsuleTrace.get(),L"bar",L"shutdown");
+    logCapsuleTrace(dropdownTrace.get(),L"dropdown",L"shutdown");
     if(index){std::lock_guard lock(index->mutex);index->owner=nullptr;}
     if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
     KillTimer(bar,frameTimer);
@@ -252,8 +254,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
         PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
-        if(hwnd==bar)drawBar(dc,rect);
-        if(hwnd==dropdown)drawDropdown(dc,rect);
+        if(hwnd==bar||hwnd==dropdown){
+            auto* trace=hwnd==bar?capsuleTrace.get():dropdownTrace.get();
+            auto* sample=trace?trace->currentFrame():nullptr;
+            const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+            if(hwnd==bar)drawBar(dc,rect);
+            else drawDropdown(dc,rect);
+            if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+        }
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
         if(hwnd==barTip.window||hwnd==dockTip.window){
@@ -301,7 +309,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     drawButton(frame,hwnd);
                     EndBufferedPaint(buffer,TRUE);
                 }else drawButton(item,hwnd);
-            }else drawButton(item,hwnd);
+            }else{
+                auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
+                auto* sample=trace?trace->currentFrame():nullptr;
+                const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+                drawButton(item,hwnd);
+                if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+            }
             return TRUE;
         }
         break;
@@ -523,7 +537,12 @@ int App::run() {
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
-    LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);motionFrequency=frequency.QuadPart;
+    LARGE_INTEGER frequency{};
+    if(QueryPerformanceFrequency(&frequency))motionFrequency=frequency.QuadPart;
+    if(traceCapsule){
+        capsuleTrace=std::make_unique<ui::CapsuleTrace>();
+        dropdownTrace=std::make_unique<ui::CapsuleTrace>();
+    }
     init();
     MSG msg{};
     for(;;){
@@ -586,6 +605,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     std::vector<std::wstring> args;
     for(int i=1;i<argc;++i)args.emplace_back(argv[i]);
     if(argv)LocalFree(argv);
+    const auto profile=takeDataProfile(args);
+    if(!profile)return 2;
+    setDataProfile(*profile);
     if(args.size()==3&&args[0]==L"--guard"){
         try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
     }
@@ -598,6 +620,8 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         auto existing=FindWindowW(barClass,nullptr);
         const auto route=routeNumber(args[1]);
         if(!route)return 2;
+        // A dev launch must not send its requested route to a running product instance.
+        if(existing&&*profile==DataProfile::development)return 4;
         if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
     }
     if(args.size()==1&&args[0]==L"--exit"){
@@ -635,6 +659,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
             else if(args[i]==L"--weather"&&i+1<args.size())app.testCity=args[++i];
             else if(args[i]==L"--exercise-capsule")app.exercise=true;
+            else if(args[i]==L"--trace-capsule")app.traceCapsule=true;
             else if(args[i]==L"--video"&&i+1<args.size())app.testVideo=args[++i];
             else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
         }

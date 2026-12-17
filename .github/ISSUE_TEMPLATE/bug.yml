@@ -1,0 +1,47 @@
+name: "不具合報告"
+description: "再現できる問題と動作環境を共有する"
+title: "[不具合] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "添付前に認証情報、通知本文、個人設定、個人パス、不要な位置情報を伏せてください。"
+  - type: textarea
+    id: summary
+    attributes:
+      label: "不具合の概要"
+      description: "起きた問題を簡潔に記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "再現手順"
+      description: "初期状態から問題が発生するまでの手順と、再現頻度（例 3 回中 2 回）を記載してください。"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "期待される動作"
+      description: "どのような動作になると期待しましたか。"
+  - type: textarea
+    id: actual
+    attributes:
+      label: "実際の動作"
+      description: "見えた挙動とエラーコード、操作への影響を記載してください。"
+  - type: textarea
+    id: environment
+    attributes:
+      label: "バージョンと動作環境"
+      description: "分かる範囲で DesktopExtension の版・コミット、Windows のバージョンとビルド、CPU・GPU、モニター数、各画面の DPI・Hz、ライト・ダーク・システム連動を記載してください。"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "スクリーンショットとログ"
+      description: "該当箇所を切り出し、通知本文、個人パス、位置情報、認証情報を伏せてください。"
+  - type: textarea
+    id: recovery
+    attributes:
+      label: "復旧手順"
+      description: "試した復旧操作と結果を書いてください。タスクバーに影響した場合は復旧の可否も記載してください。"

@@ -37,7 +37,7 @@ void App::layoutDropdown() {
     RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
 
-void App::presentDropdown(DropdownPose pose) {
+void App::presentDropdown(DropdownPose pose,ui::CapsuleFrameSample* sample) {
     if(!dropdown||IsRectEmpty(&dropdownBounds))return;
     const BYTE previous=dropdownAlpha();
     const bool visible=IsWindowVisible(dropdown)!=FALSE;
@@ -64,21 +64,31 @@ void App::presentDropdown(DropdownPose pose) {
             SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOREDRAW);
     if(!visible){
         ShowWindow(dropdown,SW_SHOWNOACTIVATE);
+        const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
         syncSurface(dropdown);
+        if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
         RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
         if(panel!=Panel::fresh)SetForegroundWindow(dropdown);
-    }else if(dropdownGlass&&!dropdownSurface.present(bounds,alpha)){
-        dropdownGlass=false;
-        dropdownSurface.hide();
-        SetLayeredWindowAttributes(dropdown,0,alpha,LWA_ALPHA);
-        RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }else if(dropdownGlass){
+        const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+        const bool presented=dropdownSurface.present(bounds,alpha);
+        if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+        if(!presented){
+            dropdownGlass=false;
+            dropdownSurface.hide();
+            SetLayeredWindowAttributes(dropdown,0,alpha,LWA_ALPHA);
+            RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+        }
     }
 }
 
 void App::startDropdown(bool opening,bool changingTab) {
     const DropdownPose target{opening?1.0:0.0,opening||changingTab?0.0:-4.0};
-    if(!full&&dropdownMotion.started&&dropdownMotion.to.opacity==target.opacity&&dropdownMotion.to.offset==target.offset)return;
-    if(full||!motionFrequency||!animationsEnabled()||dropdownPose.opacity==target.opacity){
+    LARGE_INTEGER now{};
+    const bool animate=!full&&motionFrequency&&animationsEnabled()&&QueryPerformanceCounter(&now);
+    if(animate&&dropdownMotion.started&&dropdownMotion.to.opacity==target.opacity&&dropdownMotion.to.offset==target.offset)return;
+    logCapsuleTrace(dropdownTrace.get(),L"dropdown",L"retargeted");
+    if(!animate||dropdownPose.opacity==target.opacity){
         dropdownMotion.started=0;
         presentDropdown(target);
         if(!opening&&panel!=requestedPanel)changePanel(changingTab);
@@ -87,9 +97,8 @@ void App::startDropdown(bool opening,bool changingTab) {
     if(opening&&!IsWindowVisible(dropdown))presentDropdown({1.0/255,changingTab?0.0:-6.0});
     const int duration=opening?(changingTab?100:170):(changingTab?72:112);
     const double range=std::abs(target.opacity-dropdownPose.opacity);
-    LARGE_INTEGER now{};
-    QueryPerformanceCounter(&now);
     dropdownMotion={dropdownPose,target,std::max(45,static_cast<int>(std::lround(duration*range))),0,now.QuadPart,now.QuadPart,0};
+    if(dropdownTrace)dropdownTrace->begin(ticks());
     scheduleFrame();
 }
 
@@ -102,12 +111,16 @@ void App::animateDropdown(long long now) {
     const double offset=std::lerp(dropdownMotion.from.offset,dropdownMotion.to.offset,eased);
     double opacity=std::lerp(dropdownMotion.from.opacity,dropdownMotion.to.opacity,eased);
     if(t<1)opacity=std::clamp(opacity,1.0/255,254.0/255);
-    presentDropdown({opacity,offset});
+    auto* sample=dropdownTrace?dropdownTrace->beginFrame(elapsed):nullptr;
+    const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+    presentDropdown({opacity,offset},sample);
+    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before)-sample->surfaceMs;
     dropdownMotion.maxInterval=std::max(dropdownMotion.maxInterval,1000.0*(now-dropdownMotion.last)/motionFrequency);
     dropdownMotion.last=now;
     ++dropdownMotion.updates;
     if(t<1)return;
     dropdownMotion.started=0;
+    logCapsuleTrace(dropdownTrace.get(),L"dropdown",L"settled");
     log(L"Dropdown "+std::wstring(opening?L"opened":L"closed")+L" at "+std::to_wstring(displayHz)+
         L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(dropdownMotion.updates)+
         L"; largest update interval="+std::to_wstring(dropdownMotion.maxInterval)+L" ms");

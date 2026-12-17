@@ -1,0 +1,62 @@
+# 実装の構成と担当分担
+
+現行の設計判断、設定スキーマ、描画仕様は [設計](design.md) と [alpha.4 の描画とレイアウト](alpha4-rendering.md) を参照してください。
+
+## モジュールと依存関係
+
+| 範囲 | 主な実装ファイル | 依存する状態・処理 | 担当案 |
+| --- | --- | --- | --- |
+| App Core | [main.cpp](../src/main.cpp)、[lifecycle.inc](../src/lifecycle.inc)、[common.h](../src/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
+| トップバー・メディア・コントロールセンター | [main.cpp](../src/main.cpp)、[dropdown.inc](../src/dropdown.inc)、[surface_ui.inc](../src/surface_ui.inc)、[panels_ui.inc](../src/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
+| Dock | [dock_ui.inc](../src/dock_ui.inc)、[icon_images.cpp](../src/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| テーマ・描画・アニメーション | [design.h](../src/design.h)、[design.cpp](../src/design.cpp)、[glass.h](../src/glass.h)、[glass.cpp](../src/glass.cpp)、[main.cpp](../src/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
+| 通知・メディアサービス | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[history.cpp](../src/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
+| 壁紙・ウィジェット | [desktop.cpp](../src/desktop.cpp)、[thumbnails.cpp](../src/thumbnails.cpp)、[widget.cpp](../src/widget.cpp)、[weather.cpp](../src/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
+| システム監視・ディスプレイ・復旧 | [system_data.cpp](../src/system_data.cpp)、[desktop.cpp](../src/desktop.cpp)、[main.cpp](../src/main.cpp)、[recovery.cpp](../src/recovery.cpp) | CPU/RAM・PDH、WinEvent、DPI とモニター情報、AppBar、Explorer の識別と子ガード | B |
+| 設定スキーマ・ビルド・配布 | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[CMakeLists.txt](../CMakeLists.txt)、[Presets](../CMakePresets.json)、[CI](../.github/workflows/windows-release.yml)、[packaging](../packaging/) | 設定の読み書きとバックアップ、Windows SDK、CTest、ポータブル ZIP、MSIX | 共通 |
+| 性能検証 | [tests](../tests/)、[alpha.4 性能比較](alpha4-performance.md) | リリース EXE と候補の入力準備、関連プロセスの集計、フレーム計測 | B、画面・モーションを A と確認 |
+
+## 共有状態とイベント
+
+- `App` の定義と UI・ライフサイクルの `.inc` は `main.cpp` の同じ翻訳単位に入ります。設定レイアウトは `settings_ui.inc` から取り込みます。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
+- 設定の行・列、折り返し、各セルの矩形は `settings_layout.*` が計算します。App は既存の DPI・UI 倍率で換算した寸法を渡し、設定ペインや子 HWND、スクロール位置、フォーカス、`SetWindowPos` を引き続き管理します。カラムの境界、空行、入力欄の高さを [計算テスト](../tests/SettingsLayoutScenario.cpp) で確認します。
+- `App::callback` は `GWLP_USERDATA` から App を取り出して `handle` へ渡します。サービス・バックグラウンド処理は `WM_SERVICE` や専用の `WM_APP` メッセージで結果を通知します。ラジオやファイル検索の `AsyncSurface` とアプリ索引は mutex で保護され、終了時に所有 HWND が外れます。ファイル検索は世代で古い応答を判別します。
+- `WM_DISPLAYCHANGE`・`WM_DPICHANGED` で画面情報と配置を再計算します。現行の `display()` の基準は座標原点側のプライマリ画面とバーの DPI です。テーマ変更は素材を更新し、電源・セッション通知や前面ウィンドウの変化は Dock・壁紙のポリシーに伝わります。
+- `lifecycle.inc` の `WM_TIMER` は 1 秒の定期更新とガードの心拍、Dock の端検知、再配置、設定の遅延保存、検索、壁紙フレームを振り分けます。トップバーの幅と独立した詳細パネルは、ディスプレイ周期に合わせた待機可能タイマーを共有します。利用できないときはウィンドウタイマーへ切り替えます。Dock と設定には別のモーションタイマーがあります。 [計測手順](alpha5-performance.md)
+- 設定は `services.cpp` の `Config` が読み書きします。`schemaVersion` 1 と、スキーマ番号のない旧設定を扱い、既定値・範囲制限・インポートを通します。設定・通知履歴・復旧記録は [設計](design.md) で扱うローカルデータです。
+- AppBar の予約は App が管理し、標準タスクバーの非表示は同じ EXE の `--guard` で起動したガードの準備後に行います。復旧記録の対象は Explorer の HWND・PID・生成時刻で照合します。通常終了、明示復旧、強制終了後のガード復旧と、`TaskbarCreated` 後の再接続が関係します。 [復旧手順](recovery.md)
+
+## 並行開発で先に相談するファイル
+
+| ファイル | 競合しやすい変更 | レビューで共有する点 |
+| --- | --- | --- |
+| `main.cpp`、`lifecycle.inc`、`common.h` | UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
+| `dropdown.inc`、`surface_ui.inc`、`panels_ui.inc`、`design.*`、`glass.*` | メディアとコントロールの配置、テーマ、形状、透過入力 | 共通のトークンと描画境界、実機の明暗・DPI・フレーム間隔 |
+| `settings_ui.inc`、`settings_layout.inc`、`services.*` | 画面変更、設定項目、通知とメディアサービス | 旧設定と既定値、入出力、設定保存の所有者 |
+| `desktop.*`、`recovery.*` | 全画面と電源状態、Explorer 再接続、復旧記録 | OS API の失敗時の動作、通常終了と異常時復旧の両方 |
+| `CMakeLists.txt`、`CMakePresets.json`、`.github/workflows/windows-release.yml` | モジュール分離とテスト登録、SDK と CI | ターゲットの利用側、Windows ビルドと両テストへの影響 |
+
+同じファイルを編集する前に、関数単位で担当と合わせる順序を Issue・PR に書きます。共通担当の変更は双方でレビューします。 [開発ガイド](../CONTRIBUTING.md)
+
+## alpha.5 着手時の所有権調査
+
+基準の `v0.1.0-alpha.4` と共同開発基盤のソースを確認した。既存 ADR は設計経緯を示す。実装では ADR-01 の ShellHost に相当する具象クラスは `App` で、アプリ内の UI、設定、サービスの接続を担う。設定スキーマは引き続き `Config` の version 1。Win32 メッセージ ID、タイマー ID、子コントロール ID は `main.cpp` と `.inc` 内で直接参照される。
+
+| リソース・境界 | 所有者と終了順 |
+| --- | --- |
+| HWND、入力、タイマー | UI スレッドの `App` がバー、Dock、設定、AppBar、子 HWND を所有。子は親の破棄に従う。画像を伴う DWM プレビューは Dock の処理で登録解除する。 `WM_TIMER` はバーで App に入り、終了時のウィンドウ破棄でも消える。カプセルの待機可能ハンドルは `run()` の終了時に閉じる。 |
+| 可視素材と描画 | 各 `GlassSurface` が素材・入力 HWND、メモリ HDC、選択前の GDI オブジェクト、DIB を所有する。破棄前に選択を戻す。 `SetWindowRgn` 成功後のリージョンは OS が所有し、失敗時は呼び出し元が破棄する。App はフォントとブラシ、描画モジュールは Direct2D／DirectWrite リソースと文字レイアウトを解放する。 |
+| Windows メッセージ・相互参照 | `settingsPaneMessage` が子ペインのコマンドを親へ `SendMessageW` で転送し、親の操作・フォーカスはペインのスクロールを呼ぶ。 `serviceChanged` はスナップショット更新から `panelWidgets`・`measureBar`・`layoutBar` に戻り、Win32 の描画・所有者通知を経て App の状態を読む。同じ翻訳単位内に往復参照があり、独立したライブラリ同士のリンク循環とは異なる。 |
+| 非同期・スレッド境界 | アプリ索引、検索、ラジオ、天気、サムネイルは共有状態を保持するワーカーから結果を返す。UI 所有 HWND は mutex 下で解除される経路がある。検索・天気は世代で古い応答を識別する。サービスの C++/WinRT ハンドラーとコルーチンはスナップショットや権限を共有する。各デタッチスレッドの中断・待機経路は一様ではない。 |
+| COM、D3D11、DXGI、Media Foundation | `Wallpaper` がデバイス、マネージャー、スワップチェーン、メディアエンジンを保有する。COM インターフェースには `ComPtr`、WinRT には投影型を使用。 `Wallpaper::stop` はエンジンを Shutdown して関連参照を解放し、開始済みなら MF を終了する。App の終了時は壁紙・サービスを解放してから描画基盤とウィンドウを順に片付ける。 |
+| 復旧 | 互換層が Explorer の HWND・PID・生成時刻を照合し、同じ EXE の別プロセスが復旧を担う。AppBar の予約解除とタスクバー表示の要求は App の終了処理に残す。復旧順序とガードは独立して実機試験する。 |
+
+## リソース監査で確認した箇所
+
+- **確認済みのエラー経路**　`wWinMain` は STA を初期化後、診断、mutex の取得失敗、復旧失敗などの早期 return で通常経路の `uninit_apartment` を通らない。起動時に例外が発生すると、生の mutex と GDI+ トークンを通常経路で閉じない。プロセス終了後に OS が回収するハンドルと、同一プロセス内の API の対称性は区別して確認する。起動リソースの小さなスコープ管理と、失敗を注入した試験を独立作業にする。
+- **確認済みの復旧エラー経路**　`restoreTaskbar` はヘッダー確認後、`operator>>` の抽出が途中で失敗した場合もループを抜けてジャーナルを削除する。末尾に壊れたレコードがある場合を、正常な EOF と区別していない。後続 Issue で合成レコードを使い、破損時に記録を保持する条件、明示復旧、既存 #6 の Explorer 再起動試験をそれぞれ検証する。
+- **所有権の確認を続ける箇所**　サムネイル、天気、検索のスレッドが短時間で終了するケースと、終了中に COM/WinRT や Shell 呼び出しが待つケースを区別する。共有ポインターで保持する状態と HWND の無効化を追跡する。実機の終了・再起動を反復し、ハンドル数と GDI オブジェクト数を測る。
+- **容量と負荷の確認を続ける箇所**　素材 DIB は確保画素数を制限し、DirectWrite とサムネイルは上限を持つ。Dock のアイコンや App のアイコン表は対象アプリの変化と終了を含めて測り、静的な確認と長時間の保持量を分ける。D3D/MF は初期化失敗、再接続、ロック・スリープからの復帰と GPU 側の解放を実機で追う。
+
+デザイン値の共有と今後の画面変更は [デザインシステム](design-system.md) を参照。

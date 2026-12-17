@@ -1,4 +1,5 @@
 #include "recovery.h"
+#include "data_profile.h"
 #include <knownfolders.h>
 #include <fstream>
 #include <sstream>
@@ -15,7 +16,32 @@ DWORD sessionId() {
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     return session;
 }
-fs::path journal() { return dataPath() / (L"taskbar-" + std::to_wstring(sessionId()) + L".state"); }
+const fs::path& localAppData() {
+    static const fs::path root = [] {
+        PWSTR folder{};
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder))) return fs::path{};
+        fs::path path(folder);
+        CoTaskMemFree(folder);
+        return path;
+    }();
+    return root;
+}
+fs::path ensureProfileDirectory(DataProfile profile) {
+    const auto folder = profileDirectory(localAppData(), profile);
+    if (folder.empty()) return {};
+    std::error_code error;
+    fs::create_directories(folder, error);
+    return error ? fs::path{} : folder;
+}
+const fs::path& recoveryDirectory() {
+    // Older builds and standalone recovery use the same session journal.
+    static const auto folder = ensureProfileDirectory(DataProfile::product);
+    return folder;
+}
+fs::path journal() {
+    const auto& folder = recoveryDirectory();
+    return folder.empty() ? fs::path{} : folder / (L"taskbar-" + std::to_wstring(sessionId()) + L".state");
+}
 struct JournalLock {
     HANDLE handle{CreateMutexW(nullptr, FALSE, L"Local\\DesktopExtension.TaskbarJournal")};
     bool locked{};
@@ -67,16 +93,9 @@ bool revealCurrentTrays() {
 }
 }
 fs::path dataPath() {
-    static fs::path path = [] {
-        PWSTR root{};
-        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &root))) return fs::path{};
-        fs::path folder = fs::path(root) / L"DesktopExtension";
-        CoTaskMemFree(root);
-        std::error_code error;
-        fs::create_directories(folder, error);
-        return error ? fs::path{} : folder;
-    }();
-    return path;
+    if (dataProfile() == DataProfile::product) return recoveryDirectory();
+    static const auto development = ensureProfileDirectory(DataProfile::development);
+    return development;
 }
 bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup) {
     if (path.empty() || path.parent_path().empty()) return false;
@@ -126,8 +145,9 @@ bool taskbarVisible() {
 }
 bool restoreTaskbar(bool explicitlyRequested) {
     JournalLock lock;
-    if (!lock.locked || dataPath().empty()) return false;
-    auto path = journal();
+    if (!lock.locked) return false;
+    const auto path = journal();
+    if (path.empty()) return false;
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return GetLastError()==ERROR_FILE_NOT_FOUND&&(!explicitlyRequested||revealCurrentTrays());
     }
@@ -163,7 +183,9 @@ bool Recovery::start() {
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, readyName.c_str());
     pulse_ = CreateEventW(nullptr, FALSE, FALSE, pulseName.c_str());
     wchar_t exe[32768]{}; GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
-    std::wstring command = L"\"" + std::wstring(exe) + L"\" --guard " + std::to_wstring(pid) + L" " + std::to_wstring(created);
+    std::wstring command = L"\"" + std::wstring(exe) + L"\" ";
+    if (dataProfile() == DataProfile::development) command += std::wstring(developmentProfileOption) + L" ";
+    command += L"--guard " + std::to_wstring(pid) + L" " + std::to_wstring(created);
     STARTUPINFOW startup{sizeof(startup)}; PROCESS_INFORMATION child{};
     bool ok = ready && pulse_ && CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
         nullptr, &startup, &child);
@@ -178,9 +200,11 @@ bool Recovery::start() {
     return ok;
 }
 bool Recovery::hideTaskbar() {
-    if (!healthy() || dataPath().empty()) return false;
+    if (!healthy()) return false;
+    const auto path = journal();
+    if (path.empty()) return false;
     JournalLock lock;
-    if (!lock.locked || GetFileAttributesW(journal().c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+    if (!lock.locked || GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
     std::vector<HWND> changes;
     std::ostringstream output;
     output << "DesktopExtension taskbar 1\n";
@@ -191,7 +215,7 @@ bool Recovery::hideTaskbar() {
         output << target.window << ' ' << target.pid << ' ' << target.created << '\n';
         changes.push_back(window);
     }
-    if (changes.empty() || !atomicWrite(journal(), output.str())) return false;
+    if (changes.empty() || !atomicWrite(path, output.str())) return false;
     bool ok = true;
     for (HWND window : changes) ok = ShowWindowAsync(window, SW_HIDE) && ok;
     if (ok) log(L"Taskbar hide requested under guard");

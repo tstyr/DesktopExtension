@@ -1,10 +1,13 @@
 #include "common.h"
 #include "desktop.h"
 #include "recovery.h"
+#include "data_profile.h"
 #include "services.h"
 #include "weather.h"
 #include "widget.h"
 #include "design.h"
+#include "settings_layout.h"
+#include "capsule_trace.h"
 #include "glass.h"
 #include "icon_images.h"
 #include "system_data.h"
@@ -128,7 +131,7 @@ struct Tooltip {
     bool glass{};
 };
 struct BarItem { HWND button{}; int pos{},size{}; };
-enum class SettingsColumns { single, equal, action, slider, gallery };
+using ui::SettingsColumns;
 struct SettingsRow {
     std::vector<HWND> controls;
     int height{};
@@ -140,7 +143,6 @@ struct SettingsPane {
     int scroll{}, extent{}, dragOffset{-1};
     std::vector<RECT> sections, rules;
 };
-struct Motion { int x{},y{},wx{},wy{},h{},w{},duration{}; ULONGLONG start{}; };
 struct DropdownPose {double opacity{},offset{};};
 struct DropdownMotion {
     DropdownPose from,to;
@@ -151,7 +153,7 @@ struct DropdownMotion {
 class App {
 public:
     Config cfg;
-    bool safe{},noTaskbar{},exercise{},showSettings{},inspection{},softMaterial{},notificationProbe{};
+    bool safe{},noTaskbar{},exercise{},showSettings{},inspection{},softMaterial{},notificationProbe{},traceCapsule{};
     std::wstring testVideo,gameRule,testCity,initialRoute,reviewAssets;
     int run();
     static LRESULT CALLBACK callback(HWND window,UINT msg,WPARAM w,LPARAM l);
@@ -173,7 +175,6 @@ private:
     void hideTip(Tooltip& tip);
     void syncTip(Tooltip& tip);
     int currentBarRadius() const;
-    void recordFrame();
     HFONT hero{},mono{};
     HTHUMBNAIL thumbnail{};
     HMONITOR monitor{};
@@ -253,7 +254,9 @@ private:
     std::wstring measuredMediaTitle;
     void loadArtwork();
     void drawMediaDetails(HDC dc,RECT area);
-    Motion motion;
+    ui::CapsuleMotion motion;
+    std::unique_ptr<ui::CapsuleTrace> capsuleTrace,dropdownTrace;
+    ULONGLONG motionTickStarted{};
     Notice newest;
     std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
@@ -300,13 +303,13 @@ private:
     void taskbar(bool hide,bool explicitlyRequested=false);
     void reconnect();
     void measureBar();
-    void layoutBar();
+    void layoutBar(ui::CapsuleFrameSample* sample=nullptr);
     void animate();
     void scheduleFrame();
     void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
     void changePanel(bool changingTab=false);
     void layoutDropdown();
-    void presentDropdown(DropdownPose pose);
+    void presentDropdown(DropdownPose pose,ui::CapsuleFrameSample* sample=nullptr);
     void startDropdown(bool opening,bool changingTab=false);
     void animateDropdown(long long now);
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
@@ -550,6 +553,13 @@ void App::reconnect() {
         auto path=video; startVideo(path);
     }
 }
+void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,std::wstring_view reason) {
+    if(trace){
+        const auto report=trace->finish(ticks(),reason,surface);
+        if(!report.empty())log(report);
+    }
+}
+
 void App::measureBar() {
     const auto previous=barItems;
     const auto& media=snapshot.media;
@@ -581,35 +591,40 @@ void App::measureBar() {
         add(id);
     }
     add(5);add(7);
-    const int h=p(ui::capsuleHeight);
-    if (motion.wx==total&&motion.wy==h&&motion.w) {
+    if(motion.targetWidth()==total&&(!motion.active()||animationsEnabled())){
         const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),[](auto& a,auto& b){
             return a.pos==b.pos&&a.size==b.size;
         });
         if(moved)layoutBar();
         return;
     }
-    motion={motion.w,h,total,h,h,motion.w,ui::widthDuration,ticks()};
-    if (!motion.w||!animationsEnabled()) {
-        motion.start=0;
-        motion.w=total; motion.h=h; layoutBar();
-    } else {
-        LARGE_INTEGER stamp{},frequency{};
-        QueryPerformanceCounter(&stamp);QueryPerformanceFrequency(&frequency);
-        motionStarted=motionLast=stamp.QuadPart;motionFrequency=frequency.QuadPart;
-        motionFrames=0;largestFrame=0;
-        scheduleFrame();
+
+    logCapsuleTrace(capsuleTrace.get(),L"bar",L"retargeted");
+    motion.retarget(total,ui::widthDuration,animationsEnabled());
+    if(!motion.active()){
+        layoutBar();
+        return;
     }
+    LARGE_INTEGER stamp{};
+    motionStarted=motionFrequency&&QueryPerformanceCounter(&stamp)?stamp.QuadPart:0;
+    motionLast=motionStarted;
+    motionTickStarted=ticks();
+    motionFrames=0;largestFrame=0;
+    if(capsuleTrace)capsuleTrace->begin(motionTickStarted);
+    scheduleFrame();
 }
-void App::layoutBar() {
-    if (!motion.w) return;
-    auto w=motion.w,h=motion.h;
+void App::layoutBar(ui::CapsuleFrameSample* sample) {
+    const int w=motion.currentWidth(),h=p(ui::capsuleHeight);
+    if(!w)return;
+    const auto layoutStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
     SetWindowPos(bar,HWND_TOPMOST,screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,screen.rcMonitor.top+p(ui::topInset),
         w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
     crop(bar,w,h,currentBarRadius());
+    const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
     syncSurface(bar);
+    if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
     for (auto& item:barItems) if (item.button) {
-        int x=item.pos+(w-motion.wx)/2;
+        const int x=item.pos+(w-motion.targetWidth())/2;
         const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
         const bool newlyVisible=visible&&!IsWindowVisible(item.button);
         SetWindowPos(item.button,nullptr,x,p(3),item.size,p(ui::capsuleHeight-6),
@@ -617,43 +632,52 @@ void App::layoutBar() {
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
 void App::scheduleFrame() {
     if(frameArmed)return;
-    if(!frameClock||!motionFrequency){SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;return;}
-    LARGE_INTEGER now{};QueryPerformanceCounter(&now);
-    const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
-    if(!frameDue)frameDue=now.QuadPart+period;
-    else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
-    LARGE_INTEGER time{};
-    time.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
-    if(SetWaitableTimer(frameClock,&time,0,nullptr,nullptr,FALSE))frameArmed=true;
-    else {SetTimer(bar,animationTimer,8,nullptr);frameArmed=true;}
+    LARGE_INTEGER now{};
+    if(frameClock&&motionFrequency&&QueryPerformanceCounter(&now)){
+        const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
+        if(!frameDue)frameDue=now.QuadPart+period;
+        else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
+        if(SetWaitableTimer(frameClock,&due,0,nullptr,nullptr,FALSE)){
+            frameArmed=true;
+            return;
+        }
+        CloseHandle(frameClock);frameClock=nullptr;
+    }
+    frameArmed=SetTimer(bar,animationTimer,8,nullptr)!=0;
+    if(!frameArmed)log(L"Capsule timer unavailable");
 }
 void App::animate() {
     frameArmed=false;
     KillTimer(bar,animationTimer);
-    LARGE_INTEGER frame{};QueryPerformanceCounter(&frame);
-    if(motion.start){
-        const double age=motionFrequency?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motion.start);
-        if(motionFrequency&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
+    LARGE_INTEGER frame{};
+    const bool hasCounter=motionFrequency&&QueryPerformanceCounter(&frame);
+    if(motion.active()){
+        const bool timed=hasCounter&&motionStarted;
+        const double age=timed?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motionTickStarted);
+        if(timed&&motionLast&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
         motionLast=frame.QuadPart;++motionFrames;
-        const double t=std::clamp(age/motion.duration,0.0,1.0);
-        motion.w=static_cast<int>(std::lround(std::lerp(static_cast<double>(motion.x),static_cast<double>(motion.wx),ui::ease(t))));
-        layoutBar();
-        if(t>=1){
-            motion.start=0;
-            log(L"Capsule settled "+std::to_wstring(motion.w)+L"x"+std::to_wstring(motion.h)+L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
+        motion.advance(age);
+        layoutBar(capsuleTrace?capsuleTrace->beginFrame(age):nullptr);
+        if(!motion.active()){
+            logCapsuleTrace(capsuleTrace.get(),L"bar",L"settled");
+            log(L"Capsule settled "+std::to_wstring(motion.currentWidth())+L"x"+std::to_wstring(p(ui::capsuleHeight))+
+                L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
                 L"; largest interval="+std::to_wstring(static_cast<int>(std::round(largestFrame)))+L" ms");
         }
     }
-    animateDropdown(frame.QuadPart);
+    if(hasCounter)animateDropdown(frame.QuadPart);
     if(mediaBlend){
         if(panel==Panel::media&&dropdown)InvalidateRect(dropdown,nullptr,FALSE);
         mediaBlend=panel==Panel::media&&ticks()-artworkAt<ui::fadeDuration;
         if(!mediaBlend){previousArt.reset();previousArtStream.Reset();syncSurface(dropdown);}
     }
-    if(motion.start||dropdownMotion.started||mediaBlend)scheduleFrame();
+    if(motion.active()||dropdownMotion.started||mediaBlend)scheduleFrame();
     else frameDue=0;
 }
 void App::mainCommand(int id) {
