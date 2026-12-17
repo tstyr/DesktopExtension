@@ -64,32 +64,12 @@ int App::additionalClockCount() const {
 void App::updateCalendarClocks() {
     const int count=additionalClockCount();
     if(!refreshAdditionalClocks())return;
-    if(count!=additionalClockCount())layoutDropdown();
-    else InvalidateRect(dropdown,nullptr,FALSE);
-}
-
-void App::showClockTip() {
-    if(requestedPanel==Panel::calendar||panel==Panel::calendar)return;
-    const bool changed=refreshAdditionalClocks();
-    if(!changed&&IsWindowVisible(clockTip.window))return;
-    clockTip.lines={};
-    size_t row=0;
-    for(const auto& entry:additionalClocks){
-        if(!entry.time.empty())clockTip.lines[row++]=entry.name+L"  "+entry.time;
+    measureBar();
+    InvalidateRect(barItems[4].button,nullptr,FALSE);
+    if(panel==Panel::calendar){
+        if(count!=additionalClockCount())layoutDropdown();
+        else InvalidateRect(dropdown,nullptr,FALSE);
     }
-    layoutClockTip();
-}
-
-void App::layoutClockTip() {
-    const auto button=barItems[4].button;
-    RECT anchor{};
-    POINT cursor{};
-    if(clockTip.lines[0].empty()||!IsWindowVisible(button)||!GetWindowRect(button,&anchor)||
-        !GetCursorPos(&cursor)||!PtInRect(&anchor,cursor)){
-        hideTip(clockTip);
-        return;
-    }
-    placeTip(clockTip,(anchor.left+anchor.right)/2,anchor.bottom+p(7),p(290));
 }
 
 void App::changeCalendarMonth(int direction) {

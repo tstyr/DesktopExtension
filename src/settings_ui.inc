@@ -414,8 +414,7 @@ void App::settingsCommand(int id,int event) {
     default:return;
     }
     if(changed){
-        if(!cfg.showAdditionalClocks)hideTip(clockTip);
-        if(panel==Panel::calendar)updateCalendarClocks();
+        if(id==63)updateCalendarClocks();
         dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
         measureBar();refreshWindows();policy();updateWidgets();
         if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);

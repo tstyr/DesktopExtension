@@ -71,23 +71,6 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
     }
-    if(hwnd==app.barItems[4].button){
-        if(msg==WM_MOUSEMOVE&&!app.clockHoverTracking&&app.cfg.showAdditionalClocks&&
-            app.requestedPanel!=Panel::calendar&&app.panel!=Panel::calendar&&
-            !IsWindowVisible(app.clockTip.window)){
-            TRACKMOUSEEVENT event{sizeof(event),TME_HOVER|TME_LEAVE,hwnd,HOVER_DEFAULT};
-            app.clockHoverTracking=TrackMouseEvent(&event)!=FALSE;
-        }
-        if(msg==WM_MOUSEHOVER){
-            app.clockHoverTracking=false;
-            app.showClockTip();
-        }
-        if(msg==WM_MOUSELEAVE||msg==WM_NCDESTROY){
-            app.clockHoverTracking=false;
-            app.hideTip(app.clockTip);
-        }
-        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.hideTip(app.clockTip);
-    }
     if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};

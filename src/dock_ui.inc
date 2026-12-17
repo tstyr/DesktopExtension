@@ -459,7 +459,18 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             if(id==4){
                 surfaceText(dc,L"CPU "+pct(metrics.cpu),{p(31),top+p(1),r.right-p(4),top+p(17)},smallFont,tint);
                 surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),top+p(17),r.right-p(4),top+p(33)},smallFont,c.quiet);
-            }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},id==5?mono:font,tint);
+            }else if(id==5){
+                std::wstring extra;
+                for(const auto& entry:additionalClocks)if(!entry.time.empty()){
+                    if(!extra.empty())extra+=L"  ";
+                    extra+=entry.time;
+                }
+                if(extra.empty())surfaceText(dc,clock,{p(31),0,r.right-p(4),r.bottom},mono,tint);
+                else{
+                    surfaceText(dc,clock,{p(31),top+p(1),r.right-p(4),top+p(17)},mono,tint);
+                    surfaceText(dc,extra,{p(31),top+p(17),r.right-p(4),top+p(33)},smallFont,c.quiet);
+                }
+            }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},font,tint);
         }else {
             centered(glyph,p(18),id==1?c.accent:tint);
             if(id==6&&snapshot.unread){

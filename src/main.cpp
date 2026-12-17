@@ -78,7 +78,8 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
     Glyph::bell,Glyph::controls,Glyph::wallpaper,Glyph::cloud};
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
-enum class ControlPage {overview,output,mixer,network,radio};struct AsyncSurface {
+enum class ControlPage {overview,output,mixer,network,radio};
+struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};
     RadioStatus radio;
@@ -187,14 +188,11 @@ private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
-    Tooltip dockTip,clockTip;
-    bool clockHoverTracking{};
+    Tooltip dockTip;
     std::array<AdditionalClock,2> additionalClocks;
     bool refreshAdditionalClocks();
     int additionalClockCount() const;
     void updateCalendarClocks();
-    void showClockTip();
-    void layoutClockTip();
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
@@ -561,7 +559,6 @@ void App::material() {
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
     syncTip(dockTip);
-    syncTip(clockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
@@ -653,9 +650,11 @@ void App::measureBar() {
     const auto previous=barItems;
     const auto& media=snapshot.media;
     clock=clockText();
+    auto clockCaption=clock;
+    for(const auto& entry:additionalClocks)if(!entry.time.empty())clockCaption+=L"、"+entry.name+L" "+entry.time;
     const std::array<std::wstring,9> captions{L"検索",L"タスクビュー",
         media.title.empty()?L"メディア":media.title,
-        L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clock,
+        L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clockCaption,
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
@@ -663,7 +662,8 @@ void App::measureBar() {
         measuredMediaWidth=media.title.empty()?iconButtonWidth:
             std::clamp(titleWidth+mediaTitleLeftInset+mediaTitleRightInset+2,79,207);
     }
-    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
+    const int clockWidth=additionalClockCount()>1?114:86;
+    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,clockWidth,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
@@ -730,7 +730,6 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
             SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
     }
     alignDropdown();
-    if(clockTip.window&&IsWindowVisible(clockTip.window))layoutClockTip();
     updateSpectrumActivity();
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
@@ -846,7 +845,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();hideTip(clockTip);setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();

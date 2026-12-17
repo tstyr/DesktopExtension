@@ -80,12 +80,9 @@ void App::timer(UINT_PTR id) {
         auto currentClock=clockText();
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
         const bool minuteChanged=clock!=currentClock;
+        if(minuteChanged)updateCalendarClocks();
         if(secondaryVisible||minuteChanged||panel==Panel::monitor)measureBar();
-        if(panel==Panel::calendar){
-            updateCalendarClocks();
-            if(minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
-        }
-        if(IsWindowVisible(clockTip.window))showClockTip();
+        if(panel==Panel::calendar&&minuteChanged)InvalidateRect(dropdown,nullptr,FALSE);
         if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         updateSpectrumActivity();
@@ -161,6 +158,7 @@ void App::init() {
     }
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
+    refreshAdditionalClocks();
     display();
     clock=clockText();
     for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
@@ -225,10 +223,8 @@ void App::shutdown() {
     tracker.stop();closePreview();
     unreserve();restoreTaskbar();
     recovery.stop();
-    for(auto* tip:{&dockTip,&clockTip}){
-        tip->surface.reset();
-        if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
-    }
+    dockTip.surface.reset();
+    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
@@ -295,9 +291,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
-        // Buffered because the clock tooltip repaints every second while it is shown.
-        if(hwnd==dockTip.window||hwnd==clockTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
-            const auto& tip=hwnd==dockTip.window?dockTip:clockTip;
+        if(hwnd==dockTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
+            const auto& tip=dockTip;
             ui::fill(output,rect,tip.glass?paintKey:materialFor(true).tone);
             const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
             for(size_t i=0;i<tip.lines.size();++i){
@@ -402,7 +397,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window||hwnd==clockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -573,6 +568,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==bar&&!exiting){display();refreshWindows();}
         return 0;
     case WM_SETTINGCHANGE:case WM_THEMECHANGED:
+        if(hwnd==bar&&!exiting&&msg==WM_SETTINGCHANGE)updateCalendarClocks();
         if(hwnd==bar&&!exiting){material();reserve();layoutDock();}
         return 0;
     case WM_WTSSESSION_CHANGE:

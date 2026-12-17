@@ -217,7 +217,6 @@ void App::changePanel(bool changingTab) {
 
 void App::setPanel(Panel next,int module,ControlPage detailPage) {
     if(full&&next!=Panel::closed)return;
-    if(next==Panel::calendar)hideTip(clockTip);
     if(next==Panel::control&&panel==next&&requestedPanel==next&&controlPage!=detailPage){
         controlPage=detailPage;
         audio.clear();
