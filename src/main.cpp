@@ -27,6 +27,8 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <initguid.h>
+#include <oleacc.h>
 
 namespace dx {
 namespace {
@@ -58,6 +60,11 @@ enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper,
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
 constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
+constexpr int weatherPanelInset=18,weatherPanelHeight=463,weatherFooterOffset=36;
+constexpr int weatherEarlier=28,weatherLater=29;
+
+#include "weather_art.inc"
+#include "weather_chart.inc"
 enum class Tool { settings, search, apps };
 const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
@@ -226,6 +233,11 @@ private:
     void refreshGalleryIcons();
     WidgetHost widgets;
     Forecast forecast;
+    HFONT weatherTemperatureFont{};
+    int weatherHourOffset{},weatherWheelRemainder{};
+    std::unique_ptr<WeatherArt> weatherArt;
+    std::unique_ptr<WeatherChart> weatherChart;
+    ComPtr<IAccPropServices> weatherAccessibility;
     Index index;
     std::jthread indexWorker;
     ServiceSnapshot snapshot;
@@ -366,6 +378,13 @@ private:
     void requestRadios();
     void drawPanelContent(HDC dc,RECT area);
     void drawWeather(HDC dc,RECT area);
+    int weatherY(int position,int panelHeight) const;
+    RECT weatherHours(RECT area) const;
+    int weatherHourCount(RECT area) const;
+    void layoutWeatherHours(RECT area);
+    void scrollWeatherHours(int step);
+    bool weatherWheel(UINT message,WPARAM value,LPARAM position);
+    void describeWeather();
     void animateTool();
     void closeTool();
     void animateDock();
@@ -461,7 +480,7 @@ void App::syncSurface(HWND target) {
             log(L"Capsule backing unavailable; clipped opaque fallback");
         }
     }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
-        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,1),ui::SurfaceInput::behindContent,dropdownAlpha())){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,panel==Panel::weather?.90f:1.f),ui::SurfaceInput::behindContent,dropdownAlpha())){
             dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
             RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
         }
@@ -526,9 +545,10 @@ void App::display() {
     auto found=GetDpiForWindow(bar); dpi=found?found:96;
     auto make=[&](int size,int weight) {return CreateFontW(-p(size),0,0,0,weight,FALSE,FALSE,FALSE,
         DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,cfg.face.empty()?L"Segoe UI":cfg.face.c_str());};
-    auto oldFonts=std::array{font,bold,smallFont,heading,hero,mono};
+    auto oldFonts=std::array{font,bold,smallFont,heading,hero,mono,weatherTemperatureFont};
     font=make(14,FW_NORMAL);bold=make(14,FW_SEMIBOLD);smallFont=make(12,FW_NORMAL);
     heading=make(20,FW_SEMIBOLD);hero=make(29,FW_SEMIBOLD);
+    weatherTemperatureFont=make(40,FW_SEMIBOLD);
     mono=CreateFontW(-p(13),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
         CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Cascadia Mono");
     measuredMediaWidth=0;

@@ -90,7 +90,8 @@ void App::panelWidgets() {
         break;
     }
     case Panel::weather:
-        add(L"Open-Meteo",21,14,0,102,28);add(L"天気の設定",20,122,0,106,28);break;
+        add(L"前の時間帯",weatherEarlier,0,0,28,25);add(L"次の時間帯",weatherLater,0,0,28,25);
+        add(L"Open-Meteo",21,0,0,89,26);add(L"天気の設定",20,0,0,106,26);break;
     case Panel::calendar:
         add(L"前の月",calendarPrevious,225,14,34,30);
         add(L"次の月",calendarNext,263,14,34,30);
@@ -158,6 +159,10 @@ void App::updateMediaProgress(bool timelineChanged) {
     }
 }
 void App::panelCommand(int id,int event) {
+    if(panel==Panel::weather&&(id==weatherEarlier||id==weatherLater)){
+        scrollWeatherHours(id==weatherEarlier?-1:1);
+        return;
+    }
     if(panel==Panel::calendar){
         if(id==calendarPrevious)changeCalendarMonth(-1);
         if(id==calendarNext)changeCalendarMonth(1);

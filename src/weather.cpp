@@ -76,6 +76,16 @@ std::optional<int> numberAt(const JsonArray& values,uint32_t index) {
     if(!values||index>=values.Size()||values.GetAt(index).ValueType()!=JsonValueType::Number)return {};
     return static_cast<int>(std::lround(values.GetNumberAt(index)));
 }
+std::optional<int> numberAt(const JsonObject& values,const wchar_t* key) {
+    const auto value=values.TryLookup(key);
+    if(!value||value.ValueType()!=JsonValueType::Number)return {};
+    return static_cast<int>(std::lround(value.GetNumber()));
+}
+std::optional<bool> daylightAt(std::optional<int> value) {
+    if(value==0)return false;
+    if(value==1)return true;
+    return {};
+}
 Forecast fetch(const std::wstring& city) {
     auto geocode=get(L"geocoding-api.open-meteo.com",L"/v1/search?language=ja&count=4&format=json&name="+queryEncode(city));
     if (!geocode.HasKey(L"results") || !geocode.GetNamedArray(L"results").Size()) throw winrt::hresult_error(E_INVALIDARG);
@@ -93,10 +103,15 @@ Forecast fetch(const std::wstring& city) {
     result.place=std::move(location);
     const auto observed=std::wstring(now.GetNamedString(L"time"));
     auto& reading=result.observation;
-    reading.temperature=static_cast<int>(std::lround(now.GetNamedNumber(L"temperature_2m")));
-    reading.code=static_cast<int>(now.GetNamedNumber(L"weather_code"));
-    reading.daylight=now.GetNamedNumber(L"is_day",1)!=0;
-    result.current=weatherName(*reading.code)+L" "+std::to_wstring(*reading.temperature)+L"°";
+    reading.temperature=numberAt(now,L"temperature_2m");
+    reading.code=numberAt(now,L"weather_code");
+    reading.daylight=daylightAt(numberAt(now,L"is_day"));
+    if(weatherCondition(reading.code))result.condition=weatherName(*reading.code);
+    result.current=result.condition;
+    if(reading.temperature){
+        if(!result.current.empty())result.current+=L" ";
+        result.current+=std::to_wstring(*reading.temperature)+L"°";
+    }
     result.updated=observed;
     if(result.updated.size()>10) result.updated[10]=L' ';
     if(const auto day=json.GetNamedObject(L"daily",nullptr)){
@@ -119,7 +134,7 @@ Forecast fetch(const std::wstring& city) {
             if(stamp.size()<16)continue;
             if(observed.size()>=13&&stamp.compare(0,13,observed,0,13)==0)reading.rain=numberAt(probabilities,i);
             else if(stamp>observed)result.hours.push_back({stamp.substr(11,5),{numberAt(temperatures,i),numberAt(codes,i),
-                numberAt(probabilities,i),numberAt(daylight,i).value_or(1)!=0}});
+                numberAt(probabilities,i),daylightAt(numberAt(daylight,i))}});
         }
     }
     return result;
