@@ -213,7 +213,15 @@ void App::layoutSettings() {
             SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
-    move(find,p(40),p(54),sidebar-p(58),p(28));
+    // A single-line EDIT draws at its top edge, so it is exactly one line tall and centred in its box.
+    TEXTMETRICW fontMetrics{};
+    if(const auto dc=GetDC(tool)){
+        const auto previous=SelectObject(dc,font);
+        GetTextMetricsW(dc,&fontMetrics);
+        SelectObject(dc,previous);ReleaseDC(tool,dc);
+    }
+    const int lineHeight=fontMetrics.tmHeight?fontMetrics.tmHeight:p(20);
+    move(find,p(40),p(50)+(p(35)-lineHeight)/2,sidebar-p(58),lineHeight);
     // Leave the window's native resize grips outside both clipped viewports.
     const int grip=p(7);
     move(settingsNav.window,grip,header,sidebar-grip,toolArea.bottom-header-p(15));
