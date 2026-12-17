@@ -162,7 +162,7 @@ void App::init() {
     if(!RegisterHotKey(bar,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F12))log(L"Recovery hotkey unavailable; use command or settings");
     if(!RegisterHotKey(bar,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))log(L"Launcher hotkey unavailable; use bar");
     WTSRegisterSessionNotification(bar,NOTIFY_FOR_THIS_SESSION);
-    displayNotice=RegisterPowerSettingNotification(bar,&screenPower,DEVICE_NOTIFY_WINDOW_HANDLE);
+    displayNotice=RegisterPowerSettingNotification(bar,&GUID_SESSION_DISPLAY_STATUS,DEVICE_NOTIFY_WINDOW_HANDLE);
     if(cfg.hideTaskbar)taskbar(true);
     wallpaper=std::make_unique<Wallpaper>(bar);
     if(!safe){
@@ -501,7 +501,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(w==PBT_APMRESUMEAUTOMATIC||w==PBT_APMRESUMESUSPEND){sleeping=false;reconnect();}
         if(w==PBT_POWERSETTINGCHANGE&&l){
             auto data=reinterpret_cast<POWERBROADCAST_SETTING*>(l);
-            if(IsEqualGUID(data->PowerSetting,screenPower)&&data->DataLength>=sizeof(DWORD))screenOff=*reinterpret_cast<DWORD*>(data->Data)==0;
+            if(IsEqualGUID(data->PowerSetting,GUID_SESSION_DISPLAY_STATUS)&&data->DataLength>=sizeof(DWORD))
+                screenOff=*reinterpret_cast<const DWORD*>(data->Data)==PowerMonitorOff;
         }
         policy();return TRUE;
     case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;

@@ -52,7 +52,6 @@ constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, s
 constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
-constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
