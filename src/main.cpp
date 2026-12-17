@@ -48,7 +48,7 @@ unsigned routeNumber(const std::wstring& name) {
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
 constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
-constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, tipTimer=13;
+constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
 constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
 constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
@@ -171,8 +171,8 @@ public:
 private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
-    HWND tipAnchor{},underHover{};
-    Tooltip barTip,dockTip;
+    HWND dropdownHover{};
+    Tooltip dockTip;
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
@@ -180,9 +180,6 @@ private:
     ui::Material materialFor(bool soft=false, bool media=false,float density=0) const;
     void syncSurface(HWND target);
     bool tracksButtonHover(HWND target) const;
-    void trackTip(HWND target);
-    void clearTip(HWND target=nullptr);
-    void showTip();
     void placeTip(Tooltip& tip,int centerX,int y,int maxWidth);
     void hideTip(Tooltip& tip);
     void syncTip(Tooltip& tip);
@@ -508,7 +505,6 @@ void App::material() {
     baseBrush=CreateSolidBrush(palette().base);cardBrush=CreateSolidBrush(palette().card);
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
-    syncTip(barTip);
     syncTip(dockTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
@@ -762,7 +758,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();clearTip();setPanel(Panel::closed);}
+        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();

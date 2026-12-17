@@ -263,7 +263,18 @@ int checkDropdown(const std::wstring& path) {
         return button&&SendMessageTimeoutW(button,WM_MOUSEMOVE,0,MAKELPARAM(10,10),SMTO_ABORTIFHUNG,1000,&handled)&&
             !GetPropW(button,L"DesktopExtension.ButtonHover");
     };
-    const bool control=click(7)&&opened(7,113);
+    bool quietTopBar=true;
+    for(int id=1;id<=9;++id){
+        const auto button=GetDlgItem(bar,id);
+        if(!IsWindowVisible(button))continue;
+        DWORD_PTR handled{};
+        const bool quiet=hoverIsQuiet(button)&&
+            SendMessageTimeoutW(bar,dx::ui::WM_SURFACE_HOVER,reinterpret_cast<WPARAM>(button),0,SMTO_ABORTIFHUNG,1000,&handled)&&
+            !GetPropW(button,L"DesktopExtension.ButtonHover");
+        quietTopBar=quietTopBar&&quiet;
+        result<<L"Top bar module "<<id<<L" is quiet on hover: "<<(quiet?L"PASS\n":L"FAIL\n");
+    }
+    const bool control=quietTopBar&&click(7)&&opened(7,113);
     result<<L"Control area opens under its tab: "<<(control?L"PASS\n":L"FAIL\n");
     const bool quietControl=control&&hoverIsQuiet(GetDlgItem(bar,7))&&hoverIsQuiet(GetDlgItem(detail,113));
     result<<L"Control and its Settings button are quiet on hover: "<<(quietControl?L"PASS\n":L"FAIL\n");

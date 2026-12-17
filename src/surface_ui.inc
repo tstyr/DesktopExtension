@@ -11,10 +11,7 @@ std::wstring mediaLength(long long position) {
 }
 bool App::tracksButtonHover(HWND target) const {
     const auto parent=GetParent(target);
-    if(parent==bar){
-        const auto id=GetDlgCtrlID(target);
-        return id!=3&&id!=7;
-    }
+    if(parent==bar)return false;
     if(parent==dropdown)return panel!=Panel::media&&panel!=Panel::control;
     return toolType!=Tool::settings||
         (parent!=tool&&parent!=settingsBody.window&&parent!=settingsNav.window);
@@ -57,18 +54,15 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE&&RemovePropW(hwnd,buttonHover)){
         InvalidateRect(hwnd,nullptr,FALSE);
-        app.clearTip(hwnd);
     }
     if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN){
-        app.clearTip(hwnd);
         SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
     }
     if(msg==WM_NCDESTROY){
-        app.clearTip(hwnd);
+        if(app.dropdownHover==hwnd)app.dropdownHover=nullptr;
         RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
     }
     return DefSubclassProc(hwnd,msg,w,l);
@@ -116,16 +110,6 @@ LRESULT CALLBACK App::scrollSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
     if(msg==LB_ADDSTRING||msg==LB_RESETCONTENT||msg==WM_SIZE)ShowScrollBar(hwnd,SB_VERT,FALSE);
     return result;
 }
-void App::trackTip(HWND item) {
-    if(item==tipAnchor||full||dockMenuOpen)return;
-    clearTip();tipAnchor=item;SetTimer(bar,tipTimer,480,nullptr);
-}
-void App::clearTip(HWND item) {
-    if(item&&item!=tipAnchor)return;
-    tipAnchor=nullptr;
-    if(bar)KillTimer(bar,tipTimer);
-    hideTip(barTip);
-}
 void App::hideTip(Tooltip& tip) {
     if(tip.window&&IsWindowVisible(tip.window))ShowWindow(tip.window,SW_HIDE);
     tip.surface.hide();
@@ -152,15 +136,6 @@ void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
     crop(tip.window,w,h,p(11));
     SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     syncTip(tip);
-}
-void App::showTip() {
-    if(bar)KillTimer(bar,tipTimer);
-    if(!tipAnchor||!IsWindow(tipAnchor)||!IsWindowVisible(tipAnchor)||full||GetCapture())return;
-    RECT anchor{};GetWindowRect(tipAnchor,&anchor);
-    POINT mouse{};GetCursorPos(&mouse);
-    if(!PtInRect(&anchor,mouse))return;
-    barTip.text=GetParent(tipAnchor)==bar&&GetDlgCtrlID(tipAnchor)==4?L"タスク マネージャーを開く":windowText(tipAnchor);
-    placeTip(barTip,anchor.left+width(anchor)/2,anchor.bottom+p(8),width(screen.rcMonitor));
 }
 void App::requestRadios() {
     if(!async)return;
