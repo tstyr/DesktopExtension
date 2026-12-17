@@ -4,6 +4,11 @@ Windows 11 x64 向けのネイティブ・デスクトップ拡張です。ベ�
 
 トップバーと Dock は半透明の素材と連続した角丸で描画します。設定はサイドバーと独立したスクロール領域を持ち、端をドラッグしてサイズを変えられます。「外観」ではガラスとソフト半透明、ライト・ダーク・システム連動、壁紙からのアクセント取得を選べます。 [描画とレイアウト](docs/alpha4-rendering.md)
 
+## 共同開発の入口
+
+- 初めて参加する場合は、現行の仕様、実装場所、確認済みの動作、残件をまとめた [引き継ぎガイド](docs/handoff.md) を読んでください。
+- 配布版は [GitHub Releases](https://github.com/tstyr/DesktopExtension/releases) にあります。開発は `main` から作業ブランチを作り、Issue と Pull Request で進めます。 [開発ガイド](CONTRIBUTING.md) · [Issues](https://github.com/tstyr/DesktopExtension/issues)
+
 ## 起動
 
 ポータブル ZIP を展開して DesktopExtension.exe を実行します。初回はバーと Dock を作成し、復旧ガードの起動確認後に標準タスクバーを隠します。バーの右クリックと「操作」パネルから設定を開けます。Ctrl+Alt+Space はアプリ検索です。

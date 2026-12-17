@@ -2,4 +2,10 @@
 /outputs/
 /.vs/
 *.user
+/settings.json*
+/notification-history.dat
+*.log
+*.pfx
+*.p12
+*.pvk
 
