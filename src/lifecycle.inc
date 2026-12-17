@@ -517,8 +517,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    // layoutBar() skips the backing when the geometry is unchanged, as for an opacity change.
-                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();layoutDock();
+                    // layoutBar() and layoutDropdown() skip the backing when the geometry is unchanged,
+                    // as for an opacity or corner change.
+                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();syncSurface(dropdown);layoutDock();
                 }
                 return 0;
             }
