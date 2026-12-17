@@ -258,7 +258,7 @@ void App::audioChanged(HWND ctrl) {
 void App::drawMediaMorph(HDC dc,RECT area) {
     const auto c=palette();
     const auto& media=snapshot.media;
-    const float t=mediaMorph;
+    const float t=motion.current().media;
     const auto interpolate=[t](int from,int to){return static_cast<int>(std::lround(std::lerp(static_cast<float>(from),static_cast<float>(to),t)));};
     const int origin=width(area)/2+(foldedMediaWidth?foldedMediaOffset:-p(70));
     const int x=interpolate(origin+p(4),p(20)),y=interpolate(p(8),p(27));
@@ -326,7 +326,7 @@ void App::drawPanelContent(HDC dc,RECT area) {
     }
     if(panel==Panel::media){
         const auto& m=snapshot.media;
-        if(mediaMorph<.72f)return;
+        if(motion.current().media<.72f)return;
         const auto elapsed=m.playing&&mediaAt&&ticks()>mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
         const auto position=m.length>0?std::min(m.length,m.position+elapsed):0LL;
         text(m.length>0?mediaLength(position):L"—",21,166,48,24,mono,c.quiet);
