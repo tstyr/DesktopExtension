@@ -128,17 +128,26 @@ void GlassSurface::releaseBitmap() {
     if (bitmap_) DeleteObject(bitmap_);
     if (dc_) DeleteDC(dc_);
     dc_ = nullptr; bitmap_ = nullptr; previous_ = nullptr; pixels_ = nullptr;
-    width_ = height_ = 0;
+    width_ = height_ = stride_ = capacityHeight_ = 0;
 }
 bool GlassSurface::allocate(int width, int height) {
-    if (pixels_ && width_ == width && height_ == height) return true;
-    releaseBitmap();
     if (width <= 0 || height <= 0 || static_cast<unsigned long long>(width) * height > 8'000'000) return false;
+    if (pixels_ && width <= stride_ && height <= capacityHeight_) {
+        width_ = width;
+        height_ = height;
+        return true;
+    }
+    const int reserveWidth=std::max(stride_,(width+63)/64*64);
+    const int reserveHeight=std::max(capacityHeight_,(height+63)/64*64);
+    releaseBitmap();
+    const bool reserve=static_cast<unsigned long long>(reserveWidth)*reserveHeight<=8'000'000;
+    stride_=reserve?reserveWidth:width;
+    capacityHeight_=reserve?reserveHeight:height;
     dc_ = CreateCompatibleDC(nullptr);
     if (!dc_) return false;
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = width; info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biWidth = stride_; info.bmiHeader.biHeight = -capacityHeight_;
     info.bmiHeader.biPlanes = 1; info.bmiHeader.biBitCount = 32; info.bmiHeader.biCompression = BI_RGB;
     bitmap_ = CreateDIBSection(dc_, &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels_), nullptr, 0);
     if (!bitmap_ || !pixels_) { releaseBitmap(); return false; }
@@ -149,17 +158,19 @@ bool GlassSurface::allocate(int width, int height) {
 }
 void GlassSurface::rasterize(const SurfaceShape& s, int fringe, const Material& m) {
     const auto tone = fromColor(m.tone), shade = fromColor(m.shade), rim = fromColor(m.rim), tint = fromColor(m.tint);
-    const float body = m.opaque ? 1.0f : std::clamp(m.opacity / 100.f * (m.frost ? .962f : .825f), .62f, .98f);
+    const float compactAlpha = std::clamp(m.opacity / 100.f * (m.frost ? .978f : .88f), .66f, .986f);
+    const float dense = .981f + m.opacity * .00016f;
+    const float body = m.opaque ? 1.0f : std::lerp(compactAlpha,dense,m.density);
     const float shadowFalloff = static_cast<float>(std::max(1, fringe));
     for (int y = 0; y < height_; ++y) {
         const auto fy = y + .5f - fringe;
         const float v = saturate(fy / std::max(1, s.height));
         const auto base = blend(tone, shade, saturate(v * 1.4f));
         const float upper = (1 - v) * (1 - v);
-        const float reflected = (m.frost ? .029f : .081f) * upper;
+        const float reflected = (m.frost ? .020f : .054f) * upper;
         const auto interior = blend(base, tint, reflected);
         const float ry = m.light ? .12f : .27f;
-        auto* row = pixels_ + static_cast<size_t>(y) * width_;
+        auto* row = pixels_ + static_cast<size_t>(y) * stride_;
         const auto sample = [&](int x) {
             const auto fx = x + .5f - fringe;
             const auto dist = s.distance(fx, fy);

@@ -6,6 +6,7 @@ Ctrl+Alt+Shift+F12、バーの右クリック、「互換性・復旧」のい�
 Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 ```
 
+- alpha.4 の単独復旧コマンドは、復旧記録がない場合も現在の Explorer のタスクバーに表示を要求します。記録がある場合は、記録に一致する Explorer ウィンドウへ表示を要求してから記録を処理します。これにより、先にキューへ入った非表示要求より後に表示要求が届きます。Windows のタスクバー設定は変更しません。 [ShowWindowAsync](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-showwindowasync)
 - 通常終了はバーの右クリック「終了」、または DesktopExtension.exe --exit を使います。
 - メインプロセスが異常終了したときは、ガードが対象の Explorer ウィンドウを照合して復旧します。ガードも停止した場合は単独の復旧コマンドを実行します。OS の作業領域が残った場合は、復旧とアプリ終了の後にエクスプローラーを再起動するか、サインアウトして戻ってください。
 - 設定破損時はアプリを終了し、DesktopExtension.exe --safe-mode --settings を使います。設定フォルダーに settings.json.bak がある場合は、別の場所へコピーしてから「一般」でインポートします。破損した設定は settings.json.invalid-* として保持します。

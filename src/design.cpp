@@ -78,6 +78,15 @@ COLORREF mix(COLORREF a,COLORREF b,double amount) {
 void fill(HDC dc,RECT area,COLORREF color) {
     HBRUSH brush=CreateSolidBrush(color);FillRect(dc,&area,brush);DeleteObject(brush);
 }
+int textWidth(std::wstring_view value,HFONT font) {
+    const auto dc=GetDC(nullptr);
+    if(!dc)return 0;
+    const auto previous=SelectObject(dc,font);
+    SIZE size{};
+    GetTextExtentPoint32W(dc,value.data(),static_cast<int>(value.size()),&size);
+    SelectObject(dc,previous);ReleaseDC(nullptr,dc);
+    return size.cx;
+}
 void card(HDC dc,RECT area,int radius,COLORREF background,COLORREF stroke) {
     if(width(area)<=1||height(area)<=1)return;
     --area.right;--area.bottom;

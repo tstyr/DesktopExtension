@@ -83,19 +83,47 @@ void App::refreshDockVisibility() {
         SetTimer(bar,edgeTimer,60,nullptr);
     else {KillTimer(bar,edgeTimer);edgeSince=0;dockForced=false;}
 }
+namespace {
+class DockMenu {
+    HMENU handle_{CreatePopupMenu()};
+    HBRUSH background_{};
+    std::deque<std::wstring> labels_;
+public:
+    explicit DockMenu(COLORREF color):background_(CreateSolidBrush(color)) {
+        if(!handle_||!background_)return;
+        MENUINFO style{sizeof(style)};
+        style.fMask=MIM_BACKGROUND;style.hbrBack=background_;
+        SetMenuInfo(handle_,&style);
+    }
+    ~DockMenu(){if(handle_)DestroyMenu(handle_);if(background_)DeleteObject(background_);}
+    DockMenu(const DockMenu&)=delete;
+    DockMenu& operator=(const DockMenu&)=delete;
+    HMENU get() const{return handle_;}
+    void add(UINT id,std::wstring title) {
+        if(!handle_)return;
+        const auto at=static_cast<UINT>(labels_.size());
+        auto& value=labels_.emplace_back(std::move(title));
+        MENUITEMINFOW item{sizeof(item)};
+        item.fMask=MIIM_FTYPE|MIIM_ID|MIIM_DATA|MIIM_STRING;
+        item.fType=MFT_OWNERDRAW;item.wID=id;
+        item.dwItemData=reinterpret_cast<ULONG_PTR>(value.c_str());item.dwTypeData=value.data();
+        InsertMenuItemW(handle_,at,TRUE,&item);
+    }
+};
+}
 void App::selectDock(int at) {
     if(at==0){showTool(Tool::apps);return;}
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
     if(item.windows.empty()){launchTarget(item.exe);return;}
     if(item.windows.size()==1){activate(item.windows.front());return;}
-    auto menu=CreatePopupMenu();
+    DockMenu menu(palette().card);
     for(size_t i=0;i<item.windows.size();++i)
-        AppendMenuW(menu,MF_STRING,1+i,windowText(item.windows[i]).c_str());
+        menu.add(static_cast<UINT>(1+i),windowText(item.windows[i]));
     POINT point{};GetCursorPos(&point);
     dockMenuOpen=true;SetForegroundWindow(dock);
-    const int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,point.x,dockRect.top,0,dock,nullptr);
-    dockMenuOpen=false;DestroyMenu(menu);
+    const int choice=TrackPopupMenu(menu.get(),TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,point.x,dockRect.top,0,dock,nullptr);
+    dockMenuOpen=false;
     if(choice>0&&static_cast<size_t>(choice)<=item.windows.size())activate(item.windows[choice-1]);
 }
 void App::contextDock(int at) {
@@ -103,15 +131,15 @@ void App::contextDock(int at) {
     if(--at<0||static_cast<size_t>(at)>=dockItems.size())return;
     auto item=dockItems[at];
     auto pin=std::find_if(cfg.pins.begin(),cfg.pins.end(),[&](auto& value){return equal(value,item.exe);});
-    auto menu=CreatePopupMenu();
-    AppendMenuW(menu,MF_STRING,1,pin==cfg.pins.end()?L"Dock にピン留め":L"ピン留めを外す");
-    AppendMenuW(menu,MF_STRING,2,L"アプリを起動");
-    if(item.windows.size()==1)AppendMenuW(menu,MF_STRING,3,L"ウィンドウを閉じる");
-    if(pin!=cfg.pins.end()){AppendMenuW(menu,MF_STRING,4,L"左へ移動");AppendMenuW(menu,MF_STRING,5,L"右へ移動");}
+    DockMenu menu(palette().card);
+    menu.add(1,pin==cfg.pins.end()?L"Dock にピン留め":L"ピン留めを外す");
+    menu.add(2,L"アプリを起動");
+    if(item.windows.size()==1)menu.add(3,L"ウィンドウを閉じる");
+    if(pin!=cfg.pins.end()){menu.add(4,L"左へ移動");menu.add(5,L"右へ移動");}
     POINT point{};GetCursorPos(&point);
     dockMenuOpen=true;SetForegroundWindow(dock);
-    const UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,point.x,dockRect.top,0,dock,nullptr);
-    dockMenuOpen=false;DestroyMenu(menu);
+    const UINT choice=TrackPopupMenu(menu.get(),TPM_RETURNCMD|TPM_NONOTIFY|TPM_BOTTOMALIGN,point.x,dockRect.top,0,dock,nullptr);
+    dockMenuOpen=false;
     if(choice==1){
         if(pin!=cfg.pins.end())cfg.pins.erase(pin);
         else if(cfg.pins.size()<24)cfg.pins.push_back(item.exe);
@@ -153,7 +181,7 @@ void App::dockPreview(int at) {
     crop(preview,w,h,p(13));syncSurface(preview);InvalidateRect(preview,nullptr,FALSE);
 }
 void App::drawDock(HDC dc,RECT rect) {
-    fill(dc,rect,dockGlass?ui::clearInk:palette().base);
+    fill(dc,rect,dockGlass?paintKey:palette().base);
     if(!dockGlass)rounded(dc,rect,p(24),palette().line,true);
 }
 void App::hoverDock(int at) {
@@ -197,7 +225,9 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     auto r=item.rcItem;
     auto dc=item.hDC;
     const auto id=static_cast<int>(item.CtlID);
+    const auto ownParent=GetParent(item.hwndItem);
     const bool onBar=parent==bar,onDock=parent==dock,onTool=parent==tool;
+    const bool onSettingsBody=onTool&&ownParent==settingsBody.window;
     const bool isNav=onTool&&id>=nav&&id<nav+static_cast<int>(pages.size());
     const bool selected=isNav&&id==nav+page;
     const bool isHover=GetPropW(item.hwndItem,buttonHover)!=nullptr;
@@ -205,8 +235,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool focused=(item.itemState&ODS_FOCUS)!=0;
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
-    const bool controlRow=onBar&&panel==Panel::control&&controlPage==ControlPage::overview&&(id==detail+8||id==detail+12);
-    const auto background=controlRow?ui::mix(c.base,c.card,.36):(onBar&&barGlass)||(onDock&&dockGlass)?ui::clearInk:isNav?c.sidebar:c.base;
+    const bool controlRow=onBar&&panel==Panel::control&&controlPage==ControlPage::overview&&
+        (id==detail+8||id==detail+9||id==detail+12||id==detail+17);
+    const bool sample=onSettingsBody&&page==1&&(id==setting+6||id==setting+7);
+    const auto background=controlRow||onSettingsBody&&!sample?c.card:
+        (onBar&&barGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
     const auto caption=windowText(item.hwndItem);
     ui::fill(dc,r,background);
     const auto centered=[&](Glyph glyph,int size,COLORREF color){
@@ -225,9 +258,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             centered(Glyph::grid,p(20),c.accent);
         }else if(at>0&&static_cast<size_t>(at)<=dockItems.size()){
             const auto& app=dockItems[at-1];
-            auto appIcon=icon(app.exe);
-            if(appIcon)DrawIconEx(dc,(width(r)-size)/2,(height(r)-size)/2-p(3),appIcon,size,size,0,nullptr,DI_NORMAL);
-            else centered(Glyph::apps,p(21),c.quiet);
+            const auto iconArea=symbolAt((width(r)-size)/2,(height(r)-size)/2-p(3),size);
+            if(!dockImages.draw(dc,iconArea,app.exe)){
+                if(auto appIcon=icon(app.exe))DrawIconEx(dc,iconArea.left,iconArea.top,appIcon,size,size,0,nullptr,DI_NORMAL);
+                else centered(Glyph::apps,p(21),c.quiet);
+            }
             const auto active=GetForegroundWindow();
             const bool running=!app.windows.empty();
             const bool front=std::find(app.windows.begin(),app.windows.end(),active)!=app.windows.end();
@@ -238,15 +273,18 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     if(onBar&&id>=1&&id<=9){
         if(pressed||focused||isHover)
             ui::card(dc,cardBox,p(12),pressed||focused?c.hover:c.raised,focused?c.focus:CLR_INVALID);
-        else if(id==3&&!snapshot.media.title.empty())
-            ui::card(dc,cardBox,p(12),ui::mix(c.base,c.raised,.44),ui::mix(c.raised,c.line,.42));
+        if(id==3&&panel==Panel::media){centered(Glyph::minus,p(18),c.quiet);return;}
         auto glyph=moduleGlyphs[id-1];
         if(id==4||id==5||id==9||(id==3&&!snapshot.media.title.empty())){
-            if(id==3&&!snapshot.media.artwork.empty())drawArtwork(dc,symbolAt(p(7),p(6),p(22)));
+            if(id==3&&art)drawArtwork(dc,symbolAt(p(5),p(5),p(22)));
             else ui::icon(dc,glyph,symbolAt(p(7),p(8),p(17)),c.accent);
             if(id==4){
                 surfaceText(dc,L"CPU "+pct(metrics.cpu),{p(31),p(1),r.right-p(4),p(17)},smallFont,tint);
                 surfaceText(dc,L"RAM "+pct(metrics.ram),{p(31),p(17),r.right-p(4),p(33)},smallFont,c.quiet);
+            }else if(id==3){
+                ui::fill(dc,{0,p(9),1,r.bottom-p(9)},c.line);
+                surfaceText(dc,caption,{p(33),0,r.right-p(18),r.bottom},font,tint);
+                ui::icon(dc,snapshot.media.playing?Glyph::pause:Glyph::play,symbolAt(r.right-p(16),p(10),p(11)),c.quiet);
             }else surfaceText(dc,caption,{p(31),0,r.right-p(4),r.bottom},id==5?mono:font,tint);
         }else {
             centered(glyph,p(18),id==1?c.accent:tint);
@@ -276,24 +314,33 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         surfaceText(dc,caption,{p(8),p(76),r.right-p(7),r.bottom-p(5)},smallFont,c.text);
         return;
     }
-    if(onTool&&page==1&&(id==setting+6||id==setting+7)){
-        const bool chosen=cfg.glass==(id==setting+6);
-        ui::card(dc,cardBox,p(15),isHover?c.hover:c.card,chosen?c.focus:c.line);
-        const int y=p(13);
-        ui::card(dc,{p(13),y,p(105),y+p(21)},p(11),id==setting+6?ui::mix(c.raised,c.accent,.39):c.raised,c.line);
-        if(chosen)ui::icon(dc,Glyph::check,symbolAt(r.right-p(31),p(13),p(17)),c.accent);
-        surfaceText(dc,caption,{p(15),p(40),r.right-p(10),p(68)},bold,tint);
+    if(sample){
+        const bool chosen=GetPropW(item.hwndItem,L"DesktopExtension.SettingSelected")!=nullptr;
+        const bool frost=id==setting+7;
+        ui::card(dc,cardBox,p(12),isHover?c.hover:c.card,chosen||focused?c.focus:c.line);
+        const int top=p(9),bottom=r.bottom-p(30),middle=width(r)/2;
+        ui::card(dc,{p(12),top,r.right-p(12),bottom},p(7),frost?c.raised:ui::mix(c.raised,c.accent,.18));
+        const auto chipColor=frost?ui::mix(c.base,c.raised,.48):ui::mix(c.base,c.card,.48);
+        ui::card(dc,{middle-p(31),top+p(6),middle+p(31),top+p(17)},p(6),chipColor,ui::mix(c.line,c.text,frost?.11:.32));
+        ui::icon(dc,Glyph::search,symbolAt(middle-p(24),top+p(8),p(7)),c.quiet);
+        ui::fill(dc,{middle-p(11),top+p(10),middle+p(19),top+p(10)+1},c.quiet);
+        ui::card(dc,{middle-p(31),bottom-p(17),middle+p(31),bottom-p(4)},p(5),chipColor);
+        for(int i=0;i<4;++i){
+            const int x=middle+p(-23+13*i),y=bottom-p(14);
+            ui::card(dc,symbolAt(x,y,p(7)),p(2),i==1?c.accent:ui::mix(c.raised,c.text,.30));
+        }
+        if(chosen)ui::icon(dc,Glyph::check,symbolAt(r.right-p(27),bottom+p(5),p(13)),c.accent);
+        surfaceText(dc,caption,{p(12),bottom+1,r.right-p(29),r.bottom-p(2)},font,tint);
         return;
     }
-    if(onTool&&page==1&&(id==setting+10||id==setting+58)){
-        const bool enabled=id==setting+10?cfg.reduceMotion:cfg.wallAccent;
-        ui::card(dc,cardBox,p(12),isHover?c.hover:c.card,focused?c.focus:c.line);
-        const std::wstring_view name=id==setting+10?L"動きを抑制":L"壁紙と連動";
-        surfaceText(dc,name,{p(13),0,r.right-p(56),r.bottom},font,tint);
-        const int y=(height(r)-p(18))/2,x=r.right-p(49);
-        ui::card(dc,{x,y,x+p(35),y+p(18)},p(9),enabled?c.accent:c.track);
+    if(onSettingsBody&&GetPropW(item.hwndItem,L"DesktopExtension.SettingToggle")){
+        const bool enabled=GetPropW(item.hwndItem,L"DesktopExtension.SettingOn")!=nullptr;
+        const int y=(height(r)-p(21))/2,x=r.right-p(51);
+        RECT toggleSpace{x-p(7),y-p(6),r.right-p(4),y+p(27)};
+        if(isHover||pressed||focused)ui::card(dc,toggleSpace,p(8),c.raised,focused?c.focus:CLR_INVALID);
+        ui::card(dc,{x,y,x+p(38),y+p(21)},p(11),enabled?c.accent:c.track);
         const int knob=x+p(enabled?19:3);
-        ui::card(dc,{knob,y+p(3),knob+p(12),y+p(15)},p(6),enabled?c.base:c.text);
+        ui::card(dc,symbolAt(knob,y+p(3),p(15)),p(8),enabled?(lightTheme()?c.card:c.base):c.card);
         return;
     }
     if(onTool&&id==setting+98){
@@ -301,10 +348,27 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         centered(Glyph::close,p(17),tint);return;
     }
     if(isNav){
-        if(selected||isHover||pressed||focused)ui::card(dc,cardBox,p(9),selected?c.hover:c.raised,focused?c.focus:CLR_INVALID);
-        if(selected)ui::card(dc,{p(5),p(9),p(8),r.bottom-p(8)},p(2),c.accent);
-        ui::icon(dc,pageGlyphs[id-nav],symbolAt(p(15),(height(r)-p(17))/2,p(17)),selected?c.accent:c.quiet);
-        surfaceText(dc,caption,{p(43),0,r.right-p(7),r.bottom},selected?bold:font,tint);
+        if(selected||isHover||pressed||focused)
+            ui::card(dc,cardBox,p(7),selected?ui::mix(c.hover,c.accent,.10):c.raised,focused?c.focus:CLR_INVALID);
+        ui::icon(dc,pageGlyphs[id-nav],symbolAt(p(12),(height(r)-p(17))/2,p(17)),selected?c.accent:c.quiet);
+        surfaceText(dc,caption,{p(40),0,r.right-p(7),r.bottom},selected?bold:font,tint);
+        return;
+    }
+    if(onSettingsBody){
+        const bool chosen=GetPropW(item.hwndItem,L"DesktopExtension.SettingSelected")!=nullptr;
+        const bool command=GetPropW(item.hwndItem,L"DesktopExtension.SettingCommand")!=nullptr;
+        if(command){
+            const int x=std::max(2L,r.right-p(150));
+            RECT face{x,p(5),r.right-p(5),r.bottom-p(5)};
+            ui::card(dc,face,p(7),isHover||pressed?c.hover:c.raised,focused?c.focus:CLR_INVALID);
+            surfaceText(dc,caption,{face.left+p(10),face.top,face.right-p(22),face.bottom},smallFont,tint);
+            ui::icon(dc,Glyph::chevron,symbolAt(face.right-p(19),(height(r)-p(13))/2,p(13)),c.quiet);
+            return;
+        }
+        if(chosen||isHover||pressed||focused)
+            ui::card(dc,cardBox,p(7),chosen?ui::mix(c.raised,c.accent,.10):c.raised,focused?c.focus:CLR_INVALID);
+        r.left+=p(7);r.right-=p(7);
+        ui::label(dc,caption,r,chosen?bold:font,chosen?c.accent:tint,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
         return;
     }
     if(onBar&&id>=detail){
@@ -313,30 +377,32 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             const bool network=choice==10;
             const auto detailText=network?radio.wifi:radio.bluetooth;
             const bool active=detailText==L"接続済み"||detailText==L"オン";
-            ui::card(dc,cardBox,p(17),isHover||pressed?c.hover:active?ui::mix(c.card,c.accent,.13):c.card,active?ui::mix(c.line,c.accent,.35):c.line);
-            ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.card,c.accent,.22):c.raised);
+            ui::card(dc,cardBox,p(12),isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
+            ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.raised,c.accent,.25):c.raised);
             ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
             surfaceText(dc,caption,{p(62),p(9),r.right-p(12),p(33)},bold,tint);
             surfaceText(dc,detailText,{p(62),p(34),r.right-p(12),p(55)},smallFont,c.quiet);
             return;
         }
         if(panel==Panel::media&&choice<=3){
-            ui::card(dc,cardBox,p(choice==2?24:20),choice==2&&!disabled?ui::mix(c.accent,c.text,.10):isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+            if(choice==2||pressed||focused||isHover)
+                ui::card(dc,cardBox,p(choice==2?24:20),choice==2&&!disabled?c.accent:isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
             centered(choice==1?Glyph::previous:choice==3?Glyph::next:snapshot.media.playing?Glyph::pause:Glyph::play,p(22),
-                choice==2&&!disabled?c.base:tint);return;
+                choice==2&&!disabled?(lightTheme()?c.card:c.base):tint);return;
         }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==8||choice==13)){
-            ui::card(dc,cardBox,p(18),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+            ui::card(dc,cardBox,p(18),isHover||pressed?c.hover:c.raised,focused?c.focus:CLR_INVALID);
             centered(choice==8?Glyph::sound:Glyph::settings,p(17),tint);return;
         }
         if(choice==25){
             ui::card(dc,cardBox,p(10),isHover?c.hover:c.card,c.line);centered(Glyph::back,p(19),tint);return;
         }
-        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==17)){
-            ui::card(dc,cardBox,p(13),isHover?c.hover:c.card,c.line);
-            ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(13),p(10),p(19)),c.accent);
-            surfaceText(dc,caption,{p(41),0,r.right-p(26),r.bottom},bold,tint);
-            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(11),p(17)),c.quiet);return;
+        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==12||choice==17)){
+            if(isHover||pressed||focused)ui::card(dc,cardBox,p(7),c.hover,focused?c.focus:CLR_INVALID);
+            ui::icon(dc,choice==9?Glyph::sound:choice==12?Glyph::brightness:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
+            surfaceText(dc,caption,{p(38),0,r.right-p(155),r.bottom},font,tint);
+            if(choice==12)surfaceText(dc,L"Windows の画面設定",{r.right-p(147),0,r.right-p(25),r.bottom},smallFont,c.quiet);
+            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(10),p(15)),c.quiet);return;
         }
     }
     ui::card(dc,cardBox,p(10),isHover||pressed||selected?c.hover:c.card,focused?c.focus:c.line);

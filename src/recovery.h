@@ -13,7 +13,7 @@ public:
 private:
     HANDLE guard_{}, pulse_{};
 };
-bool restoreTaskbar();
+bool restoreTaskbar(bool explicitlyRequested=false);
 int runGuard(DWORD pid, ULONGLONG created);
 bool taskbarVisible();
 std::wstring shellFingerprint();

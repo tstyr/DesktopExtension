@@ -22,15 +22,16 @@ enum class Glyph {
 struct Theme {
     COLORREF base,card,sidebar,text,quiet,line,accent,hover,raised,focus,track;
 };
-inline constexpr Theme night{RGB(21,34,31),RGB(33,54,47),RGB(28,46,40),RGB(241,248,241),
-    RGB(176,199,186),RGB(64,90,78),RGB(179,236,210),RGB(50,82,69),RGB(40,65,55),RGB(176,230,205),RGB(66,93,81)};
-inline constexpr Theme day{RGB(238,245,238),RGB(249,252,247),RGB(223,237,228),RGB(18,42,33),RGB(66,93,82),
-    RGB(174,204,190),RGB(25,102,76),RGB(202,232,215),RGB(231,243,231),RGB(50,137,103),RGB(184,213,198)};
+inline constexpr Theme night{RGB(32,34,40),RGB(43,46,53),RGB(25,27,32),RGB(241,243,246),
+    RGB(160,166,176),RGB(59,63,71),RGB(181,230,211),RGB(56,61,71),RGB(48,51,59),RGB(171,223,207),RGB(75,81,93)};
+inline constexpr Theme day{RGB(245,246,248),RGB(255,255,255),RGB(236,238,241),RGB(32,36,42),
+    RGB(103,110,122),RGB(221,224,229),RGB(22,106,82),RGB(228,231,236),RGB(232,234,238),RGB(30,114,92),RGB(213,218,225)};
 COLORREF mix(COLORREF a,COLORREF b,double amount);
 void fill(HDC dc,RECT area,COLORREF color);
 void card(HDC dc,RECT area,int radius,COLORREF background,COLORREF stroke=CLR_INVALID);
 void icon(HDC dc,Glyph glyph,RECT area,COLORREF color);
 void label(HDC dc,std::wstring_view value,RECT area,HFONT font,COLORREF color,UINT flags);
+int textWidth(std::wstring_view value,HFONT font);
 void progress(HDC dc,RECT area,int pct,const Theme& theme,bool knob);
 double ease(double progress);
 void releaseResources();

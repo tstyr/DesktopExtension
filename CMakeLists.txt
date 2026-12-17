@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 add_executable(DesktopExtension WIN32
-  src/main.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp src/widget.cpp src/design.cpp src/glass.cpp src/system_data.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
+  src/main.cpp src/recovery.cpp src/desktop.cpp src/services.cpp src/weather.cpp src/widget.cpp src/design.cpp src/glass.cpp src/icon_images.cpp src/system_data.cpp src/history.cpp src/thumbnails.cpp src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(DesktopExtension PRIVATE /W4 /permissive- /utf-8 /EHsc)

@@ -1,8 +1,8 @@
-# DesktopExtension v0.1.0-alpha.3
+# DesktopExtension v0.1.0-alpha.4
 
 Windows 11 x64 向けのネイティブ・デスクトップ拡張です。ベクターアイコンの可変カプセル、重なり検出付き Dock、フレームレスの検索・アプリ一覧、日本語のサイドバー設定を備えます。[要求・検証台帳](docs/requirements.md)
 
-トップバーと Dock の輪郭は、半透明の素材と連続した角丸で描画します。「外観」でガラスとソフト半透明、ライトとダーク、壁紙との色連動を選べます。ガラスは色・縁・影・透過の合成です。 [デザイン原画](docs/design/README.md) · [描画方式](docs/alpha3-rendering.md)
+トップバーと Dock は半透明の素材と連続した角丸で描画します。設定はサイドバーと独立したスクロール領域を持ち、端をドラッグしてサイズを変えられます。「外観」ではガラスとソフト半透明、ライト・ダーク・システム連動、壁紙からのアクセント取得を選べます。 [描画とレイアウト](docs/alpha4-rendering.md)
 
 ## 起動
 
@@ -19,6 +19,8 @@ Windows 11 x64 向けのネイティブ・デスクトップ拡張です。ベ�
 ```
 
 検索画面を直接開くには DesktopExtension.exe --open search を使います。壁紙ギャラリーではサムネイルを選んで「適用」を押すか、同じサムネイルをもう一度選びます。
+
+外観ページは `DesktopExtension.exe --open settings-appearance` で直接開けます。設定のウィンドウサイズは端のドラッグ、または Alt+Space の「サイズ変更」で調整できます。
 
 ## 復旧
 
@@ -40,17 +42,17 @@ cmake --build --preset release --parallel
 .\work\vs2022\Release\DesktopExtension.exe --keep-taskbar
 ```
 
-cmake --build --preset debug で Debug を生成できます。tests/Smoke.ps1 は対話デスクトップ上でタスクバーと動画の試験を実行します。[試験記録](docs/validation.md)
+cmake --build --preset debug で Debug を生成できます。tests/Smoke.ps1 は対話デスクトップ上でタスクバーと動画の試験を実行します。 [alpha.4 実機検証](docs/alpha4-validation.md)
 
 ## パッケージと署名
 
-alpha.3 の配布成果物はポータブル ZIP と単体の x64 Release 版です。packaging/Build-Msix.ps1 は開発用 MSIX の生成に使用できます。このマシンでは alpha.1 の未署名アプリ登録が 0x80073D2B で拒否されました。署名済み MSIX の登録と削除は未検証です。
+alpha.4 の配布成果物はポータブル ZIP と単体の x64 Release 版です。packaging/Build-Msix.ps1 は開発用 MSIX の生成に使用できます。このマシンでは alpha.1 の未署名アプリ登録が 0x80073D2B で拒否されました。署名済み MSIX の登録と削除は未検証です。
 
 実用配布用の MSIX を作る場合は、配布環境で信頼される署名証明書の Subject を -Publisher に指定して再生成し、SDK の SignTool で SHA-256 署名します。そのパッケージを Add-AppxPackage で検証してください。署名済み版でのインストール・削除試験は未実施です。 [Microsoft の未署名 MSIX ガイド](https://learn.microsoft.com/windows/msix/package/unsigned-package)
 
 ## 記録
 
 - [初期仕様 v1.0](docs/specification.md) · [alpha.2 仕様](docs/alpha2-specification.md) · [alpha.3 仕様](docs/alpha3-specification.md) · [要求・検証台帳](docs/requirements.md)
-- [変更履歴](CHANGELOG.md) · [alpha.3 実機検証](docs/alpha3-validation.md) · [alpha.3 性能比較](docs/alpha3-performance.md)
+- [alpha.4 仕様](docs/alpha4-specification.md) · [変更履歴](CHANGELOG.md) · [alpha.4 実機検証](docs/alpha4-validation.md) · [alpha.4 性能比較](docs/alpha4-performance.md)
 - [環境](docs/environment.md) · [設計](docs/design.md) · [M0 API 検証](docs/m0.md)
 - [alpha.1 受け入れ試験](docs/validation.md) · [alpha.2 性能比較](docs/alpha2-performance.md) · [復旧](docs/recovery.md) · [既知の制約](docs/known-issues.md) · [ライセンス](docs/licenses.md)

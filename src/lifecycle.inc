@@ -206,8 +206,10 @@ void App::shutdown() {
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
     if(clearBrush)DeleteObject(clearBrush);
+    for(auto face:mediaFonts)if(face)DeleteObject(face);
     for(auto handle:{font,bold,heading,smallFont,hero,mono}) if(handle)DeleteObject(handle);
     for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
+    dockImages.clear();
     ui::releaseResources();
 }
 LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
@@ -219,8 +221,32 @@ LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     return self?self->handle(hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
 }
 LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
+    if(hwnd==settingsBody.window)return settingsPaneMessage(settingsBody,msg,w,l);
+    if(hwnd==settingsNav.window)return settingsPaneMessage(settingsNav,msg,w,l);
     if(taskbarCreated&&msg==taskbarCreated){if(hwnd==bar)reconnect();return 0;}
     switch(msg){
+    case WM_NCCALCSIZE:case WM_NCPAINT:
+        if(hwnd==tool&&toolType==Tool::settings)return 0;
+        break;
+    case WM_NCACTIVATE:
+        if(hwnd==tool&&toolType==Tool::settings)return DefWindowProcW(hwnd,msg,w,-1);
+        break;
+    case WM_GETMINMAXINFO:
+        if(hwnd==tool&&toolType==Tool::settings){
+            auto limits=reinterpret_cast<MINMAXINFO*>(l);
+            limits->ptMinTrackSize={std::min(p(610),width(screen.rcWork)),std::min(p(398),height(screen.rcWork))};
+            return 0;
+        }
+        break;
+    case WM_SIZE:
+        if(hwnd==tool&&toolType==Tool::settings&&w!=SIZE_MINIMIZED){
+            const int unit=std::max(1,p(96));
+            settingsSize={MulDiv(LOWORD(l),96,unit),MulDiv(HIWORD(l),96,unit)};
+            crop(tool,LOWORD(l),HIWORD(l),p(23));
+            layoutSettings();
+            return 0;
+        }
+        break;
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
         PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
@@ -228,7 +254,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
         if(hwnd==tips){
-            ui::fill(dc,rect,ui::clearInk);
+            ui::fill(dc,rect,paintKey);
             ui::label(dc,tipText,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
         if(hwnd==preview){
@@ -239,15 +265,29 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         EndPaint(hwnd,&drawing);return 0;
     }
     case WM_MEASUREITEM:
-        if(l&&w) {
+        if(l) {
             auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);
             if(item->CtlType==ODT_LISTBOX){item->itemHeight=p(listItemHeight(static_cast<int>(item->CtlID)));return TRUE;}
+            if(item->CtlType==ODT_MENU&&hwnd==dock&&item->itemData){
+                const auto title=reinterpret_cast<const wchar_t*>(item->itemData);
+                item->itemWidth=std::clamp(ui::textWidth(title,font)+p(30),p(130),p(330));
+                item->itemHeight=p(33);return TRUE;
+            }
         }
         break;
     case WM_DRAWITEM:
         if(l){
             const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
-            if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);else drawButton(item,hwnd);
+            if(item.CtlType==ODT_MENU){
+                if(hwnd!=dock||!item.itemData)break;
+                const auto& c=palette();
+                auto area=item.rcItem;
+                ui::fill(item.hDC,area,c.card);
+                InflateRect(&area,-p(3),-p(2));
+                if(item.itemState&ODS_SELECTED)ui::card(item.hDC,area,p(6),c.hover);
+                area.left+=p(11);area.right-=p(8);
+                surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
+            }else if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);else drawButton(item,hwnd);
             return TRUE;
         }
         break;
@@ -256,7 +296,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
         SetTextColor(dc,palette().text);
         if((hwnd==bar&&barGlass)||(hwnd==dock&&dockGlass)){
-            SetBkColor(dc,ui::clearInk);
+            SetBkColor(dc,paintKey);
             return reinterpret_cast<LRESULT>(clearBrush);
         }
         SetBkColor(dc,field?palette().card:palette().base);
@@ -283,7 +323,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,bar,nullptr);
                 DestroyMenu(menu);
                 if(choice==1)showTool(Tool::settings);
-                if(choice==2)taskbar(false);
+                if(choice==2)taskbar(false,true);
                 if(choice==3)PostMessageW(bar,WM_CLOSE,0,0);
             }else contextDock(std::max(0,GetDlgCtrlID(reinterpret_cast<HWND>(w))-dockId));
             return 0;
@@ -339,13 +379,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             if(id>=60&&id<=62){
                 const int value=static_cast<int>(SendMessageW(control,TBM_GETPOS,0,0));
                 const auto text=std::to_wstring(value)+(id==62?L"%":L" DIP");
-                SetDlgItemTextW(tool,setting+id+10,text.c_str());
-                if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
+                SetDlgItemTextW(settingsBody.window,setting+id+10,text.c_str());
+                if(LOWORD(w)!=TB_THUMBTRACK){
                     if(id==60)cfg.corner=value;
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    measureBar();layoutBar();syncSurface(dock);
+                    measureBar();layoutBar();layoutDock();
                 }
                 return 0;
             }
@@ -363,7 +403,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_WINDOWPOSCHANGED:
         if(hwnd==tool&&tool&&!toolClosing)syncSurface(tool);
         break;
-    case WM_HOTKEY:if(w==1)taskbar(false);else if(w==2)showTool(Tool::search);return 0;
+    case WM_HOTKEY:if(w==1)taskbar(false,true);else if(w==2)showTool(Tool::search);return 0;
     case ui::WM_SURFACE_HOVER: {
         const auto next=reinterpret_cast<HWND>(w);
         if(next!=underHover){
@@ -424,6 +464,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==tool){
             toolSurface.hide();toolSurface.reset();
             tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
+            settingsBody={};settingsNav={};settingsRows.clear();settingsLinks.clear();settingsBuiltPage=-1;
             if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
             galleryButtons.clear();
             KillTimer(bar,toolTimer);KillTimer(bar,gridIconTimer);toolStart=0;toolClosing=false;
@@ -434,7 +475,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     return DefWindowProcW(hwnd,msg,w,l);
 }
 int App::run() {
-    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass,tipClass}){
+    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass,tipClass,settingsPaneClass}){
         WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
         c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(instance(),MAKEINTRESOURCEW(101));
         if(!RegisterClassW(&c))return 2;
@@ -480,7 +521,10 @@ int App::run() {
                 if(!composing){openResult();continue;}
             }
         }
-        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))&&IsDialogMessageW(tool,&msg))continue;
+        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))&&IsDialogMessageW(tool,&msg)){
+            if(toolType==Tool::settings)ensureSettingVisible(GetFocus());
+            continue;
+        }
         if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
@@ -503,7 +547,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     if(args.size()==1&&args[0]==L"--restore-windows"){
         auto existing=FindWindowW(barClass,nullptr);
         if(existing)PostMessageW(existing,restoreMessage,0,0);
-        return restoreTaskbar()?0:3;
+        return restoreTaskbar(true)?0:3;
     }
     if(args.size()==2&&args[0]==L"--open"){
         auto existing=FindWindowW(barClass,nullptr);

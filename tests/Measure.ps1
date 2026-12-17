@@ -16,16 +16,19 @@ $watch = [Diagnostics.Stopwatch]::StartNew()
 $last = $null
 do {
     $now = $watch.Elapsed.TotalSeconds
+    $wallTime = [DateTimeOffset]::Now.ToString('O')
     $names = @{}
-    Get-Process -Name DesktopExtension,dwm,explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session |
-        ForEach-Object { $names[[int]$_.Id] = $_.ProcessName }
+    Get-Process -Name DesktopExtension,DesktopExtension-0.*,dwm,explorer -ErrorAction SilentlyContinue |
+        Where-Object SessionId -eq $session | ForEach-Object {
+            $names[[int]$_.Id] = if($_.ProcessName -like 'DesktopExtension-0.*'){'DesktopExtension'}else{$_.ProcessName}
+        }
     $proc = Get-CimInstance -ClassName Win32_PerfRawData_PerfProc_Process 
     $cpuTotal = Get-CimInstance -ClassName Win32_PerfFormattedData_PerfOS_Processor -Filter "Name='_Total'" -ErrorAction SilentlyContinue
     foreach ($counter in $proc) {
         $pidKey = [int]$counter.IDProcess
         if (!$names.ContainsKey($pidKey)) { continue }
         $rows.Add([pscustomobject]@{
-            Scenario=$Scenario; ElapsedSeconds=$now; Pid=$pidKey; Process=$names[$pidKey]
+            Scenario=$Scenario; ElapsedSeconds=$now; WallTime=$wallTime; Pid=$pidKey; Process=$names[$pidKey]
             CounterTimestamp=[uint64]$counter.Timestamp_Sys100NS; Cpu100ns=[uint64]$counter.PercentProcessorTime
             PrivateWorkingSetBytes=[uint64]$counter.WorkingSetPrivate; PrivateBytes=[uint64]$counter.PrivateBytes
             SystemCPU=$cpuTotal.PercentProcessorTime

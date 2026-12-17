@@ -51,6 +51,20 @@ Tray stamp(HWND window) {
     if (process) CloseHandle(process);
     return {reinterpret_cast<UINT_PTR>(window), pid, created};
 }
+bool reveal(HWND window) {
+    // An earlier asynchronous hide may still be queued while the window appears visible.
+    if (!ShowWindowAsync(window, SW_SHOWNA)) return !IsWindow(window);
+    for (int i=0;i<80&&IsWindow(window)&&!IsWindowVisible(window);++i) Sleep(25);
+    return !IsWindow(window)||IsWindowVisible(window);
+}
+bool revealCurrentTrays() {
+    const auto windows=trays();
+    if(windows.empty())return false;
+    bool visible=true;
+    for(HWND window:windows)visible=reveal(window)&&visible;
+    if(visible)log(L"Taskbar shown by explicit recovery");
+    return visible;
+}
 }
 fs::path dataPath() {
     static fs::path path = [] {
@@ -110,11 +124,13 @@ bool taskbarVisible() {
     auto windows = trays();
     return std::any_of(windows.begin(), windows.end(), [](HWND hwnd) { return IsWindowVisible(hwnd); });
 }
-bool restoreTaskbar() {
+bool restoreTaskbar(bool explicitlyRequested) {
     JournalLock lock;
     if (!lock.locked || dataPath().empty()) return false;
     auto path = journal();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return GetLastError()==ERROR_FILE_NOT_FOUND&&(!explicitlyRequested||revealCurrentTrays());
+    }
     std::ifstream file(path);
     std::string header;
     if (!std::getline(file, header) || header != "DesktopExtension taskbar 1") return false;
@@ -123,16 +139,12 @@ bool restoreTaskbar() {
         HWND window = reinterpret_cast<HWND>(original.window);
         if (!taskbarClass(window)) continue;
         Tray current = stamp(window);
-        if (current.pid == original.pid && current.created && current.created == original.created && !IsWindowVisible(window)) {
-            if (!ShowWindowAsync(window, SW_SHOWNA)) return false;
-            for (int i = 0; i < 20 && IsWindow(window) && !IsWindowVisible(window); ++i) Sleep(25);
-            if (IsWindow(window) && !IsWindowVisible(window)) return false;
-        }
+        if (current.pid==original.pid&&current.created&&current.created==original.created&&!reveal(window))return false;
     }
     file.close();
     const bool ok = DeleteFileW(path.c_str()) != FALSE;
     if (ok) log(L"Taskbar journal restored");
-    return ok;
+    return ok&&(!explicitlyRequested||revealCurrentTrays());
 }
 std::wstring shellFingerprint() {
     std::wstring result;

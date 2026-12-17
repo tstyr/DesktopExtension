@@ -10,6 +10,7 @@ struct Material {
     COLORREF tone{}, shade{}, rim{}, tint{};
     bool light{}, frost{}, opaque{};
     int opacity{97};
+    float density{};
     bool operator==(const Material&) const = default;
 };
 struct SurfaceShape {
@@ -38,7 +39,7 @@ private:
     HBITMAP bitmap_{};
     HGDIOBJ previous_{};
     DWORD* pixels_{};
-    int width_{}, height_{}, radius_{}, fringe_{};
+    int width_{}, height_{}, stride_{}, capacityHeight_{}, radius_{}, fringe_{};
     Material material_{};
 };
 void clipSurface(HWND window, int width, int height, int radius);

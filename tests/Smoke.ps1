@@ -19,13 +19,19 @@ function Invoke-AppCommand([string]$Argument) {
 }
 function Assert-Taskbar([bool]$Visible) {
     $expected = if($Visible){'Taskbar visible'}else{'Taskbar hidden'}
-    if((Invoke-AppCommand '--diagnose') -ne 0){throw 'Diagnostic execution failed'}
-    if(-not (Get-Content -LiteralPath $log -Encoding UTF8 -Tail 2 | Where-Object { $_.EndsWith($expected) })) {
-        throw "Expected $expected"
-    }
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $probe=Start-Process -FilePath $app -ArgumentList '--diagnose' -Wait -PassThru -WindowStyle Hidden
+        if($probe.ExitCode -ne 0){throw 'Diagnostic execution failed'}
+        $suffix='['+$probe.Id+'] '+$expected
+        if(Get-Content -LiteralPath $log -Encoding UTF8 -Tail 16 | Where-Object { $_.EndsWith($suffix) }){return}
+        Start-Sleep -Milliseconds 500
+    }while($deadline.Elapsed.TotalSeconds -lt 10)
+    throw "Expected $expected within 10 seconds"
 }
 try {
     if($Case -eq 'Taskbar'){
+        if((Invoke-AppCommand '--restore-windows') -ne 0) { throw 'Initial explicit recovery failed' }
         Assert-Taskbar $true
         $run = Start-Process -FilePath $app -PassThru
         Start-Sleep -Seconds 3
@@ -48,7 +54,7 @@ try {
         $window = Start-Process -FilePath $fixture -ArgumentList 'plain' -PassThru
         Start-Sleep -Seconds 4
         $window.CloseMainWindow() | Out-Null; $window.WaitForExit(3500) | Out-Null
-        $window = Start-Process -FilePath $fixture -ArgumentList 'maximized' -PassThru
+        $window = Start-Process -FilePath $fixture -ArgumentList 'maximized' -WindowStyle Maximized -PassThru
         Start-Sleep -Seconds 5
         $window.CloseMainWindow() | Out-Null; $window.WaitForExit(3500) | Out-Null
         $before = @(Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin)

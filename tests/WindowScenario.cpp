@@ -9,6 +9,21 @@ std::wstring scene;
 constexpr wchar_t fixtureClass[] = L"DesktopExtension.Test.WindowScenario";
 void paintScene(HDC dc, RECT area) {
     const bool light=scene==L"light", busy=scene==L"busy";
+    if(scene==L"text"){
+        const auto paper=CreateSolidBrush(RGB(248,249,252));
+        FillRect(dc,&area,paper);DeleteObject(paper);
+        const auto font=CreateFontW(-25,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Cascadia Mono");
+        const auto old=SelectObject(dc,font);
+        SetBkMode(dc,TRANSPARENT);
+        const auto line=L"layout    |    display scale    |    media transport    |    appearance    |    canvas";
+        for(int y=18,index=0;y<area.bottom;y+=36,++index){
+            SetTextColor(dc,index%2?RGB(48,60,79):RGB(10,17,27));
+            for(int x=35;x<area.right;x+=1080)TextOutW(dc,x+(index%4)*31,y,line,static_cast<int>(wcslen(line)));
+        }
+        SelectObject(dc,old);DeleteObject(font);
+        return;
+    }
     const auto color=[&](int k){
         if(light)return RGB(220-k/3,225-k/5,194-k/5);
         if(busy)return RGB(54+k/7,91-k/4,103+k/7);
@@ -131,6 +146,53 @@ int locateSurface(const std::wstring& path, const wchar_t* className) {
     result << bounds.left << L"," << bounds.top << L"," << bounds.right << L"," << bounds.bottom << L"\n";
     return 0;
 }
+int locateActiveSettings(const std::wstring& path) {
+    const auto window=FindWindowW(L"DesktopExtension.Panel",L"DesktopExtension 設定");
+    RECT bounds{};
+    if(!window||GetForegroundWindow()!=window||!GetWindowRect(window,&bounds))return 9;
+    std::wofstream result(path.c_str());
+    if(!result)return 4;
+    result<<bounds.left<<L","<<bounds.top<<L","<<bounds.right<<L","<<bounds.bottom<<L"\n";
+    return 0;
+}
+int checkSettings(const std::wstring& path,const std::wstring& page) {
+    const auto settings=FindWindowW(L"DesktopExtension.Panel",L"DesktopExtension 設定");
+    if(!settings||!IsWindowVisible(settings))return 7;
+    std::wofstream result(path,std::ios::app);
+    if(!result)return 4;
+    RECT bounds{};GetClientRect(settings,&bounds);
+    HWND body{};
+    LONG rightmost{};
+    int panes{};
+    for(auto view=GetWindow(settings,GW_CHILD);view;view=GetWindow(view,GW_HWNDNEXT)){
+        if(windowClass(view)!=L"DesktopExtension.SettingsViewport")continue;
+        RECT rect{};GetWindowRect(view,&rect);
+        ++panes;
+        if(!body||rect.left>rightmost){body=view;rightmost=rect.left;}
+    }
+    int controls=0,overlaps=0,horizontalOverflow=0;
+    if(body){
+        RECT viewport{};GetWindowRect(body,&viewport);
+        std::vector<RECT> tested;
+        for(auto item=GetWindow(body,GW_CHILD);item;item=GetWindow(item,GW_HWNDNEXT)){
+            RECT box{};GetWindowRect(item,&box);
+            ++controls;
+            if(box.left<viewport.left||box.right>viewport.right)++horizontalOverflow;
+            for(const auto& prior:tested){
+                RECT common{};
+                if(IntersectRect(&common,&prior,&box))++overlaps;
+            }
+            tested.push_back(box);
+        }
+    }
+    const bool videoSetting=body&&GetDlgItem(body,320)!=nullptr;
+    const bool expectVideoSetting=page==L"wallpaper"||page==L"performance";
+    const bool ok=panes==2&&controls>0&&!overlaps&&!horizontalOverflow&&videoSetting==expectVideoSetting;
+    result<<page<<L" dpi="<<GetDpiForWindow(settings)<<L" client="<<bounds.right<<L"x"<<bounds.bottom
+        <<L" panes="<<panes<<L" controls="<<controls<<L" overlaps="<<overlaps<<L" overflow="<<horizontalOverflow
+        <<L" videoPower="<<videoSetting<<(ok?L" PASS\n":L" FAIL\n");
+    return ok?0:8;
+}
 }
 
 LRESULT CALLBACK message(HWND hwnd, UINT event, WPARAM w, LPARAM l) {
@@ -159,12 +221,16 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const std::wstring mode = argc > 1 ? argv[1] : L"normal";
     const std::wstring detail = argc > 2 ? argv[2] : L"";
+    const std::wstring page = argc > 3 ? argv[3] : L"";
     if (argv) LocalFree(argv);
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");
+    if(mode==L"locate-settings")return locateActiveSettings(detail);
+    if(mode==L"locate-dock")return locateSurface(detail,L"DesktopExtension.Dock");
+    if(mode==L"check-settings")return checkSettings(detail,page);
     if(mode==L"stage")scene=detail.empty()?L"light":detail;
     WNDCLASSW cls{};cls.hInstance=instance;cls.lpfnWndProc=message;cls.lpszClassName=fixtureClass;
     cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
