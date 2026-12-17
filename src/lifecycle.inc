@@ -66,6 +66,10 @@ void App::timer(UINT_PTR id) {
     case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
     case spectrumTimer:refreshSpectrum();break;
     case tickTimer:{
+        if(refreshRadioPanel&&!dropdownMotion.started&&!GetCapture()){
+            refreshRadioPanel=false;
+            if(panel==Panel::control&&controlPage==ControlPage::overview){panelWidgets();layoutDropdown();}
+        }
         if(guard){
             recovery.heartbeat();
             if(!recovery.healthy()){guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
@@ -455,16 +459,22 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case slideFinished:if(hwnd==bar)audioChanged(reinterpret_cast<HWND>(l));return 0;
     case radiosReady:
         {
-        const bool hadBrightness=radio.brightness>=0;
+        const bool wasEthernet=radio.usesEthernet();
         if(async){std::lock_guard lock(async->mutex);radio=async->radio;}
+        const bool networkChanged=wasEthernet!=radio.usesEthernet();
         if(panel==Panel::control){
-            if(controlPage==ControlPage::overview&&!GetCapture()){
-                if(dropdownMotion.started)refreshRadioPanel=true;
-                else {
-                    if(hadBrightness!=(radio.brightness>=0))panelWidgets();
-                    else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+            if(controlPage==ControlPage::overview){
+                if(networkChanged)SetDlgItemTextW(dropdown,detail+10,radio.networkName());
+                const bool hasBrightness=GetDlgItem(dropdown,detail+33)!=nullptr;
+                refreshRadioPanel=hasBrightness!=(radio.brightness>=0);
+                if(refreshRadioPanel&&!dropdownMotion.started&&!GetCapture()){
+                    refreshRadioPanel=false;
+                    panelWidgets();
                     layoutDropdown();
                 }
+                for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+            }else if(controlPage==ControlPage::network&&networkChanged){
+                SetDlgItemTextW(dropdown,detail+19,networkSettingsLabel());
             }
             InvalidateRect(dropdown,nullptr,FALSE);
         }
@@ -506,6 +516,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
                 if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
             }
+            if(code==TB_THUMBTRACK&&(id==detail+31||id==detail+33))InvalidateRect(dropdown,nullptr,FALSE);
             return 0;
         }
         break;

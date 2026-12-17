@@ -394,7 +394,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const bool disabled=(item.itemState&ODS_DISABLED)!=0;
     const auto tint=disabled?c.quiet:c.text;
     const bool controlRow=onDropdown&&panel==Panel::control&&controlPage==ControlPage::overview&&
-        (id==detail+8||id==detail+9||id==detail+12||id==detail+17);
+        (id==detail+8||id==detail+9||id==detail+17);
     const bool sample=onSettingsBody&&page==1&&(id==setting+6||id==setting+7);
     const auto background=controlRow||onSettingsBody&&!sample?c.card:
         (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
@@ -565,11 +565,12 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
         }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
             const bool network=choice==10;
-            const auto detailText=network?radio.wifi:radio.bluetooth;
+            const auto& detailText=network?radio.networkStatus():radio.bluetooth;
             const bool active=detailText==L"接続済み"||detailText==L"オン";
             ui::card(dc,cardBox,p(12),isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
             ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.raised,c.accent,.25):c.raised);
-            ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
+            const auto glyph=network?networkGlyph(radio):Glyph::bluetooth;
+            ui::icon(dc,glyph,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
             surfaceText(dc,caption,{p(62),p(9),r.right-p(12),p(33)},bold,tint);
             surfaceText(dc,detailText,{p(62),p(34),r.right-p(12),p(55)},smallFont,c.quiet);
             return;
@@ -589,12 +590,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
             ui::card(dc,cardBox,p(10),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
             centered(Glyph::back,p(19),tint);return;
         }
-        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==12||choice==17)){
+        if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==17)){
             if(pressed||focused)ui::card(dc,cardBox,p(7),pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
-            ui::icon(dc,choice==9?Glyph::sound:choice==12?Glyph::brightness:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
-            surfaceText(dc,caption,{p(38),0,r.right-p(155),r.bottom},font,tint);
-            if(choice==12)surfaceText(dc,L"Windows の画面設定",{r.right-p(147),0,r.right-p(25),r.bottom},smallFont,c.quiet);
-            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(22),p(10),p(15)),c.quiet);return;
+            ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
+            surfaceText(dc,caption,{p(38),0,r.right-p(34),r.bottom},font,tint);
+            ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(26),p(10),p(15)),c.quiet);return;
         }
     }
     ui::card(dc,cardBox,p(10),isHover||pressed||selected?c.hover:c.card,focused?c.focus:c.line);

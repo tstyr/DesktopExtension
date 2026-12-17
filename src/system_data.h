@@ -14,7 +14,11 @@ struct AudioStream {
 std::vector<AudioStream> audioStreams();
 struct RadioStatus {
     std::wstring wifi=L"Windows で確認", bluetooth=L"Windows で確認", battery;
+    std::wstring ethernet;
     int brightness{-1};
+    bool usesEthernet() const {return !ethernet.empty();}
+    const wchar_t* networkName() const {return usesEthernet()?L"イーサネット":L"Wi-Fi";}
+    const std::wstring& networkStatus() const {return usesEthernet()?ethernet:wifi;}
 };
 RadioStatus readRadioStatus();
 int monitorBrightness(HMONITOR monitor, int requested = -1);
