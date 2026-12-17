@@ -25,14 +25,16 @@ public:
     GlassSurface(const GlassSurface&) = delete;
     GlassSurface& operator=(const GlassSurface&) = delete;
     ~GlassSurface();
-    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false);
     bool isInputWindow(HWND window) const { return window && window == input_; }
+    bool sync(HWND content, int radius, int fringe, const Material& material, bool interactive = false, BYTE opacity = 255);
+    bool present(RECT content, BYTE opacity);
     void hide();
     void reset();
 private:
     bool create();
     bool allocate(int width, int height);
     void rasterize(const SurfaceShape& shape, int fringe, const Material& material);
+    bool updateLayer(RECT content, BYTE opacity);
     void releaseBitmap();
     HWND window_{};
     HWND input_{};
@@ -41,6 +43,7 @@ private:
     HGDIOBJ previous_{};
     DWORD* pixels_{};
     int width_{}, height_{}, stride_{}, capacityHeight_{}, radius_{}, fringe_{};
+    BYTE opacity_{255};
     Material material_{};
 };
 void clipSurface(HWND window, int width, int height, int radius);

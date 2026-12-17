@@ -47,7 +47,7 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
         TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
-        if(GetParent(hwnd)==app.bar)app.trackTip(hwnd);
+        if(GetParent(hwnd)==app.bar||GetParent(hwnd)==app.dropdown)app.trackTip(hwnd);
     }
     if(msg==WM_MOUSELEAVE){
         RemovePropW(hwnd,buttonHover);
@@ -68,10 +68,10 @@ LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
         const auto& c=app.palette();
         const auto parent=GetParent(hwnd);
-        const bool controlRow=parent==app.bar&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
-        const bool mediaTrack=parent==app.bar&&app.panel==Panel::media;
+        const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
+        const bool mediaTrack=parent==app.dropdown&&app.panel==Panel::media;
         ui::fill(dc,area,controlRow||parent==app.settingsBody.window?c.card:
-            parent==app.bar&&app.barGlass?app.paintKey:c.base);
+            parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
         const int pad=app.p(10),line=app.p(mediaTrack?5:7),middle=height(area)/2;
         const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
         const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
@@ -267,16 +267,12 @@ void App::audioChanged(HWND ctrl) {
             if(state->owner)PostMessageW(state->owner,radiosReady,1,0);
         }).detach();
     }
-    InvalidateRect(bar,nullptr,FALSE);
+    InvalidateRect(dropdown,nullptr,FALSE);
 }
-void App::drawMediaMorph(HDC dc,RECT area) {
+void App::drawMediaDetails(HDC dc,RECT area) {
     const auto c=palette();
     const auto& media=snapshot.media;
-    const float t=mediaMorph;
-    const auto interpolate=[t](int from,int to){return static_cast<int>(std::lround(std::lerp(static_cast<float>(from),static_cast<float>(to),t)));};
-    const int origin=width(area)/2+(foldedMediaWidth?foldedMediaOffset:-p(70));
-    const int x=interpolate(origin+p(4),p(20)),y=interpolate(p(8),p(27));
-    const int side=interpolate(p(22),p(119));
+    const int x=p(20),y=p(46)-dropdownInset(),side=p(104);
     const auto artArea=symbolAt(x,y,side);
     if(art)drawArtwork(dc,artArea);
     else{
@@ -284,45 +280,42 @@ void App::drawMediaMorph(HDC dc,RECT area) {
         const int iconSide=side*2/5;
         ui::icon(dc,Glyph::music,symbolAt(x+(side-iconSide)/2,y+(side-iconSide)/2,iconSide),c.accent);
     }
-    const int titleX=x+side+interpolate(p(7),p(16));
-    const int titleY=interpolate(p(4),p(41));
-    const int titleW=interpolate(std::max(p(36),foldedMediaWidth-p(48)),p(263));
+    const int titleX=x+side+p(18),titleY=p(43)-dropdownInset();
     const auto caption=media.title.empty()?L"再生中のメディアがありません":media.title;
-    surfaceText(dc,caption,{titleX,titleY,std::min<LONG>(area.right-p(12),titleX+titleW),titleY+interpolate(p(30),p(36))},
-        mediaFonts[static_cast<size_t>(std::lround(t*8))],c.text);
-    if(t>.72f&&!media.title.empty()){
-        const int artistY=titleY+p(38);
-        surfaceText(dc,media.artist.empty()?media.app:media.artist,{titleX,artistY,std::min<LONG>(area.right-p(16),titleX+titleW),artistY+p(22)},
+    surfaceText(dc,caption,{titleX,titleY,area.right-p(18),titleY+p(35)},heading,c.text);
+    if(!media.title.empty()){
+        const int artistY=titleY+p(34);
+        surfaceText(dc,media.artist.empty()?media.app:media.artist,{titleX,artistY,area.right-p(18),artistY+p(22)},
             font,c.quiet);
     }
 }
 void App::drawPanelContent(HDC dc,RECT area) {
     const auto& c=palette();
     auto text=[&](std::wstring_view value,int x,int y,int w,int h,HFONT f,COLORREF tint) {
-        surfaceText(dc,value,{p(x),p(y),std::min(area.right-p(12),static_cast<LONG>(p(x+w))),p(y+h)},f,tint);
+        surfaceText(dc,value,dropdownContent({p(x),p(y),std::min(area.right-p(12),static_cast<LONG>(p(x+w))),p(y+h)}),f,tint);
     };
     auto section=[&](Glyph mark,std::wstring_view headingText,std::wstring_view description={}) {
-        ui::icon(dc,mark,symbolAt(p(22),p(53),p(20)),c.accent);
+        ui::icon(dc,mark,dropdownContent(symbolAt(p(22),p(53),p(20))),c.accent);
         text(headingText,50,47,340,31,heading,c.text);
         if(!description.empty())text(description,22,79,390,25,smallFont,c.quiet);
     };
     if(panel==Panel::control){
         if(controlPage==ControlPage::overview){
             text(L"コントロール",20,45,290,30,heading,c.text);
-            ui::card(dc,{p(18),p(152),p(412),p(221)},p(13),c.card);
-            ui::card(dc,{p(18),p(228),p(412),p(272)},p(12),c.card);
-            ui::card(dc,{p(18),p(279),p(412),p(360)},p(12),c.card);
-            ui::fill(dc,{p(37),p(319),p(392),p(319)+1},c.line);
+            ui::card(dc,dropdownContent({p(18),p(152),p(412),p(221)}),p(13),c.card);
+            ui::card(dc,dropdownContent({p(18),p(228),p(412),p(272)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(279),p(412),p(360)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(319),p(392),p(319)+1}),c.line);
             text(L"音量",49,156,80,28,bold,c.text);
-            ui::icon(dc,Glyph::sound,symbolAt(p(28),p(162),p(15)),c.quiet);
+            ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(28),p(162),p(15))),c.quiet);
             int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
             text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",301,155,46,27,smallFont,c.quiet);
             if(radio.brightness>=0){
-                ui::icon(dc,Glyph::brightness,symbolAt(p(29),p(242),p(16)),c.quiet);
+                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(242),p(16))),c.quiet);
                 text(L"明るさ",53,232,78,37,bold,c.text);
             }
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,symbolAt(p(23),p(368),p(16)),c.quiet);
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(368),p(16))),c.quiet);
                 text(radio.battery,48,363,190,28,smallFont,c.quiet);
             }
         }else{
@@ -332,15 +325,14 @@ void App::drawPanelContent(HDC dc,RECT area) {
             if(controlPage==ControlPage::mixer&&audio.empty())text(L"現在の出力にアプリ セッションはありません。",24,113,380,32,font,c.quiet);
             if(controlPage==ControlPage::network||controlPage==ControlPage::radio){
                 const bool network=controlPage==ControlPage::network;
-                ui::card(dc,{p(21),p(105),p(403),p(186)},p(14),c.card,c.line);
-                ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,symbolAt(p(42),p(128),p(28)),c.accent);
+                ui::card(dc,dropdownContent({p(21),p(105),p(403),p(186)}),p(14),c.card,c.line);
+                ui::icon(dc,network?Glyph::wifi:Glyph::bluetooth,dropdownContent(symbolAt(p(42),p(128),p(28))),c.accent);
                 text(network?radio.wifi:radio.bluetooth,86,123,280,39,heading,c.text);
             }
         }
     }
     if(panel==Panel::media){
         const auto& m=snapshot.media;
-        if(mediaMorph<.72f)return;
         const auto elapsed=m.playing&&mediaAt&&ticks()>mediaAt?static_cast<long long>(ticks()-mediaAt)*10000:0LL;
         const auto position=m.length>0?std::min(m.length,m.position+elapsed):0LL;
         text(m.length>0?mediaLength(position):L"—",21,166,48,24,mono,c.quiet);
@@ -348,7 +340,7 @@ void App::drawPanelContent(HDC dc,RECT area) {
         if(m.seek&&m.length>0&&slider&&!GetCapture()){
             SendMessageW(slider,TBM_SETPOS,TRUE,static_cast<LPARAM>(1000*position/m.length));
         }else if(!slider){
-            ui::progress(dc,{p(75),p(176),p(371),p(181)},0,c,false);
+            ui::progress(dc,dropdownContent({p(75),p(176),p(371),p(181)}),0,c,false);
         }
     }
     if(panel==Panel::notice){
@@ -394,6 +386,5 @@ void App::openRoute(unsigned route) {
     case 9:next=Panel::monitor;break;
     default:return;
     }
-    if(panel!=next)setPanel(next);
-    if(route==10){audio=audioStreams();controlPage=ControlPage::mixer;panelWidgets();measureBar();layoutBar();}
+    setPanel(next,0,route==10?ControlPage::mixer:ControlPage::overview);
 }

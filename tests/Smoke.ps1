@@ -1,4 +1,4 @@
-param([ValidateSet('Taskbar','Video')][string]$Case, [string]$BinaryDirectory)
+param([ValidateSet('Taskbar','Topbar','Dropdown','Video')][string]$Case, [string]$BinaryDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (!$BinaryDirectory) { $BinaryDirectory = Join-Path $root 'work\vs2022\Release' }
@@ -8,7 +8,7 @@ $video = Join-Path $root 'work\m0-h264-1080p30.mp4'
 $log = Join-Path $env:LOCALAPPDATA 'DesktopExtension\diagnostics.log'
 $dest = Join-Path $root 'work\smoke'
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
-$existing = Get-Process DesktopExtension -ErrorAction SilentlyContinue
+$existing = Get-Process DesktopExtension,DesktopExtension-0.* -ErrorAction SilentlyContinue
 if ($existing) { throw 'DesktopExtension must be closed before the smoke test.' }
 $run = $null
 $window = $null
@@ -48,6 +48,25 @@ try {
         Start-Sleep -Seconds 2
         Assert-Taskbar $true
         'PASS: initial hide, restore command, restart, forced owner exit, guard restore'
+    } elseif($Case -in @('Topbar','Dropdown')) {
+        $run = Start-Process -FilePath $app -ArgumentList @('--safe-mode','--keep-taskbar') -PassThru
+        $report = Join-Path $dest 'Topbar-controls.txt'
+        $deadline = [Diagnostics.Stopwatch]::StartNew()
+        do {
+            if($run.HasExited){throw 'DesktopExtension exited before the top-bar check'}
+            $probe = Start-Process -FilePath $fixture -ArgumentList @('check-bar-controls',('"' + $report + '"')) -Wait -PassThru -WindowStyle Hidden
+            if($probe.ExitCode -eq 0){break}
+            Start-Sleep -Milliseconds 250
+        }while($deadline.Elapsed.TotalSeconds -lt 8)
+        if(Test-Path -LiteralPath $report){Get-Content -LiteralPath $report}
+        if($probe.ExitCode -ne 0){throw 'The top-bar controls did not appear after startup without media'}
+        'PASS: controls laid out after startup without media'
+        if($Case -eq 'Dropdown'){
+            $detailReport = Join-Path $dest 'Dropdown-controls.txt'
+            $probe = Start-Process -FilePath $fixture -ArgumentList @('check-dropdown',('"' + $detailReport + '"')) -Wait -PassThru -WindowStyle Hidden
+            if(Test-Path -LiteralPath $detailReport){Get-Content -LiteralPath $detailReport}
+            if($probe.ExitCode -ne 0){throw 'The dropdown layout or interaction check failed'}
+        }
     } else {
         $run = Start-Process -FilePath $app -ArgumentList @('--keep-taskbar','--video',('"' + $video + '"'),'--game-executable','WindowScenario.exe') -PassThru
         Start-Sleep -Seconds 4
@@ -73,7 +92,7 @@ try {
 } finally {
     if($window -and !$window.HasExited) { $window.CloseMainWindow() | Out-Null }
     if($run -and !$run.HasExited) { Invoke-AppCommand '--exit' | Out-Null; $run.WaitForExit(5000) | Out-Null }
-    Invoke-AppCommand '--restore-windows' | Out-Null
+    if($Case -in @('Taskbar','Video')){Invoke-AppCommand '--restore-windows' | Out-Null}
     Get-Content -LiteralPath $log -Encoding utf8 | Select-Object -Skip $origin |
         Set-Content -LiteralPath (Join-Path $dest ($Case + '.log')) -Encoding utf8
 }

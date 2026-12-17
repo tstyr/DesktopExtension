@@ -357,12 +357,16 @@ void bindNotices(const std::shared_ptr<S>& state) {
     {
         std::lock_guard guard(state->lock);
         if (!state->listener || state->notification.value || !state->values.notificationEnabled) return;
-        std::weak_ptr<S> weak = state;
-        try {
-            state->notification = state->listener.NotificationChanged([weak](auto&&, auto&&) {
-                if (auto active = weak.lock()) syncNotices(active);
-            });
-        } catch (const hresult_error& e) { log(L"Notification event subscription " + errorHex(e.code())); }
+        if (state->values.identity) {
+            std::weak_ptr<S> weak = state;
+            try {
+                state->notification = state->listener.NotificationChanged([weak](auto&&, auto&&) {
+                    if (auto active = weak.lock()) syncNotices(active);
+                });
+            } catch (const hresult_error& e) { log(L"Notification event subscription " + errorHex(e.code())); }
+        } else {
+            log(L"Portable notification polling enabled");
+        }
     }
     syncNotices(state);
 }

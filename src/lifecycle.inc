@@ -12,6 +12,7 @@ void App::updateWidgets() {
 void App::serviceChanged(WPARAM reason) {
     if(reason==4&&weather){
         forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
+        if(panel==Panel::weather)InvalidateRect(dropdown,nullptr,FALSE);
         if(tool&&toolType==Tool::settings&&page==8&&GetFocus()!=cityEdit)buildTool();
         return;
     }
@@ -22,8 +23,8 @@ void App::serviceChanged(WPARAM reason) {
         next.media.seek!=snapshot.media.seek;
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
     snapshot=std::move(next);
-    if(reason==1){mediaAt=ticks();if(artChanged){loadArtwork();if(panel==Panel::media)syncSurface(bar);}}
-    if(reason==3&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
+    if(reason==1){mediaAt=ticks();if(artChanged){loadArtwork();if(panel==Panel::media&&!mediaBlend)syncSurface(dropdown);}}
+    if(reason==3&&requestedPanel==Panel::closed&&panel==Panel::closed&&!full&&cfg.showNotifications&&!snapshot.notices.empty()){
         newest=snapshot.notices.front();
         DWORD length=5;SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&length,0);
         noticeUntil=ticks()+static_cast<ULONGLONG>(std::max(5UL,length))*1000;
@@ -31,9 +32,10 @@ void App::serviceChanged(WPARAM reason) {
     }
     if((panel==Panel::media&&reason==1&&controlsChanged)||(panel==Panel::notice&&reason!=1)){
         // A media update must preserve a seek operation while the native slider owns capture.
-        if(!GetCapture()){panelWidgets();layoutBar();}
+        if(!GetCapture()){panelWidgets();layoutDropdown();}
     }
     measureBar();InvalidateRect(bar,nullptr,FALSE);
+    if(panel!=Panel::closed)InvalidateRect(dropdown,nullptr,FALSE);
 }
 void App::timer(UINT_PTR id) {
     switch(id) {
@@ -49,7 +51,7 @@ void App::timer(UINT_PTR id) {
         break;
     case toolTimer:animateTool();break;
     case dockTimer:animateDock();break;
-    case mediaTimer:if(panel==Panel::media){InvalidateRect(bar,nullptr,FALSE);if(ticks()-artworkAt<ui::fadeDuration+240)syncSurface(bar);}break;
+    case mediaTimer:if(panel==Panel::media)InvalidateRect(dropdown,nullptr,FALSE);break;
     case gridIconTimer:loadGridImages();break;
     case tickTimer:{
         if(guard){
@@ -62,11 +64,11 @@ void App::timer(UINT_PTR id) {
         auto currentClock=clockText();
         const auto secondaryVisible=cfg.showMetrics&&std::find(cfg.modules.begin(),cfg.modules.end(),4)!=cfg.modules.end();
         if(secondaryVisible||clock!=currentClock||panel==Panel::monitor)measureBar();
-        if(panel==Panel::monitor)InvalidateRect(bar,nullptr,FALSE);
+        if(panel==Panel::monitor)InvalidateRect(dropdown,nullptr,FALSE);
         policy();
         if(panel==Panel::fresh&&ticks()>=noticeUntil){
-            POINT cursor{};RECT r{};GetCursorPos(&cursor);GetWindowRect(bar,&r);
-            if(!PtInRect(&r,cursor))setPanel(Panel::closed);
+            POINT cursor{};GetCursorPos(&cursor);
+            if(!overDropdown(cursor))setPanel(Panel::closed);
         }
         static unsigned counter{};
         if(++counter%5==0){
@@ -76,7 +78,9 @@ void App::timer(UINT_PTR id) {
         }
         break;
     }
-    case refreshTimer:KillTimer(bar,refreshTimer);refreshWindows();break;
+    case refreshTimer:
+        if(!dropdownMotion.started){KillTimer(bar,refreshTimer);refreshWindows();}
+        break;
     case edgeTimer:{
         POINT mouse{};GetCursorPos(&mouse);
         const auto now=ticks();
@@ -89,9 +93,9 @@ void App::timer(UINT_PTR id) {
             if(now-edgeSince>=120&&!dockForced){dockForced=true;insideAt=now;refreshDockVisibility();}
         }else edgeSince=0;
         if(dockForced&&!atEdge&&!inside&&!dockMenuOpen&&now>=dockVisibleUntil&&now-insideAt>=400){dockForced=false;refreshDockVisibility();}
-        if(panel!=Panel::closed&&panel!=Panel::fresh&&now>dismissAfter&&(GetAsyncKeyState(VK_LBUTTON)&0x8000)&&!GetCapture()){
+        if(requestedPanel!=Panel::closed&&requestedPanel!=Panel::fresh&&now>dismissAfter&&(GetAsyncKeyState(VK_LBUTTON)&0x8000)&&!GetCapture()){
             RECT bounds{};GetWindowRect(bar,&bounds);
-            if(!PtInRect(&bounds,mouse))
+            if(!PtInRect(&bounds,mouse)&&!overDropdown(mouse)&&IsWindowEnabled(dropdown))
                 setPanel(Panel::closed);
         }
         break;
@@ -125,9 +129,10 @@ void App::timer(UINT_PTR id) {
 void App::init() {
     auto popup=(inspection?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW)|WS_EX_TOPMOST|WS_EX_NOACTIVATE;
     bar=window(barClass,L"DesktopExtension トップバー",WS_POPUP|WS_CLIPCHILDREN,popup);
+    dropdown=window(dropdownClass,L"DesktopExtension 詳細",WS_POPUP|WS_CLIPCHILDREN,popup);
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
-    if(!bar||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     display();
@@ -143,7 +148,8 @@ void App::init() {
     material();
     measureBar();
     ShowWindow(bar,SW_SHOWNOACTIVATE);
-    syncSurface(bar);
+    // display() measured the bar before its child buttons were created.
+    layoutBar();
     UpdateWindow(bar);
     tracker.start(bar);
     refreshWindows();
@@ -192,17 +198,17 @@ void App::shutdown() {
         tip->surface.reset();
         if(tip->window){DestroyWindow(tip->window);tip->window=nullptr;}
     }
-    barSurface.reset();dockSurface.reset();toolSurface.reset();
+    barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
+    if(dropdown)DestroyWindow(dropdown);
     if(preview)DestroyWindow(preview);
     if(dock)DestroyWindow(dock);
     if(reservedWindow)DestroyWindow(reservedWindow);
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
     if(clearBrush)DeleteObject(clearBrush);
-    for(auto face:mediaFonts)if(face)DeleteObject(face);
     for(auto handle:{font,bold,heading,smallFont,hero,mono}) if(handle)DeleteObject(handle);
     for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
     dockImages.clear();
@@ -247,6 +253,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_PAINT:{
         PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
         if(hwnd==bar)drawBar(dc,rect);
+        if(hwnd==dropdown)drawDropdown(dc,rect);
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
         if(hwnd==barTip.window||hwnd==dockTip.window){
@@ -302,7 +309,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         auto dc=reinterpret_cast<HDC>(w);
         bool field=msg==WM_CTLCOLOREDIT||msg==WM_CTLCOLORLISTBOX;
         SetTextColor(dc,palette().text);
-        if((hwnd==bar&&barGlass)||(hwnd==dock&&dockGlass)){
+        if((hwnd==bar&&barGlass)||(hwnd==dropdown&&dropdownGlass)||(hwnd==dock&&dockGlass)){
             SetBkColor(dc,paintKey);
             return reinterpret_cast<LRESULT>(clearBrush);
         }
@@ -310,7 +317,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         return reinterpret_cast<LRESULT>(field?cardBrush:baseBrush);
     }
     case WM_MOUSEACTIVATE:
-        if(hwnd==preview||hwnd==dock||hwnd==bar)return MA_NOACTIVATE;
+        if(hwnd==preview||hwnd==dock||hwnd==bar||hwnd==dropdown)return MA_NOACTIVATE;
         break;
     case WM_MOUSEMOVE:
         if(hwnd==dock){
@@ -349,8 +356,11 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_COMMAND:{
         int id=LOWORD(w),event=HIWORD(w);
-        if(hwnd==bar&&id>0&&id<=9){mainCommand(id);return 0;}
-        if(hwnd==bar&&id>=detail&&id<detail+80){panelCommand(id-detail,event);return 0;}
+        if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
+        if(hwnd==dropdown&&id>=detail&&id<detail+80){
+            if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
+            return 0;
+        }
         if(hwnd==dock&&id>=dockId){selectDock(id-dockId);return 0;}
         if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
             // Rebuilding the controls also sends button focus notifications.
@@ -382,10 +392,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(async){std::lock_guard lock(async->mutex);radio=async->radio;}
         if(panel==Panel::control){
             if(controlPage==ControlPage::overview&&!GetCapture()){
-                if(hadBrightness!=(radio.brightness>=0)){panelWidgets();layoutBar();}
-                else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+                if(dropdownMotion.started)refreshRadioPanel=true;
+                else {
+                    if(hadBrightness!=(radio.brightness>=0))panelWidgets();
+                    else for(auto ctrl:panelChildren)InvalidateRect(ctrl,nullptr,FALSE);
+                    layoutDropdown();
+                }
             }
-            InvalidateRect(bar,nullptr,FALSE);
+            InvalidateRect(dropdown,nullptr,FALSE);
         }
         return 0;
         }
@@ -410,12 +424,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                     if(id==61)cfg.spacing=value;
                     if(id==62)cfg.surfaceOpacity=value;
                     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    measureBar();layoutBar();layoutDock();
+                    measureBar();layoutBar();layoutDropdown();layoutDock();
                 }
                 return 0;
             }
         }
-        if(hwnd==bar&&l){
+        if(hwnd==dropdown&&l){
             auto ctrl=reinterpret_cast<HWND>(l);
             const int id=GetDlgCtrlID(ctrl);
             if(LOWORD(w)==TB_ENDTRACK||LOWORD(w)==TB_THUMBPOSITION){
@@ -453,7 +467,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(!exiting&&wallpaper&&wallpaper->matches(reinterpret_cast<HWND>(w))){
             wallpaper->event(LOWORD(l),0);status=wallpaper->status();policy();
             if(!wallpaper->active())KillTimer(bar,frameTimer);
-            InvalidateRect(bar,nullptr,FALSE);
+            if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
         }
         return 0;
     case WM_DISPLAYCHANGE:case WM_DPICHANGED:
@@ -483,6 +497,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         return TRUE;
     case WM_CLOSE:
         if(hwnd==bar){shutdown();DestroyWindow(hwnd);PostQuitMessage(0);return 0;}
+        if(hwnd==dropdown){setPanel(Panel::closed);return 0;}
         if(hwnd==tool){closeTool();return 0;}
         break;
     case WM_DESTROY:
@@ -500,7 +515,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     return DefWindowProcW(hwnd,msg,w,l);
 }
 int App::run() {
-    for(const auto cls:{barClass,dockClass,panelClass,reserveClass,previewClass,tipClass,settingsPaneClass}){
+    for(const auto cls:{barClass,dropdownClass,dockClass,panelClass,reserveClass,previewClass,tipClass,settingsPaneClass}){
         WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
         c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(instance(),MAKEINTRESOURCEW(101));
         if(!RegisterClassW(&c))return 2;
@@ -508,6 +523,7 @@ int App::run() {
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
     const bool bufferedPaint=SUCCEEDED(BufferedPaintInit());
+    LARGE_INTEGER frequency{};QueryPerformanceFrequency(&frequency);motionFrequency=frequency.QuadPart;
     init();
     MSG msg{};
     for(;;){
@@ -520,7 +536,8 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
-        if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
+        if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
+            tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
             if(msg.wParam==VK_ESCAPE){
                 if(inTool)closeTool();else if(panel!=Panel::closed)setPanel(Panel::closed);
@@ -552,6 +569,7 @@ int App::run() {
             continue;
         }
         if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
+        if(msg.hwnd!=dropdown&&IsChild(dropdown,msg.hwnd)&&IsDialogMessageW(dropdown,&msg))continue;
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     shutdown();

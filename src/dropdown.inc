@@ -1,0 +1,167 @@
+bool App::animationsEnabled() const {
+    BOOL enabled=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
+    return enabled&&!cfg.reduceMotion;
+}
+
+void App::layoutDropdown() {
+    if(!dropdown||panel==Panel::closed)return;
+    SIZE size{};
+    switch(panel){
+    case Panel::media:size={446,211};break;
+    case Panel::notice:size={466,378};break;
+    case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
+    case Panel::monitor:size={422,278};break;
+    case Panel::wallpaper:size={480,312};break;
+    case Panel::weather:size={482,395};break;
+    case Panel::fresh:size={416,126};break;
+    default:return;
+    }
+    const auto& monitorBounds=screen.rcMonitor;
+    RECT anchor{};
+    if(!GetWindowRect(bar,&anchor))return;
+    const int y=anchor.bottom+p(7);
+    const int w=std::min(p(size.cx),width(monitorBounds)-p(20));
+    const int h=std::min(p(size.cy)-dropdownInset(),static_cast<int>(screen.rcWork.bottom)-y-p(8));
+    if(w<=0||h<=0)return;
+    const auto x=std::clamp<LONG>(anchor.left+(width(anchor)-w)/2,monitorBounds.left,monitorBounds.right-w);
+    dropdownBounds={x,y,x+w,y+h};
+    RECT intended=dropdownBounds,old{};
+    OffsetRect(&intended,0,static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0)));
+    GetWindowRect(dropdown,&old);
+    if(!EqualRect(&old,&intended)){
+        SetWindowPos(dropdown,HWND_TOPMOST,x,intended.top,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        syncSurface(dropdown);
+    }
+    ui::clipSurface(dropdown,w,h,p(cfg.corner));
+    RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+}
+
+void App::presentDropdown(DropdownPose pose) {
+    if(!dropdown||IsRectEmpty(&dropdownBounds))return;
+    const BYTE previous=dropdownAlpha();
+    const bool visible=IsWindowVisible(dropdown)!=FALSE;
+    const int oldOffset=static_cast<int>(std::lround(dropdownPose.offset*p(96)/96.0));
+    dropdownPose=pose;
+    const BYTE alpha=dropdownAlpha();
+    if(!alpha){
+        dropdownSurface.hide();
+        ShowWindow(dropdown,SW_HIDE);
+        return;
+    }
+    if((alpha==255)!=(previous==255)||!visible){
+        const auto style=GetWindowLongPtrW(dropdown,GWL_EXSTYLE);
+        SetWindowLongPtrW(dropdown,GWL_EXSTYLE,alpha==255?style&~WS_EX_TRANSPARENT:style|WS_EX_TRANSPARENT);
+    }
+    const int offset=static_cast<int>(std::lround(pose.offset*p(96)/96.0));
+    if(visible&&previous==alpha&&oldOffset==offset)return;
+    RECT bounds=dropdownBounds;
+    OffsetRect(&bounds,0,offset);
+    if(alpha!=previous||!visible)
+        SetLayeredWindowAttributes(dropdown,paintKey,alpha,LWA_ALPHA|(dropdownGlass?LWA_COLORKEY:0));
+    if(offset!=oldOffset||!visible)
+        SetWindowPos(dropdown,nullptr,bounds.left,bounds.top,0,0,
+            SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_NOREDRAW);
+    if(!visible){
+        ShowWindow(dropdown,SW_SHOWNOACTIVATE);
+        syncSurface(dropdown);
+        RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        if(panel!=Panel::fresh)SetForegroundWindow(dropdown);
+    }else if(dropdownGlass&&!dropdownSurface.present(bounds,alpha)){
+        dropdownGlass=false;
+        dropdownSurface.hide();
+        SetLayeredWindowAttributes(dropdown,0,alpha,LWA_ALPHA);
+        RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+    }
+}
+
+void App::startDropdown(bool opening,bool changingTab) {
+    const DropdownPose target{opening?1.0:0.0,opening||changingTab?0.0:-4.0};
+    if(!full&&dropdownMotion.started&&dropdownMotion.to.opacity==target.opacity&&dropdownMotion.to.offset==target.offset)return;
+    if(full||!motionFrequency||!animationsEnabled()||dropdownPose.opacity==target.opacity){
+        dropdownMotion.started=0;
+        presentDropdown(target);
+        if(!opening&&panel!=requestedPanel)changePanel(changingTab);
+        return;
+    }
+    if(opening&&!IsWindowVisible(dropdown))presentDropdown({1.0/255,changingTab?0.0:-6.0});
+    const int duration=opening?(changingTab?100:170):(changingTab?72:112);
+    const double range=std::abs(target.opacity-dropdownPose.opacity);
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    dropdownMotion={dropdownPose,target,std::max(45,static_cast<int>(std::lround(duration*range))),0,now.QuadPart,now.QuadPart,0};
+    scheduleFrame();
+}
+
+void App::animateDropdown(long long now) {
+    if(!dropdownMotion.started)return;
+    const double elapsed=std::max(0LL,now-dropdownMotion.started)*1000.0/motionFrequency;
+    const double t=std::min(1.0,elapsed/dropdownMotion.duration);
+    const bool opening=dropdownMotion.to.opacity>dropdownMotion.from.opacity;
+    const double eased=std::lerp(t,opening?ui::ease(t):t*t,.45);
+    const double offset=std::lerp(dropdownMotion.from.offset,dropdownMotion.to.offset,eased);
+    double opacity=std::lerp(dropdownMotion.from.opacity,dropdownMotion.to.opacity,eased);
+    if(t<1)opacity=std::clamp(opacity,1.0/255,254.0/255);
+    presentDropdown({opacity,offset});
+    dropdownMotion.maxInterval=std::max(dropdownMotion.maxInterval,1000.0*(now-dropdownMotion.last)/motionFrequency);
+    dropdownMotion.last=now;
+    ++dropdownMotion.updates;
+    if(t<1)return;
+    dropdownMotion.started=0;
+    log(L"Dropdown "+std::wstring(opening?L"opened":L"closed")+L" at "+std::to_wstring(displayHz)+
+        L" Hz in "+std::to_wstring(elapsed)+L" ms; updates="+std::to_wstring(dropdownMotion.updates)+
+        L"; largest update interval="+std::to_wstring(dropdownMotion.maxInterval)+L" ms");
+    if(!opening&&panel!=requestedPanel)changePanel(requestedPanel!=Panel::closed);
+    else if(std::exchange(refreshRadioPanel,false)&&panel==Panel::control&&controlPage==ControlPage::overview){
+        panelWidgets();layoutDropdown();
+    }
+}
+
+bool App::overDropdown(POINT position) const {
+    if(!dropdown||!IsWindowVisible(dropdown))return false;
+    RECT r{};
+    GetWindowRect(dropdown,&r);
+    return ui::SurfaceShape{width(r),height(r),p(cfg.corner)}.contains(position.x-r.left,position.y-r.top);
+}
+
+void App::changePanel(bool changingTab) {
+    panel=requestedPanel;
+    refreshRadioPanel=false;
+    clearTip();
+    if(panel==Panel::control){
+        controlPage=requestedControlPage;
+        audio.clear();
+        if(controlPage==ControlPage::mixer)audio=audioStreams();
+        requestRadios();
+    }
+    if(panel==Panel::notice&&services){services->markRead();snapshot.unread=0;InvalidateRect(barItems[5].button,nullptr,FALSE);}
+    if(panel==Panel::media)SetTimer(bar,mediaTimer,230,nullptr);
+    else KillTimer(bar,mediaTimer);
+    if(panel!=Panel::monitor)telemetry.update(false);
+    panelWidgets();
+    refreshDockVisibility();
+    if(panel!=Panel::closed){layoutDropdown();startDropdown(true,changingTab);}
+}
+
+void App::setPanel(Panel next,int module,ControlPage detailPage) {
+    if(full&&next!=Panel::closed)return;
+    if(next==Panel::control&&panel==next&&requestedPanel==next&&controlPage!=detailPage){
+        controlPage=detailPage;
+        audio.clear();
+        if(controlPage==ControlPage::mixer)audio=audioStreams();
+        panelWidgets();layoutDropdown();
+    }
+    if(next==requestedPanel&&!full)return;
+    requestedPanel=next;
+    requestedControlPage=detailPage;
+    const auto tab=std::find(modulePanels.begin()+2,modulePanels.end(),next);
+    const int previous=std::exchange(selectedModule,module?module:tab==modulePanels.end()?0:static_cast<int>(tab-modulePanels.begin())+1);
+    if(next==Panel::closed)selectedModule=0;
+    if(previous)InvalidateRect(barItems[previous-1].button,nullptr,FALSE);
+    if(selectedModule)InvalidateRect(barItems[selectedModule-1].button,nullptr,FALSE);
+    dismissAfter=ticks()+300;
+    if(panel==next){
+        if(next!=Panel::closed)startDropdown(true);
+    }else if(IsWindowVisible(dropdown))startDropdown(false,next!=Panel::closed);
+    else changePanel();
+}

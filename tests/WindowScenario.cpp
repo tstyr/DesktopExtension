@@ -2,6 +2,7 @@
 #include <string>
 #include <shellapi.h>
 #include <fstream>
+#include <array>
 #include "../src/glass.h"
 
 namespace {
@@ -119,6 +120,85 @@ int checkGeometry(const std::wstring& path) {
     }
     return all ? 0 : 6;
 }
+int checkBarControls(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if (!result) return 4;
+    const auto bar = FindWindowW(L"DesktopExtension.Bar", nullptr);
+    RECT barBounds{};
+    if (!bar || !IsWindowVisible(bar) || !GetWindowRect(bar, &barBounds)) {
+        result << L"Top bar is not visible\n";
+        return 3;
+    }
+
+    bool pass = true;
+    for (const int id : {5, 7}) { // The clock and control center are always present.
+        const auto button = GetDlgItem(bar, id);
+        RECT bounds{}, inside{};
+        const bool visible = button && IsWindowVisible(button) && GetWindowRect(button, &bounds);
+        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds);
+        result << L"Top bar button " << id << L": " << bounds.right - bounds.left << L"x"
+               << bounds.bottom - bounds.top << (laidOut ? L" PASS\n" : L" FAIL\n");
+        pass = pass && laidOut;
+    }
+    return pass ? 0 : 10;
+}
+int checkDropdown(const std::wstring& path) {
+    std::wofstream result(path.c_str());
+    if(!result)return 4;
+    const auto bar=FindWindowW(L"DesktopExtension.Bar",nullptr);
+    const auto detail=FindWindowW(L"DesktopExtension.Dropdown",nullptr);
+    RECT original{};
+    if(!bar||!detail||!IsWindowVisible(bar)||!GetWindowRect(bar,&original))return 3;
+    BOOL animations=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    std::array<RECT,9> originalTabs{};
+    for(int id=1;id<=9;++id)GetWindowRect(GetDlgItem(bar,id),&originalTabs[id-1]);
+    const auto unchanged=[&]{
+        RECT bounds{};
+        if(!GetWindowRect(bar,&bounds)||!EqualRect(&bounds,&original))return false;
+        for(int id=1;id<=9;++id){
+            RECT tab{};
+            GetWindowRect(GetDlgItem(bar,id),&tab);
+            if(!EqualRect(&tab,&originalTabs[id-1]))return false;
+        }
+        return true;
+    };
+    const auto waitFor=[&](auto finished){
+        const auto deadline=GetTickCount64()+3000;
+        do {
+            if(!unchanged())return false;
+            if(finished())return true;
+            Sleep(10);
+        }while(GetTickCount64()<deadline);
+        return false;
+    };
+    const auto opened=[&](int control,bool checkFade=false){
+        bool faded=false,cropped=false;
+        const bool settled=waitFor([&]{
+            RECT bounds{},clip{};
+            if(!IsWindowVisible(detail)||!IsWindowVisible(GetDlgItem(detail,control))||!GetWindowRect(detail,&bounds))return false;
+            BYTE opacity{};
+            DWORD key{},flags{};
+            if(!GetLayeredWindowAttributes(detail,&key,&opacity,&flags)||!(flags&LWA_ALPHA))return false;
+            faded|=opacity>1&&opacity<255;
+            cropped|=GetWindowRgnBox(detail,&clip)==ERROR||clip.bottom<bounds.bottom-bounds.top||bounds.top<=original.bottom;
+            return opacity==255;
+        });
+        return settled&&!cropped&&(!checkFade||!animations||faded);
+    };
+    const auto click=[&](int id){return PostMessageW(bar,WM_COMMAND,MAKEWPARAM(id,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(bar,id)));};
+    const bool control=click(7)&&opened(113,true);
+    result<<L"Full-size control area fades in below unchanged tabs: "<<(control?L"PASS\n":L"FAIL\n");
+    const bool weather=control&&click(9)&&opened(120,true);
+    result<<L"Fade to weather without clipping or moving the bar or tabs: "<<(weather?L"PASS\n":L"FAIL\n");
+    const bool closing=weather&&click(9);
+    Sleep(35);
+    const bool reverse=closing&&click(9)&&opened(120);
+    result<<L"Reverse a closing panel: "<<(reverse?L"PASS\n":L"FAIL\n");
+    const bool escape=reverse&&PostMessageW(detail,WM_KEYDOWN,VK_ESCAPE,0)&&waitFor([&]{return !IsWindowVisible(detail);});
+    result<<L"Close detail with Escape: "<<(escape?L"PASS\n":L"FAIL\n");
+    return escape?0:11;
+}
 struct SurfaceLocation {
     const wchar_t* className;
     HWND window{};
@@ -226,6 +306,8 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(mode==L"check-surface")return checkSurface(detail);
     if(mode==L"check-geometry")return checkGeometry(detail);
+    if(mode==L"check-bar-controls")return checkBarControls(detail);
+    if(mode==L"check-dropdown")return checkDropdown(detail);
     if(mode==L"locate-widget")return locateSurface(detail,L"DesktopExtension.Widget");
     if(mode==L"locate-tooltip")return locateSurface(detail,L"DesktopExtension.Tooltip");
     if(mode==L"locate-settings")return locateActiveSettings(detail);

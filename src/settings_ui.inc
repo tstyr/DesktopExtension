@@ -21,7 +21,7 @@ void App::indexApps() {
     }).detach();
 }
 void App::showTool(Tool type) {
-    if(panel!=Panel::closed)setPanel(Panel::closed);
+    if(requestedPanel!=Panel::closed)setPanel(Panel::closed);
     bool fresh=tool==nullptr;
     toolType=type;
     if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,

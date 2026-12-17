@@ -189,7 +189,7 @@ void GlassSurface::rasterize(const SurfaceShape& s, int fringe, const Material& 
         for (int x = width_ - strip; x < width_; ++x) row[x] = sample(x);
     }
 }
-bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, bool interactive) {
+bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& material, bool interactive, BYTE opacity) {
     RECT contentRect{};
     if (!content || !IsWindowVisible(content) || !GetWindowRect(content, &contentRect)) { hide(); return false; }
     if (!create()) return false;
@@ -214,20 +214,34 @@ bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& ma
         if (!allocate(w, h)) return false;
         rasterize({width(contentRect), height(contentRect), radius}, fringe, material);
         material_ = material; radius_ = radius; fringe_ = fringe;
-        POINT screen{contentRect.left - fringe, contentRect.top - fringe}, source{};
-        SIZE extent{w, h};
-        BLENDFUNCTION blendOptions{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-        if (!UpdateLayeredWindow(window_, nullptr, &screen, &extent, dc_, &source, 0, &blendOptions, ULW_ALPHA)) {
-            radius_ = -1; hide(); return false;
-        }
     }
+    if((repaint||opacity!=opacity_)&&!updateLayer(contentRect,opacity)){radius_=-1;hide();return false;}
     if (input_) {
         SetWindowPos(input_, content, contentRect.left, contentRect.top, width(contentRect), height(contentRect),
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | (opacity==255?SWP_SHOWWINDOW:SWP_HIDEWINDOW));
         if (repaint || newInput) clipSurface(input_, width(contentRect), height(contentRect), radius);
     }
     SetWindowPos(window_, input_ ? input_ : content, contentRect.left - fringe, contentRect.top - fringe, w, h,
         SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+    return true;
+}
+bool GlassSurface::updateLayer(RECT content, BYTE opacity) {
+    POINT screen{content.left-fringe_,content.top-fringe_},source{};
+    SIZE extent{width_,height_};
+    BLENDFUNCTION blend{AC_SRC_OVER,0,opacity,AC_SRC_ALPHA};
+    if(!UpdateLayeredWindow(window_,nullptr,&screen,&extent,dc_,&source,0,&blend,ULW_ALPHA))return false;
+    opacity_=opacity;
+    return true;
+}
+bool GlassSurface::present(RECT content, BYTE opacity) {
+    if(!window_||!pixels_)return false;
+    if(opacity!=opacity_){
+        if(!updateLayer(content,opacity))return false;
+    }else SetWindowPos(window_,nullptr,content.left-fringe_,content.top-fringe_,0,0,
+        SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER);
+    if(input_&&opacity==255)SetWindowPos(input_,nullptr,content.left,content.top,0,0,
+        SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_SHOWWINDOW);
+    else if(input_&&IsWindowVisible(input_))ShowWindow(input_,SW_HIDE);
     return true;
 }
 void GlassSurface::hide() {
