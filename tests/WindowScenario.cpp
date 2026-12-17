@@ -135,7 +135,9 @@ int checkBarControls(const std::wstring& path) {
         const auto button = GetDlgItem(bar, id);
         RECT bounds{}, inside{};
         const bool visible = button && IsWindowVisible(button) && GetWindowRect(button, &bounds);
-        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds);
+        const bool laidOut = visible && IntersectRect(&inside, &barBounds, &bounds) && EqualRect(&inside, &bounds) &&
+            bounds.top==barBounds.top&&bounds.bottom==barBounds.bottom&&
+            bounds.right-bounds.left>=dx::dip(44,GetDpiForWindow(bar));
         result << L"Top bar button " << id << L": " << bounds.right - bounds.left << L"x"
                << bounds.bottom - bounds.top << (laidOut ? L" PASS\n" : L" FAIL\n");
         pass = pass && laidOut;
@@ -207,7 +209,28 @@ int checkDropdown(const std::wstring& path) {
     const bool reopenControl=closeMonitor&&click(7)&&opened(113);
     result<<L"Switch CPU/RAM to Clock, close with Clock, and open Control Center: "
           <<(reopenControl?L"PASS\n":L"FAIL\n");
-    return reopenControl?0:11;
+    const auto clickControlAt=[&](POINT screen){
+        const auto hit=WindowFromPoint(screen);
+        const auto targetClass=windowClass(hit);
+        const bool barInput=targetClass==L"DesktopExtension.MaterialInput"&&
+            reinterpret_cast<HWND>(GetWindowLongPtrW(hit,GWLP_USERDATA))==bar;
+        if(hit!=GetDlgItem(bar,7)&&!barInput){
+            result<<L"Unexpected hit at "<<screen.x<<L","<<screen.y<<L": "<<targetClass<<L"\n";
+            return false;
+        }
+        if(!ScreenToClient(hit,&screen))return false;
+        const auto position=MAKELPARAM(screen.x,screen.y);
+        DWORD_PTR handled{};
+        return SendMessageTimeoutW(hit,WM_LBUTTONDOWN,MK_LBUTTON,position,SMTO_ABORTIFHUNG,1000,&handled)&&
+            SendMessageTimeoutW(hit,WM_LBUTTONUP,0,position,SMTO_ABORTIFHUNG,1000,&handled);
+    };
+    const auto& controlBounds=originalTabs[6];
+    const bool edgeClose=reopenControl&&clickControlAt({controlBounds.right-3,original.bottom-2})&&
+        waitFor([&]{return !IsWindowVisible(detail);});
+    result<<L"Close at the bottom edge: "<<(edgeClose?L"PASS\n":L"FAIL\n");
+    const bool edgeOpen=edgeClose&&clickControlAt({controlBounds.left+2,original.top+1})&&opened(113);
+    result<<L"Reopen at the top edge: "<<(edgeOpen?L"PASS\n":L"FAIL\n");
+    return edgeOpen?0:11;
 }
 struct SurfaceLocation {
     const wchar_t* className;
