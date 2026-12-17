@@ -765,6 +765,26 @@ void collectStartMenu(const fs::path& directory,const fs::path& group,std::vecto
         }
     }
 }
+void appendStartMenuFolders(std::vector<AppItem>& items,std::vector<AppItem>& folders) {
+    const auto containsGroup=[](std::wstring_view folder,std::wstring_view group){
+        return group.size()>=folder.size()&&equal(group.substr(0,folder.size()),folder)&&
+            (group.size()==folder.size()||group[folder.size()]==L'\\');
+    };
+    // Count surviving apps before moving any of them out of their original folders.
+    std::erase_if(folders,[&](const AppItem& folder){
+        return std::count_if(items.begin(),items.end(),[&](const AppItem& item){
+            return containsGroup(folder.target,item.group);
+        })<2;
+    });
+    for(auto& item:items){
+        std::wstring_view parent;
+        for(const auto& folder:folders){
+            if(folder.target.size()>parent.size()&&containsGroup(folder.target,item.group))parent=folder.target;
+        }
+        item.group=parent;
+    }
+    for(auto& folder:folders)items.push_back(std::move(folder));
+}
 }
 std::vector<AppItem> startMenuApps(std::vector<AppItem> apps) {
     std::vector<StartMenuShortcut> shortcuts;
@@ -791,15 +811,7 @@ std::vector<AppItem> startMenuApps(std::vector<AppItem> apps) {
             if(!shortcut.appId.empty())chosenIds.push_back(shortcut.appId);
         }
     }
-    const auto shortcutCount=items.size();
-    for(auto& folder:folders){
-        const auto prefix=folder.target+L"\\";
-        const bool hasApp=std::any_of(items.begin(),items.begin()+shortcutCount,[&](const AppItem& item){
-            const std::wstring_view group=item.group;
-            return equal(group,folder.target)||(group.size()>prefix.size()&&equal(group.substr(0,prefix.size()),prefix));
-        });
-        if(hasApp)items.push_back(std::move(folder));
-    }
+    appendStartMenuFolders(items,folders);
     const auto menuCount=items.size();
     for(auto& app:apps){
         // Check all shortcuts so that a discarded copy cannot return through AppsFolder.
