@@ -46,6 +46,25 @@ void checkGuardRestart() {
     require(!recovery.healthy(), "stopped guard still reported healthy");
     CloseHandle(launches);
 }
+
+void checkSessionEnd() {
+    // The query takes no restore result, so a failed restore is recorded like a successful one.
+    bool hidden = true, pending = false;
+    dx::querySessionEnd(hidden, pending);
+    require(!hidden && pending, "a hidden taskbar was not recorded at query time");
+    dx::querySessionEnd(hidden, pending);
+    require(pending, "a repeated query dropped the pending hide");
+    require(dx::cancelSessionEnd(hidden, pending, false) && !pending, "a cancelled session end did not hide again");
+    require(!dx::cancelSessionEnd(hidden, pending, false), "a cancelled session end hid twice");
+
+    pending = true;
+    require(!dx::cancelSessionEnd(false, pending, true) && !pending, "a show request did not suppress the hide");
+    pending = true;
+    require(!dx::cancelSessionEnd(true, pending, false) && !pending, "a new hide was restored and hidden again");
+
+    dx::querySessionEnd(hidden, pending);
+    require(!dx::cancelSessionEnd(hidden, pending, false), "a shown taskbar was hidden after a cancel");
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -54,9 +73,13 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (profile == dx::DataProfile::development && args.size() == 3 && args[0] == L"--guard")
             return standInGuard(args[1], args[2]);
+        if (args.size() == 1 && args[0] == L"--session-end") {
+            checkSessionEnd();
+            return 0;
+        }
         // An explicit switch keeps an unexpected guard command line from starting the test again.
         if (args.size() != 1 || args[0] != L"--restart") {
-            std::fputs("Usage: GuardScenario --restart\n", stderr);
+            std::fputs("Usage: GuardScenario --restart | --session-end\n", stderr);
             return 2;
         }
         dx::setDataProfile(dx::DataProfile::development);
