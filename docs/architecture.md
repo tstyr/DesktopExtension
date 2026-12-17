@@ -9,7 +9,7 @@
 | App Core | [main.cpp](../src/main.cpp)、[lifecycle.inc](../src/lifecycle.inc)、[common.h](../src/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
 | トップバー・メディア・コントロールセンター | [main.cpp](../src/main.cpp)、[surface_ui.inc](../src/surface_ui.inc)、[panels_ui.inc](../src/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
 | Dock | [dock_ui.inc](../src/dock_ui.inc)、[icon_images.cpp](../src/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
-| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
 | テーマ・描画・アニメーション | [design.h](../src/design.h)、[design.cpp](../src/design.cpp)、[glass.h](../src/glass.h)、[glass.cpp](../src/glass.cpp)、[main.cpp](../src/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
 | 通知・メディアサービス | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[history.cpp](../src/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
 | 壁紙・ウィジェット | [desktop.cpp](../src/desktop.cpp)、[thumbnails.cpp](../src/thumbnails.cpp)、[widget.cpp](../src/widget.cpp)、[weather.cpp](../src/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
@@ -20,6 +20,7 @@
 ## 共有状態とイベント
 
 - `App` の定義と五つの主要な `.inc` は `main.cpp` の同じ翻訳単位に入ります。設定レイアウトは `settings_ui.inc` から取り込みます。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
+- 設定の行・列、折り返し、各セルの矩形は `settings_layout.*` が計算します。App は既存の DPI・UI 倍率で換算した寸法を渡し、設定ペインや子 HWND、スクロール位置、フォーカス、`SetWindowPos` を引き続き管理します。カラムの境界、空行、入力欄の高さを [計算テスト](../tests/SettingsLayoutScenario.cpp) で確認します。
 - `App::callback` は `GWLP_USERDATA` から App を取り出して `handle` へ渡します。サービス・バックグラウンド処理は `WM_SERVICE` や専用の `WM_APP` メッセージで結果を通知します。ラジオやファイル検索の `AsyncSurface` とアプリ索引は mutex で保護され、終了時に所有 HWND が外れます。ファイル検索は世代で古い応答を判別します。
 - `WM_DISPLAYCHANGE`・`WM_DPICHANGED` で画面情報と配置を再計算します。現行の `display()` の基準は座標原点側のプライマリ画面とバーの DPI です。テーマ変更は素材を更新し、電源・セッション通知や前面ウィンドウの変化は Dock・壁紙のポリシーに伝わります。
 - `lifecycle.inc` の `WM_TIMER` は 1 秒の定期更新とガードの心拍、Dock の端検知、再配置、設定の遅延保存、検索、壁紙フレームを振り分けます。変形中のカプセルは待機可能タイマーで描画を起こし、利用できないときはウィンドウタイマーへ切り替えます。Dock と設定には別のモーションタイマーがあります。

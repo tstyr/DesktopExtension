@@ -5,6 +5,7 @@
 #include "weather.h"
 #include "widget.h"
 #include "design.h"
+#include "settings_layout.h"
 #include "glass.h"
 #include "icon_images.h"
 #include "system_data.h"
@@ -115,7 +116,7 @@ void activate(HWND window) {
 struct Index { std::mutex mutex; HWND owner{}; std::vector<AppItem> apps; bool ready{}; };
 struct DockItem { std::wstring exe,title; std::vector<HWND> windows; };
 struct BarItem { HWND button{}; int pos{},size{}; };
-enum class SettingsColumns { single, equal, action, slider, gallery };
+using ui::SettingsColumns;
 struct SettingsRow {
     std::vector<HWND> controls;
     int height{};

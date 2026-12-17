@@ -227,26 +227,21 @@ void App::layoutSettings() {
     for(size_t i=0;i<settingsLinks.size();++i)
         move(settingsLinks[i],p(9)-grip,p(4)+static_cast<int>(i)*p(35)-navigation.scroll,sidebar-p(23),p(33));
 
-    const int outer=p(22), gutter=p(8);
-    const int left=outer, content=std::max(p(200),width(mainArea)-outer*2-p(settingsScrollRail));
-    const auto columns=[&](const SettingsRow& row) {
-        if(row.columns==SettingsColumns::gallery)return content>=p(420)?3:2;
-        if(row.columns==SettingsColumns::equal)
-            return std::max(1,std::min(static_cast<int>(row.controls.size()),(content+gutter)/p(102)));
-        return static_cast<int>(row.controls.size());
-    };
-    const auto lines=[&](const SettingsRow& row) {
-        const int count=static_cast<int>(row.controls.size()), cols=columns(row);
-        return count&&cols?(count+cols-1)/cols:1;
+    const int left=p(22), content=std::max(p(200),width(mainArea)-left*2-p(settingsScrollRail));
+    const ui::SettingsRowMetrics rowMetrics{p(102),p(420),p(8),p(5),p(9),p(4),p(8),p(102),p(210),p(57),p(29)};
+    const auto layoutRow=[&](const SettingsRow& row) {
+        return ui::measureSettingsRow(row.columns,static_cast<int>(row.controls.size()),
+            row.grouped,content,p(row.height),rowMetrics);
     };
     main.extent=p(26);
-    for(const auto& row:settingsRows)main.extent+=p(row.height)*lines(row);
+    for(const auto& row:settingsRows)main.extent+=layoutRow(row).height();
     main.scroll=std::clamp(main.scroll,0,std::max(0,main.extent-height(mainArea)));
     main.sections.clear();main.rules.clear();
     int y=p(4)-main.scroll;
     bool inSection=false;
     for(const auto& row:settingsRows) {
-        const int cols=std::max(1,columns(row)), rowHeight=p(row.height), totalHeight=lines(row)*rowHeight;
+        const auto layout=layoutRow(row);
+        const int totalHeight=layout.height();
         if(row.grouped) {
             if(!inSection)main.sections.push_back({left,y,left+content,y+totalHeight});
             else{
@@ -256,29 +251,9 @@ void App::layoutSettings() {
         }
         inSection=row.grouped;
         for(size_t i=0;i<row.controls.size();++i) {
-            const auto cell=static_cast<int>(i), col=cell%cols, line=cell/cols;
-            const bool cards=row.columns==SettingsColumns::gallery||!row.grouped&&row.columns==SettingsColumns::equal;
-            const int padding=cards?p(5):p(9);
-            int x=left+padding, w=content-padding*2;
-            int top=y+line*rowHeight+p(4), h=rowHeight-p(8);
-            if(row.columns==SettingsColumns::equal||row.columns==SettingsColumns::gallery){
-                const int step=(w+gutter)/cols;
-                x+=step*col;w=step-gutter;
-            }else if(row.columns==SettingsColumns::action){
-                const int right=std::clamp(w*43/100,p(102),p(210));
-                if(col==0)w-=right+gutter;
-                else{x+=w-right;w=right;}
-            }else if(row.columns==SettingsColumns::slider){
-                const int labelWidth=w*38/100, value=p(57);
-                if(col==0)w=labelWidth;
-                else if(col==1){x+=labelWidth;w-=labelWidth+value;}
-                else{x+=w-value;w=value;}
-            }
             wchar_t kind[16]{};GetClassNameW(row.controls[i],kind,static_cast<int>(std::size(kind)));
-            if(std::wstring_view(kind)==L"Edit") {
-                const int field=p(29);top+=(h-field)/2;h=field;
-            }
-            move(row.controls[i],x,top,w,h);
+            const auto cell=ui::settingsCell(layout,static_cast<int>(i),std::wstring_view(kind)==L"Edit",rowMetrics);
+            move(row.controls[i],left+cell.x,y+cell.y,cell.width,cell.height);
         }
         y+=totalHeight;
     }
