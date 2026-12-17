@@ -52,7 +52,6 @@ void App::timer(UINT_PTR id) {
     case toolTimer:animateTool();break;
     case dockTimer:animateDock();break;
     case mediaTimer:if(panel==Panel::media)InvalidateRect(dropdown,nullptr,FALSE);break;
-    case gridIconTimer:loadGridImages();break;
     case tickTimer:{
         if(guard){
             recovery.heartbeat();
@@ -178,13 +177,14 @@ void App::init() {
     }
     SetTimer(bar,tickTimer,1000,nullptr);
     if(exercise)SetTimer(bar,exerciseTimer,150,nullptr);
+    indexApps();
     if(showSettings)showTool(Tool::settings);
     if(!initialRoute.empty())openRoute(routeNumber(initialRoute));
 }
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
-    if(index){std::lock_guard lock(index->mutex);index->owner=nullptr;}
+    indexWorker.request_stop();
     if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
     KillTimer(bar,frameTimer);
     if(displayNotice)UnregisterPowerSettingNotification(displayNotice);
@@ -205,9 +205,11 @@ void App::shutdown() {
     if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
     if(tool)DestroyWindow(tool);
     if(dropdown)DestroyWindow(dropdown);
-    if(preview)DestroyWindow(preview);
+    if(preview)DestroyWindow(preview); // Also destroys the owned thumbnail window.
     if(dock)DestroyWindow(dock);
     if(reservedWindow)DestroyWindow(reservedWindow);
+    if(indexWorker.joinable())indexWorker.join();
+    index.images.clear();
     if(baseBrush)DeleteObject(baseBrush);
     if(cardBrush)DeleteObject(cardBrush);
     if(clearBrush)DeleteObject(clearBrush);
@@ -264,6 +266,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             ui::label(dc,tip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
                 DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
         }
+        if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
         if(hwnd==preview){
             const auto material=materialFor(true);
             ui::fill(dc,rect,material.tone);
@@ -302,7 +305,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 if(buffer){
                     drawButton(frame,hwnd);
                     EndBufferedPaint(buffer,TRUE);
-                }else drawButton(item,hwnd);
+                }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
+                drawGridItem(item);
+            else drawButton(item,hwnd);
             }else drawButton(item,hwnd);
             return TRUE;
         }
@@ -318,8 +323,25 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         SetBkColor(dc,field?palette().card:palette().base);
         return reinterpret_cast<LRESULT>(field?cardBrush:baseBrush);
     }
+    case WM_ACTIVATE:
+        if(hwnd==tool&&toolType==Tool::apps&&LOWORD(w)==WA_INACTIVE&&reinterpret_cast<HWND>(l)!=dock)
+            PostMessageW(hwnd,dismissApps,0,0);
+        break;
+    case WM_ACTIVATEAPP:
+        if(hwnd==tool&&toolType==Tool::apps&&!w)PostMessageW(hwnd,dismissApps,0,0);
+        break;
+    case dismissApps:
+        if(hwnd==tool&&toolType==Tool::apps&&GetForegroundWindow()!=tool)closeTool();
+        return 0;
+    case WM_LBUTTONDOWN:
+        if(hwnd==tool&&toolType==Tool::apps){
+            RECT area{};GetClientRect(tool,&area);
+            const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
+            if(PtInRect(&field,{GET_X_LPARAM(l),GET_Y_LPARAM(l)})){SetFocus(find);return 0;}
+        }
+        break;
     case WM_MOUSEACTIVATE:
-        if(hwnd==preview||hwnd==dock||hwnd==bar||hwnd==dropdown)return MA_NOACTIVATE;
+        if(hwnd==preview||hwnd==previewImage||hwnd==dock||hwnd==bar||hwnd==dropdown)return MA_NOACTIVATE;
         break;
     case WM_MOUSEMOVE:
         if(hwnd==dock){
@@ -333,7 +355,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==dock){updateDockHover();return 0;}
         break;
     case WM_NCHITTEST:
-        if(hwnd==preview||hwnd==barTip.window||hwnd==dockTip.window)return HTTRANSPARENT;
+        if(hwnd==preview||hwnd==previewImage||hwnd==barTip.window||hwnd==dockTip.window)return HTTRANSPARENT;
         if(hwnd==tool){
             POINT position{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd,&position);
             if(position.y>=0&&position.y<p(45)&&ChildWindowFromPointEx(hwnd,position,CWP_SKIPINVISIBLE)==hwnd)return HTCAPTION;
@@ -363,7 +385,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             if((id<detail+40&&event==BN_CLICKED)||id>=detail+40)panelCommand(id-detail,event);
             return 0;
         }
-        if(hwnd==dock&&id>=dockId){selectDock(id-dockId);return 0;}
+        if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
+        if(hwnd==tool&&toolType==Tool::apps){
+            if(id>=gridItemId&&id<gridItemId+gridMaxItems){
+                if(event==BN_CLICKED)openGridItem(static_cast<size_t>(id-gridItemId));
+                return 0;
+            }
+            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS))InvalidateRect(hwnd,nullptr,FALSE);
+        }
         if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
             // Rebuilding the controls also sends button focus notifications.
             if(event==BN_CLICKED){
@@ -381,10 +410,6 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             auto selectedItem=ListView_GetNextItem(toolList,-1,LVNI_SELECTED);
             if(selectedItem>=0&&static_cast<size_t>(selectedItem)<galleryDisplayed.size())applyWallpaper(std::wstring(galleryDisplayed[selectedItem]));
             return 0;
-        }
-        if(hwnd==tool&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
-            (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
-            openResult();return 0;
         }
         break;
     case slideFinished:if(hwnd==bar)audioChanged(reinterpret_cast<HWND>(l));return 0;
@@ -492,6 +517,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         policy();return TRUE;
     case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;
     case appsReady:if(tool&&toolType!=Tool::settings)fillResults();return 0;
+    case gridImagesReady:
+        {
+            std::lock_guard lock(index.mutex);
+            index.imagesPosted=false;
+        }
+        if(tool&&toolType==Tool::apps)
+            for(size_t at=0;at<results.size();++at)InvalidateRect(gridButtons[at],nullptr,FALSE);
+        return 0;
     case restoreMessage:if(hwnd==bar)taskbar(false);return 0;
     case openSurface:if(hwnd==bar&&w>=1&&w<=routes.size())openRoute(static_cast<unsigned>(w));return 0;
     case WM_QUERYENDSESSION:
@@ -507,9 +540,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             toolSurface.hide();toolSurface.reset();
             tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
             settingsBody={};settingsNav={};settingsRows.clear();settingsLinks.clear();settingsBuiltPage=-1;
-            if(appIcons){ImageList_Destroy(appIcons);appIcons=nullptr;}
+            gridButtons.clear();gridMatches.clear();gridFolders.clear();results.clear();
             galleryButtons.clear();
-            KillTimer(bar,toolTimer);KillTimer(bar,gridIconTimer);toolStart=0;toolClosing=false;
+            KillTimer(bar,toolTimer);KillTimer(bar,searchTimer);toolStart=0;toolClosing=false;
             if(async){std::lock_guard lock(async->mutex);++async->generation;async->pendingQuery.clear();}
         }
         return 0;
@@ -542,24 +575,50 @@ int App::run() {
             tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
             if(msg.wParam==VK_ESCAPE){
-                if(inTool)closeTool();else if(panel!=Panel::closed)setPanel(Panel::closed);
+                if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
+                else if(inTool)closeTool();
+                else if(panel!=Panel::closed)setPanel(Panel::closed);
                 continue;
             }
-            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&toolList&&
+            if(inTool&&toolType==Tool::apps){
+                const auto tile=std::find(gridButtons.begin(),gridButtons.end(),msg.hwnd);
+                if(tile!=gridButtons.end()){
+                    const auto at=static_cast<int>(tile-gridButtons.begin());
+                    const auto step=msg.wParam==VK_UP?-gridColumns:msg.wParam==VK_DOWN?gridColumns:
+                        msg.wParam==VK_LEFT?-1:msg.wParam==VK_RIGHT?1:0;
+                    if(step){
+                        const auto next=at+step;
+                        if(next>=0&&static_cast<size_t>(next)<results.size())SetFocus(gridButtons[next]);
+                        else if(msg.wParam==VK_UP)SetFocus(find);
+                        continue;
+                    }
+                    if(msg.wParam==VK_RETURN){openGridItem(at);continue;}
+                }else if(msg.hwnd==find&&(msg.wParam==VK_RETURN||msg.wParam==VK_DOWN)){
+                    const auto ime=ImmGetContext(find);
+                    const bool composing=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
+                    if(ime)ImmReleaseContext(find,ime);
+                    if(!composing&&!results.empty()){
+                        if(msg.wParam==VK_RETURN)openGridItem(0);
+                        else SetFocus(gridButtons.front());
+                        continue;
+                    }
+                }
+            }
+            if(inTool&&toolType==Tool::search&&msg.hwnd==find&&toolList&&
                 (msg.wParam==VK_DOWN||msg.wParam==VK_UP)){
                 HIMC ime=ImmGetContext(find);
                 const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
                 if(ime)ImmReleaseContext(find,ime);
                 if(!composition){
-                    if(toolType==Tool::search&&!results.empty()){
+                    if(!results.empty()){
                         const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
                         const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
                         SendMessageW(toolList,LB_SETCURSEL,next,0);
-                    }else if(toolType==Tool::apps)SetFocus(toolList);
+                    }
                     continue;
                 }
             }
-            if(inTool&&toolType!=Tool::settings&&msg.hwnd==find&&msg.wParam==VK_RETURN) {
+            if(inTool&&toolType==Tool::search&&(msg.hwnd==find||msg.hwnd==toolList)&&msg.wParam==VK_RETURN) {
                 HIMC context=ImmGetContext(find);
                 const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
                 if(context)ImmReleaseContext(find,context);

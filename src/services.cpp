@@ -589,6 +589,71 @@ std::vector<AppItem> installedApps() {
     });
     return result;
 }
+namespace {
+void collectStartMenu(const fs::path& directory,const fs::path& group,std::vector<AppItem>& items,
+    std::vector<std::wstring>& appIds) {
+    std::error_code error;
+    fs::directory_iterator entry(directory,fs::directory_options::skip_permission_denied,error),end;
+    for(;!error&&entry!=end;entry.increment(error)){
+        const auto path=entry->path();
+        const auto attributes=GetFileAttributesW(path.c_str());
+        if(attributes==INVALID_FILE_ATTRIBUTES||(attributes&FILE_ATTRIBUTE_HIDDEN))continue;
+        const bool folder=(attributes&FILE_ATTRIBUTE_DIRECTORY)!=0;
+        if(folder&&(attributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
+        const auto extension=path.extension().wstring();
+        if(!folder&&!equal(extension,L".lnk")&&!equal(extension,L".url")&&!equal(extension,L".appref-ms"))continue;
+
+        const auto relative=group/path.filename();
+        const auto target=folder?relative.wstring():path.wstring();
+        const auto parent=group.wstring();
+        std::wstring title=folder?path.filename().wstring():path.stem().wstring();
+        ComPtr<IShellItem2> item;
+        if(SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&item)))){
+            PWSTR value{};
+            if(SUCCEEDED(item->GetDisplayName(SIGDN_NORMALDISPLAY,&value))&&value)title=value;
+            CoTaskMemFree(value);
+            value=nullptr;
+            if(!folder&&SUCCEEDED(item->GetString(PKEY_AppUserModel_ID,&value))&&value&&*value)
+                appIds.push_back(L"shell:AppsFolder\\"+std::wstring(value));
+            CoTaskMemFree(value);
+        }
+        if(folder){
+            const auto before=items.size();
+            collectStartMenu(path,relative,items,appIds);
+            if(items.size()==before)continue;
+        }
+        const auto duplicate=std::find_if(items.begin(),items.end(),[&](const AppItem& prior){
+            return equal(prior.group,parent)&&(folder?prior.kind==AppKind::folder&&equal(prior.target,target):
+                prior.kind==AppKind::application&&equal(fs::path(prior.target).filename().wstring(),path.filename().wstring()));
+        });
+        if(duplicate==items.end())items.push_back({std::move(title),target,folder?AppKind::folder:AppKind::application,parent});
+    }
+}
+}
+std::vector<AppItem> startMenuApps(std::vector<AppItem> apps) {
+    std::vector<AppItem> items;
+    std::vector<std::wstring> appIds;
+    for(const auto* location:{&FOLDERID_Programs,&FOLDERID_CommonPrograms}){
+        PWSTR directory{};
+        if(SUCCEEDED(SHGetKnownFolderPath(*location,KF_FLAG_DEFAULT,nullptr,&directory))&&directory)
+            collectStartMenu(directory,{},items,appIds);
+        CoTaskMemFree(directory);
+    }
+    const auto shortcutsEnd=items.size();
+    for(auto& app:apps){
+        const auto hasId=std::any_of(appIds.begin(),appIds.end(),[&](const auto& id){return equal(id,app.target);});
+        const auto hasShortcut=std::any_of(items.begin(),items.begin()+shortcutsEnd,[&](const auto& item){
+            return item.kind==AppKind::application&&equal(item.name,app.name);
+        });
+        if(!hasId&&!hasShortcut)items.push_back(std::move(app));
+    }
+    std::stable_sort(items.begin(),items.end(),[](const AppItem& left,const AppItem& right){
+        if((left.kind==AppKind::folder)!=(right.kind==AppKind::folder))return left.kind==AppKind::folder;
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT,NORM_IGNORECASE|SORT_DIGITSASNUMBERS,left.name.c_str(),-1,
+            right.name.c_str(),-1,nullptr,nullptr,0)==CSTR_LESS_THAN;
+    });
+    return items;
+}
 void launchTarget(const std::wstring& target) {
     const auto result = reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
     if (result <= 32) log(L"Shell launch failed code=" + std::to_wstring(result));

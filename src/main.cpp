@@ -20,6 +20,7 @@
 #include <wtsapi32.h>
 #include <winrt/base.h>
 #include <chrono>
+#include <condition_variable>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -45,10 +46,12 @@ unsigned routeNumber(const std::wstring& name) {
 }
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
-constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, gridIconTimer=12, tipTimer=13;
+constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
+constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11, tipTimer=13;
 constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int tooltipHeight=29;
-constexpr int detail=100, nav=200, setting=300, dockId=1000;
+constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
+constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
@@ -121,7 +124,14 @@ void activate(HWND window) {
     if (IsIconic(window)) ShowWindowAsync(window,SW_RESTORE);
     SetForegroundWindow(window);
 }
-struct Index { std::mutex mutex; HWND owner{}; std::vector<AppItem> apps; bool ready{}; };
+struct Index {
+    std::mutex mutex;
+    std::condition_variable_any work;
+    std::vector<AppItem> apps, menu;
+    std::deque<std::wstring> pending, cachedOrder;
+    std::unordered_map<std::wstring,std::shared_ptr<const DockImages::Image>> images;
+    bool ready{}, imagesPosted{};
+};
 struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
 struct Tooltip {
     HWND window{};
@@ -178,13 +188,13 @@ private:
     void recordFrame();
     HFONT hero{},mono{};
     HTHUMBNAIL thumbnail{};
+    HWND previewImage{};
     HMONITOR monitor{};
     MONITORINFO screen{sizeof(screen)};
     RECT dockRect{},reservedRect{};
     HFONT font{},bold{},heading{},smallFont{};
     HBRUSH baseBrush{},cardBrush{},clearBrush{};
     COLORREF paintKey{ui::clearInk};
-    HIMAGELIST appIcons{};
     unsigned dpi{96},taskbarCreated{};
     Recovery recovery;
     WindowTracker tracker;
@@ -217,7 +227,8 @@ private:
     void refreshGalleryIcons();
     WidgetHost widgets;
     Forecast forecast;
-    std::shared_ptr<Index> index;
+    Index index;
+    std::jthread indexWorker;
     ServiceSnapshot snapshot;
     Panel panel{Panel::closed};
     Panel requestedPanel{Panel::closed};
@@ -260,7 +271,15 @@ private:
     Motion motion;
     Notice newest;
     std::wstring status,video,explorer,clock;
-    int page{},scenarioStep{},gridPage{},galleryPage{},gridImageNext{};
+    int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
+    std::vector<HWND> gridButtons;
+    std::vector<AppItem> gridMatches, gridFolders;
+    void filterGrid();
+    void showGridPage();
+    void openGridItem(size_t at);
+    void leaveGridFolder();
+    void drawGridItem(const DRAWITEMSTRUCT& item);
+    void positionGrid();
     unsigned displayHz{60};
     HANDLE frameClock{};
     long long motionStarted{},motionLast{},motionFrequency{},frameDue{};
@@ -269,7 +288,6 @@ private:
     double largestFrame{};
     int dragDock{-1};POINT dragOrigin{};bool dragActive{};
     std::vector<std::wstring> galleryDisplayed;
-    void loadGridImages();
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
     bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
