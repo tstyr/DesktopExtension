@@ -622,8 +622,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case restoreMessage:if(hwnd==bar)taskbar(false);return 0;
     case openSurface:if(hwnd==bar&&w>=1&&w<=routes.size())openRoute(static_cast<unsigned>(w));return 0;
     case WM_QUERYENDSESSION:
-        if(hwnd==bar)restoreTaskbar();
+        // The session may still be cancelled: record that a hidden taskbar was shown here.
+        if(hwnd==bar&&restoreTaskbar()&&shellHidden){shellHidden=false;sessionRehide=true;layoutDock();}
         return TRUE;
+    case WM_ENDSESSION:
+        // Cancelled: hide again unless taskbar(false) ran since the query (user request or exited guard).
+        if(hwnd==bar&&!w&&sessionRehide){sessionRehide=false;if(!temporaryTray)taskbar(true);}
+        return 0;
     case WM_CLOSE:
         if(hwnd==bar){
             if(!initialized){closeRequested=true;return 0;} // init() posts it again when everything exists.
