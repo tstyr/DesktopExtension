@@ -175,7 +175,7 @@ std::wstring shellFingerprint() {
     return result;
 }
 bool Recovery::start() {
-    if (guard_) return healthy();
+    if (guard_) { if (healthy()) return true; stop(); } // Release an exited guard before launching another.
     const DWORD pid = GetCurrentProcessId();
     const auto created = createdAt(GetCurrentProcess());
     auto readyName = eventName(pid, created, L".ready");
