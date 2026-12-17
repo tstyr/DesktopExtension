@@ -1,4 +1,5 @@
 #include "glass.h"
+#include "control_input.h"
 #include <commctrl.h>
 #include <cstring>
 #include <windowsx.h>
@@ -20,19 +21,8 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     const bool aboveContent = GetWindowLongPtrW(hwnd, inputModeOffset) == static_cast<LONG_PTR>(SurfaceInput::aboveContent);
     const auto controlUnderPointer = [&] {
         POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        if (aboveContent) {
-            // The bar covers color-keyed pixels as well as the painted glyphs.
-            ClientToScreen(hwnd, &point);
-            for (auto child = GetWindow(content, GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT)) {
-                RECT bounds{};
-                if (IsWindowVisible(child) && IsWindowEnabled(child) &&
-                    GetWindowRect(child, &bounds) && PtInRect(&bounds, point)) return child;
-            }
-            return HWND{};
-        }
-        MapWindowPoints(hwnd, content, &point, 1);
-        const auto target = ChildWindowFromPointEx(content, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
-        return target == content ? nullptr : target;
+        ClientToScreen(hwnd, &point);
+        return childAt(content, point);
     };
     if (msg == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (msg == WM_MOUSEMOVE && content) {
@@ -69,9 +59,7 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     }
     if (msg == WM_MOUSEWHEEL && content && !aboveContent) {
         // The same applies to the wheel over a list row. Its position is in screen pixels.
-        POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        ScreenToClient(content, &point);
-        const auto target = ChildWindowFromPointEx(content, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+        const auto target = childAt(content, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
         wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
         if (std::wstring_view(type) == WC_LISTBOXW) SendMessageW(target, msg, w, l);

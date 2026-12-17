@@ -60,6 +60,33 @@ void checkButtonPresses(HWND parent) {
     DestroyWindow(button);
 }
 
+void checkChildAtPoint(HWND parent) {
+    const auto make = [&](int x, int id) {
+        const auto child = CreateWindowExW(0, WC_BUTTONW, L"", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+            x, 0, 40, 40, parent, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), GetModuleHandleW(nullptr), nullptr);
+        require(child != nullptr, "button creation failed");
+        return child;
+    };
+    const auto left = make(0, 11), right = make(100, 12), cover = make(0, 13);
+    require(SetWindowPos(cover, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE,
+        "z-order change failed");
+    const auto centre = [](HWND child) {
+        RECT bounds{};
+        require(GetWindowRect(child, &bounds) != FALSE, "button bounds unavailable");
+        return POINT{(bounds.left + bounds.right) / 2, (bounds.top + bounds.bottom) / 2};
+    };
+    require(dx::childAt(parent, centre(right)) == right, "a point inside a child must find it");
+    require(dx::childAt(parent, centre(left)) == cover, "the topmost child must win");
+    ShowWindow(cover, SW_HIDE);
+    require(dx::childAt(parent, centre(left)) == left, "a hidden child must be skipped");
+    EnableWindow(left, FALSE);
+    require(dx::childAt(parent, centre(left)) == nullptr, "a disabled child must be skipped");
+    POINT outside = centre(right);
+    outside.x += 200;
+    require(dx::childAt(parent, outside) == nullptr, "a point outside every child must find nothing");
+    for (const auto child : {left, right, cover}) DestroyWindow(child);
+}
+
 void checkSeekRequests(HWND parent) {
     const auto slider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_NOTICKS,
         0, 0, 280, 31, parent, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
@@ -100,6 +127,7 @@ int main() {
     require(parent != nullptr, "message-only window creation failed");
     checkButtonPresses(parent);
     checkSeekRequests(parent);
+    checkChildAtPoint(parent);
     DestroyWindow(parent);
     return 0;
 }
