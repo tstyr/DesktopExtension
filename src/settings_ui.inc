@@ -451,7 +451,7 @@ void App::drawTool(HDC dc,RECT rect) {
         const bool grid=toolType==Tool::apps;
         const int fieldTop=p(grid?gridSearchTop:13);
         if(grid){
-            const auto title=gridFolders.empty()?L"アプリ一覧":gridFolders.back().name.c_str();
+            const auto title=gridFolders.empty()?L"アプリ一覧":gridFolders.back().item.name.c_str();
             surfaceText(dc,title,{p(gridFolders.empty()?gridInset:58),p(12),rect.right-p(64),p(52)},heading,c.text);
         }
         const auto fieldRight=rect.right-p(grid?gridInset:56);

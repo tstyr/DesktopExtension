@@ -313,10 +313,17 @@ private:
     std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
     int gridWheelRemainder{};
+    struct GridFolder {
+        AppItem item;
+        int parentPage{};
+        std::wstring parentQuery;
+    };
     std::vector<HWND> gridButtons;
-    std::vector<AppItem> gridMatches, gridFolders;
+    std::vector<AppItem> gridMatches;
+    std::vector<GridFolder> gridFolders;
     void filterGrid();
     void showGridPage(int offset=0);
+    void showGridLocation(int targetPage,std::wstring query);
     void openGridItem(size_t at);
     void leaveGridFolder();
     void drawGridItem(const DRAWITEMSTRUCT& item);
