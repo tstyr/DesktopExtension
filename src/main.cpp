@@ -282,10 +282,11 @@ private:
     Notice newest;
     std::wstring status,video,explorer,clock;
     int page{},scenarioStep{},gridPage{},galleryPage{},gridColumns{};
+    int gridWheelRemainder{};
     std::vector<HWND> gridButtons;
     std::vector<AppItem> gridMatches, gridFolders;
     void filterGrid();
-    void showGridPage();
+    void showGridPage(int offset=0);
     void openGridItem(size_t at);
     void leaveGridFolder();
     void drawGridItem(const DRAWITEMSTRUCT& item);

@@ -586,6 +586,17 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
+        if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
+            POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
+            RECT area{};
+            if(ScreenToClient(tool,&cursor)&&GetClientRect(tool,&area)&&PtInRect(&area,cursor)){
+                gridWheelRemainder+=GET_WHEEL_DELTA_WPARAM(msg.wParam);
+                const int steps=gridWheelRemainder/WHEEL_DELTA;
+                gridWheelRemainder%=WHEEL_DELTA;
+                if(steps)showGridPage(-steps);
+                continue;
+            }
+        }
         if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
             tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
             const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));

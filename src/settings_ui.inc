@@ -286,7 +286,7 @@ void App::settingsCommand(int id,int event) {
     }
     if(toolType==Tool::apps&&event==BN_CLICKED){
         if(id==95)leaveGridFolder();
-        if(id==96||id==99){gridPage+=id==96?-1:1;showGridPage();}
+        if(id==96||id==99)showGridPage(id==96?-1:1);
         return;
     }
     if(id==91&&event==LBN_DBLCLK&&toolType==Tool::search){openResult();return;}
