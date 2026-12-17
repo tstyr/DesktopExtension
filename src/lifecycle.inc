@@ -25,6 +25,8 @@ void App::serviceChanged(WPARAM reason) {
     const bool cancelSeek=panel==Panel::media&&slider&&GetCapture()==slider&&
         (timelineChanged||next.media.item!=snapshot.media.item||!next.media.canSeek());
     const bool artChanged=next.media.artwork!=snapshot.media.artwork;
+    // The bell's caption follows the notice count, but its badge is drawn from unread.
+    if(next.unread!=snapshot.unread)InvalidateRect(barItems[5].button,nullptr,FALSE);
     snapshot=std::move(next);
     if(cancelSeek)ReleaseCapture();
     if(artChanged){
