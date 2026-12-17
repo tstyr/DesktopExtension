@@ -53,6 +53,7 @@ constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
 constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
 constexpr int tooltipHeight=29;
+constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
 constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
@@ -618,7 +619,9 @@ void App::measureBar() {
         snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
     if(!measuredMediaWidth||measuredMediaTitle!=media.title){
         measuredMediaTitle=media.title;
-        measuredMediaWidth=media.title.empty()?iconButtonWidth:std::clamp(MulDiv(ui::textWidth(media.title,bold),96,std::max(1,p(96)))+62,79,207);
+        const int titleWidth=MulDiv(ui::textWidth(media.title,font),96,std::max(1,p(96)));
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:
+            std::clamp(titleWidth+mediaTitleLeftInset+mediaTitleRightInset+2,79,207);
     }
     const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,86,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));

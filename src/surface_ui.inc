@@ -397,14 +397,14 @@ void App::refreshSpectrum() {
     const auto button=barItems[2].button;
     RECT bounds{};
     if(GetClientRect(button,&bounds)){
-        bounds.left=bounds.right-p(26);
+        bounds.left=bounds.right-p(29);
         InvalidateRect(button,&bounds,FALSE);
     }
 }
 
 void App::drawSpectrum(HDC dc,RECT bounds) {
     const auto& c=palette();
-    const int middle=height(bounds)/2,start=bounds.right-p(24);
+    const int middle=height(bounds)/2,start=bounds.right-p(27);
     for(size_t i=0;i<spectrumLevels.size();++i){
         const int column=start+p(4*static_cast<int>(i));
         const int barHeight=p(3+static_cast<int>(spectrumLevels[i]));
