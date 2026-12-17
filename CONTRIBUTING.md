@@ -6,7 +6,7 @@
 
 - Windows 11 x64、Git、Visual Studio 2022 または Build Tools 2022 の「C++ によるデスクトップ開発」。MSVC v143 x64/x86 と Windows 11 SDK `10.0.26100.0` を選びます。
 - CMake 4.2 以上。alpha.4 の実績は CMake 4.4.4、MSVC 14.44.35207 です。 [検証環境](docs/environment.md)
-- プロジェクトは C++20 と Windows SDK でビルドします。FFmpeg は動画試験素材を作る場合、Python と Pillow はブランド素材を再生成する場合に使います。
+- C++20 と Windows SDK を使用します。FFmpeg は動画試験素材を作る場合、Python と Pillow はブランド素材を再生成する場合に使います。
 
 招待を受けて GitHub にサインインしたら、PowerShell で実行します。
 
@@ -15,37 +15,52 @@ git clone https://github.com/tstyr/DesktopExtension.git
 Set-Location DesktopExtension
 cmake --preset win-x64
 cmake --build --preset release --parallel
+ctest --preset win-x64-release
 .\work\vs2022\Release\DesktopExtension.exe --keep-taskbar --settings
 ```
 
-開発版を起動する前に稼働中の DesktopExtension を終了してください。別のコピーと開発版は、同じ Windows ユーザーでは単一インスタンスと `%LOCALAPPDATA%\DesktopExtension` の設定を共有します。開発中のテストで普段の設定を切り離したい場合は、別の Windows ユーザーで確認します。
+開発版を起動する前に稼働中の DesktopExtension を終了してください。同じ Windows ユーザーのコピーは単一インスタンスと `%LOCALAPPDATA%\DesktopExtension` の設定を共有します。設定を分けて試す場合は別の Windows ユーザーを使います。ソース構造と担当範囲は [アーキテクチャ](docs/architecture.md) を参照してください。
 
 ## Issue からマージまで
 
-1. Issue に現象・目的、対象外、完了条件を書き、担当を決めます。同じファイルや機能を変更する場合は先に相談します。
-2. `main` を更新し、Issue ごとに作業ブランチを作ります。例は `fix/42-capsule-frame-time` です。
-3. PR を開き、`Closes #42` で Issue を結びます。変更内容、Windows のビルド・DPI・Hz、確認した操作、未検証項目、復旧への影響を記録します。UI 変更には該当箇所の PNG または短い録画を添えます。
-4. お互いがレビューし、CI と該当する実機試験の結果を確認して `main` へマージします。共同作業中は `main` への直接 push を避けます。
+1. Issue に目的、対象・対象外、完了条件、確認方法を記載し、担当を決めます。共有ヘッダーや同じファイルを並行変更する場合は、触る関数と取り込み順を Issue・PR で先に確認します。
+2. 安定した開発基準の `main` を更新し、原則1 Issue につき1作業ブランチを作ります。恒久的な `develop` は原則設けません。独立した変更は PR を分けます。
+3. PR テンプレートに変更理由、影響範囲、実施した確認・未検証項目を書きます。関連 Issue は `関連 #42` などで記載し、Issue の完了条件をすべて満たした場合に `Closes #42` を使います。
+4. もう一人の開発者が範囲、設定互換、Windows API の失敗時の動作、復旧、該当する CI と実機結果を確認します。Windows 実機試験が残る場合は Issue で担当・条件を明示し、必要な試験の結果を確認してから取り込みます。
+5. main への直接 push と force push は禁止です。PR で Squash Merge を基本とし、依存 PR のないマージ済み作業ブランチを削除します。 [管理者ガイド](docs/github-maintenance.md)
 
 ```powershell
 git switch main
 git pull --ff-only
-git switch -c fix/42-capsule-frame-time
+git switch -c fix/2-animation-performance
 ```
+
+ブランチ名の例は `feat/media-panel`、`fix/3-mixed-dpi`、`refactor/settings-controller`、`perf/rendering`、`docs/development-guide`、`chore/github-infrastructure`、`test/recovery` です。
+
+## AI 開発環境での作業
+
+Codex Cloud、Codex CLI、Claude Code でこのリポジトリを開き、Issue 番号、作業範囲、完了条件を渡します。 [共通ルール](AGENTS.md)
+
+- Codex Cloud ではドキュメント、ソースや差分のレビュー、Issue の整理、静的検査、Windows 向け変更の準備、CI 結果の確認ができます。Windows 11 実機で必要な操作、環境と担当を PR に記録します。
+- Codex CLI ではチェックアウトのルートから開始します。Windows で実行する場合は上の Presets を使用できます。
+- Claude Code も同じルートから開始します。 [CLAUDE.md](CLAUDE.md) が共通ルールを読み込みます。各自の権限や個人設定はローカルで管理します。
 
 ## 検証と復旧
 
 | 範囲 | 確認方法 |
-|---|---|
-| Windows CI | x64 Release をコンパイルし、100・125・150・200%相当の形状と入力リージョンを検査します。 |
-| 設定・描画・Dock | Windows 11 の対話デスクトップで、対象ページ、明暗、リサイズ、クリック領域を確認します。 |
-| タスクバー・動画 | 対話デスクトップで `tests/Smoke.ps1 -Case Taskbar` / `-Case Video` を実行します。動画試験では H.264 素材と、検証ウィンドウが前面にあることが必要です。 |
-| 性能 | `tests/Measure-Alpha3.ps1` で、基準 EXE と候補 EXE を同じ条件で順に計測します。パネルを閉じたアイドルと動画再生は別に記録します。 |
+| --- | --- |
+| 共有 Windows CI | x64 Release と `ctest --preset win-x64-release`。100・125・150・200% 相当の形状と入力リージョン、および設定の旧形式・値の制限・読み書き・不正入力を検査します。 |
+| 設定・描画・Dock | Windows 11 の対話デスクトップでライト・ダーク、該当 DPI、画面数、リサイズ、フォーカスと入力領域を確認します。PR に OS ビルド、DPI・Hz と変更前後の PNG または短い操作録画を添えます。形状の計算と実際の入力は別に記録します。 |
+| タスクバー・動画 | 対話デスクトップで `tests/Smoke.ps1 -Case Taskbar` / `-Case Video` を実行します。動画試験では H.264 素材と前面の検証ウィンドウが必要です。 |
+| Windows 機器・サービス | Explorer 再起動、標準タスクバーの非表示・復旧、実通知、実ゲームの全画面、壁紙合成、スリープ、DPI・HDR・複数モニターは実機で確認します。 `DataScenario` は OS の検索・通知・デバイス状態を調べる実機プローブです。 |
+| 性能 | `tests/Measure-Alpha3.ps1` で基準 EXE と候補 EXE を同条件で計測します。アイドルと動画再生を分け、CPU・PWS・GPU・入力準備時間、アニメーションのフレーム間隔・最大遅延・処理時間のうち該当する指標を記録します。 |
 
-タスクバー試験は標準タスクバーを一時的に隠し、試験用アプリを強制終了する手順を含みます。通常作業を保存してから実施します。復旧は `Ctrl+Alt+Shift+F12` または、ビルドした EXE の `--restore-windows`。設定の影響を避けた起動は `--safe-mode` を使います。 [実機試験の詳細](docs/alpha4-validation.md) · [復旧手順](docs/recovery.md)
+タスクバー試験は標準タスクバーを一時的に隠し、試験用アプリを強制終了する手順を含みます。作業を保存した専用の対話セッションで実施してください。復旧は `Ctrl+Alt+Shift+F12` または `--restore-windows`。設定を読み込まない起動は `--safe-mode` を使います。 [復旧手順](docs/recovery.md) · [実機試験](docs/alpha4-validation.md) · [測定条件](docs/alpha4-performance.md)
 
 ## 配布・共有
 
-配布の基準は Git タグと GitHub Releases のプレリリースです。更新時は `CHANGELOG.md`、[要求・検証台帳](docs/requirements.md)、既知の問題、テスト結果を更新します。ローカル生成物は `work/`、配布物は `outputs/` に置きます。
+配布の基準は Git タグと GitHub Releases のプレリリースです。ローカル生成物は `work/`、配布物は `outputs/` に置きます。リリース前に変更履歴、要求台帳、テスト結果と既知の問題を確認します。 [リリース手順](docs/github-maintenance.md#リリース)
 
-Issue や PR に添付するログと画像は必要な箇所に絞り、通知本文、ファイルの個人パス、地点などを伏せます。設定、通知履歴、署名鍵は各自の環境で管理します。素材と依存条件は [ライセンス資料](docs/licenses.md) を参照してください。プロジェクトの公開ライセンスは二人で決定します。
+`packaging/Build-Msix.ps1` は開発用 MSIX の生成に使えます。実用配布用は、対象環境で信頼される署名証明書の Subject を `-Publisher` に設定し、Windows SDK の SignTool で SHA-256 署名します。署名済み MSIX の `Add-AppxPackage` と削除は実機検証待ちです。alpha.1 の未署名登録は `0x80073D2B` になりました。 [Microsoft の未署名 MSIX ガイド](https://learn.microsoft.com/windows/msix/package/unsigned-package)
+
+ログと画像の共有は必要な箇所に絞り、通知本文、個人パス、設定、地点、認証情報を伏せます。秘密鍵と署名証明書は各自で保管します。公開ライセンスは二人で決定します。 [報告手順](SECURITY.md) · [依存・素材](docs/licenses.md)
