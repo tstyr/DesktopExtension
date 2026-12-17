@@ -388,6 +388,7 @@ void App::openRoute(unsigned route) {
     case 7:next=Panel::wallpaper;break;
     case 8:next=Panel::weather;break;
     case 9:next=Panel::monitor;break;
+    case 27:next=Panel::calendar;break;
     default:return;
     }
     setPanel(next,0,route==10?ControlPage::mixer:ControlPage::overview);

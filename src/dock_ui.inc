@@ -505,6 +505,11 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     }
     if(onDropdown&&id>=detail){
         const int choice=id-detail;
+        if(panel==Panel::calendar&&(choice==calendarPrevious||choice==calendarNext)){
+            if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),c.hover,focused?c.focus:CLR_INVALID);
+            centered(choice==calendarPrevious?Glyph::back:Glyph::chevron,p(15),tint);
+            return;
+        }
         if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
             const bool network=choice==10;
             const auto detailText=network?radio.wifi:radio.bluetooth;

@@ -49,7 +49,9 @@ try {
         Assert-Taskbar $true
         'PASS: initial hide, restore command, restart, forced owner exit, guard restore'
     } elseif($Case -in @('Topbar','Dropdown')) {
-        $run = Start-Process -FilePath $app -ArgumentList @('--safe-mode','--keep-taskbar') -PassThru
+        $arguments = @('--safe-mode','--keep-taskbar')
+        if($Case -eq 'Dropdown'){$arguments += @('--weather','Tokyo')}
+        $run = Start-Process -FilePath $app -ArgumentList $arguments -PassThru
         $report = Join-Path $dest 'Topbar-controls.txt'
         $deadline = [Diagnostics.Stopwatch]::StartNew()
         do {

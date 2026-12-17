@@ -19,6 +19,7 @@
 #include <uxtheme.h>
 #include <wtsapi32.h>
 #include <winrt/base.h>
+#include <chrono>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -33,11 +34,11 @@ constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
 constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
 constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
-constexpr std::array<std::wstring_view,26> routes{L"settings",L"search",L"apps",L"control",L"media",
+constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
     L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
     L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
     L"settings-widgets",L"settings-media",L"settings-notifications",L"settings-weather",L"settings-monitor",
-    L"settings-shortcuts",L"settings-performance",L"settings-recovery",L"settings-about"};
+    L"settings-shortcuts",L"settings-performance",L"settings-recovery",L"settings-about",L"calendar"};
 unsigned routeNumber(const std::wstring& name) {
     auto found=std::find(routes.begin(),routes.end(),name);
     return found==routes.end()?0u:static_cast<unsigned>(found-routes.begin())+1;
@@ -49,9 +50,10 @@ constexpr UINT_PTR dockPreviewTimer=14;
 constexpr int tooltipHeight=29;
 constexpr int detail=100, nav=200, setting=300, dockId=1000;
 constexpr GUID screenPower{0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
-enum class Panel { closed, media, notice, control, monitor, wallpaper, weather, fresh };
-constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::monitor,Panel::monitor,
+enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
+constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::monitor,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
+constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
 enum class Tool { settings, search, apps };
 const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
@@ -224,6 +226,8 @@ private:
     RECT dropdownBounds{};
     int selectedModule{};
     ULONGLONG taskViewAt{};
+    int panelModule{};
+    std::chrono::year_month calendarMonth;
     bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
     std::array<BarItem,9> barItems;
@@ -306,19 +310,23 @@ private:
     void setPanel(Panel next,int module=0,ControlPage detailPage=ControlPage::overview);
     void changePanel(bool changingTab=false);
     void layoutDropdown();
+    RECT placeDropdown(int w,int h) const;
+    void alignDropdown();
     void presentDropdown(DropdownPose pose);
     void startDropdown(bool opening,bool changingTab=false);
     void animateDropdown(long long now);
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
-    int dropdownInset() const {return panel==Panel::fresh?0:p(26);}
+    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
     void panelCommand(int id,int event);
     void drawBar(HDC dc,RECT rect);
     void drawDropdown(HDC dc,RECT rect);
+    void drawCalendar(HDC dc,RECT area);
+    void changeCalendarMonth(int direction);
     void drawDock(HDC dc,RECT rect);
     void drawButton(const DRAWITEMSTRUCT& item,HWND parent);
     static LRESULT CALLBACK buttonSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
@@ -616,6 +624,7 @@ void App::layoutBar() {
             SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
         if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
     }
+    alignDropdown();
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
 }
 void App::scheduleFrame() {
@@ -789,6 +798,7 @@ void App::drawArtwork(HDC dc,RECT r) {
 }
 #include "surface_ui.inc"
 #include "dropdown.inc"
+#include "calendar_ui.inc"
 #include "panels_ui.inc"
 #include "dock_ui.inc"
 #include "settings_ui.inc"
