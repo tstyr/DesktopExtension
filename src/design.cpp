@@ -191,9 +191,5 @@ void progress(HDC dc,RECT track,int rate,const Theme& colors,bool knob) {
         card(dc,{x-r,center-r,x+r+1,center+r+1},r,colors.text);
     }
 }
-double ease(double progress) {
-    const double inverse=1.0-std::clamp(progress,0.0,1.0);
-    return 1.0-inverse*inverse*inverse;
-}
 void releaseResources(){layouts.clear();typography.Reset();target.Reset();factory.Reset();}
 }

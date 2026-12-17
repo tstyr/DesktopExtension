@@ -183,6 +183,7 @@ void App::init() {
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
+    finishCapsuleTrace(L"shutdown");
     if(index){std::lock_guard lock(index->mutex);index->owner=nullptr;}
     if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
     KillTimer(bar,frameTimer);
@@ -250,7 +251,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_ERASEBKGND:return 1;
     case WM_PAINT:{
         PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
-        if(hwnd==bar)drawBar(dc,rect);
+        if(hwnd==bar){
+            auto* sample=capsuleTrace?capsuleTrace->currentFrame():nullptr;
+            const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+            drawBar(dc,rect);
+            if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+        }
         if(hwnd==dock)drawDock(dc,rect);
         if(hwnd==tool)drawTool(dc,rect);
         if(hwnd==tips){
@@ -287,7 +293,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 if(item.itemState&ODS_SELECTED)ui::card(item.hDC,area,p(6),c.hover);
                 area.left+=p(11);area.right-=p(8);
                 surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
-            }else if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);else drawButton(item,hwnd);
+            }else if(item.CtlType==ODT_LISTBOX)drawList(item,hwnd);
+            else {
+                auto* sample=hwnd==bar&&capsuleTrace?capsuleTrace->currentFrame():nullptr;
+                const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+                drawButton(item,hwnd);
+                if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+            }
             return TRUE;
         }
         break;
@@ -482,6 +494,7 @@ int App::run() {
     }
     frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
     if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
+    if(traceCapsule)capsuleTrace=std::make_unique<ui::CapsuleTrace>();
     init();
     MSG msg{};
     for(;;){
@@ -595,6 +608,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
             else if(args[i]==L"--weather"&&i+1<args.size())app.testCity=args[++i];
             else if(args[i]==L"--exercise-capsule")app.exercise=true;
+            else if(args[i]==L"--trace-capsule")app.traceCapsule=true;
             else if(args[i]==L"--video"&&i+1<args.size())app.testVideo=args[++i];
             else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
         }
