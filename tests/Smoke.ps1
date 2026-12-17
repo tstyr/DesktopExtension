@@ -1,11 +1,15 @@
-param([ValidateSet('Taskbar','Topbar','Dropdown','Video')][string]$Case, [string]$BinaryDirectory)
+param([ValidateSet('Taskbar','Topbar','Dropdown','Video')][string]$Case, [string]$BinaryDirectory,
+    [switch]$DevelopmentProfile)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (!$BinaryDirectory) { $BinaryDirectory = Join-Path $root 'work\vs2022\Release' }
 $app = Join-Path $BinaryDirectory 'DesktopExtension.exe'
 $fixture = Join-Path $BinaryDirectory 'WindowScenario.exe'
 $video = Join-Path $root 'work\m0-h264-1080p30.mp4'
-$log = Join-Path $env:LOCALAPPDATA 'DesktopExtension\diagnostics.log'
+$profileArguments = if ($DevelopmentProfile) { @('--dev-profile') } else { @() }
+$profileArguments = @($profileArguments | Where-Object { $_ })
+$profileDirectory = if ($DevelopmentProfile) { 'DesktopExtension.Dev' } else { 'DesktopExtension' }
+$log = Join-Path $env:LOCALAPPDATA "$profileDirectory\diagnostics.log"
 $dest = Join-Path $root 'work\smoke'
 New-Item -ItemType Directory -Path $dest -Force | Out-Null
 $existing = Get-Process DesktopExtension,DesktopExtension-0.* -ErrorAction SilentlyContinue
@@ -15,13 +19,18 @@ $window = $null
 $origin = 0
 if (Test-Path -LiteralPath $log) { $origin = @(Get-Content -LiteralPath $log -Encoding utf8).Count }
 function Invoke-AppCommand([string]$Argument) {
-    (Start-Process -FilePath $app -ArgumentList $Argument -Wait -PassThru -WindowStyle Hidden).ExitCode
+    (Start-Process -FilePath $app -ArgumentList ($profileArguments + $Argument) -Wait -PassThru -WindowStyle Hidden).ExitCode
+}
+function Start-TestApp([string[]]$Arguments = @()) {
+    $options = $profileArguments + $Arguments
+    if ($options.Count) { Start-Process -FilePath $app -ArgumentList $options -PassThru }
+    else { Start-Process -FilePath $app -PassThru }
 }
 function Assert-Taskbar([bool]$Visible) {
     $expected = if($Visible){'Taskbar visible'}else{'Taskbar hidden'}
     $deadline=[Diagnostics.Stopwatch]::StartNew()
     do {
-        $probe=Start-Process -FilePath $app -ArgumentList '--diagnose' -Wait -PassThru -WindowStyle Hidden
+        $probe=Start-Process -FilePath $app -ArgumentList ($profileArguments + '--diagnose') -Wait -PassThru -WindowStyle Hidden
         if($probe.ExitCode -ne 0){throw 'Diagnostic execution failed'}
         $suffix='['+$probe.Id+'] '+$expected
         if(Get-Content -LiteralPath $log -Encoding UTF8 -Tail 16 | Where-Object { $_.EndsWith($suffix) }){return}
@@ -33,7 +42,7 @@ try {
     if($Case -eq 'Taskbar'){
         if((Invoke-AppCommand '--restore-windows') -ne 0) { throw 'Initial explicit recovery failed' }
         Assert-Taskbar $true
-        $run = Start-Process -FilePath $app -PassThru
+        $run = Start-TestApp
         Start-Sleep -Seconds 3
         Assert-Taskbar $false
         if((Invoke-AppCommand '--restore-windows') -ne 0) { throw 'Independent restoration failed' }
@@ -41,7 +50,7 @@ try {
         Assert-Taskbar $true
         if((Invoke-AppCommand '--exit') -ne 0){throw 'Normal exit command failed'}
         if (-not $run.WaitForExit(5000)) {throw 'Normal exit failed'}
-        $run = Start-Process -FilePath $app -PassThru
+        $run = Start-TestApp
         Start-Sleep -Seconds 2
         Assert-Taskbar $false
         Stop-Process -Id $run.Id -Force
@@ -51,7 +60,7 @@ try {
     } elseif($Case -in @('Topbar','Dropdown')) {
         $arguments = @('--safe-mode','--keep-taskbar')
         if($Case -eq 'Dropdown'){$arguments += @('--weather','Tokyo')}
-        $run = Start-Process -FilePath $app -ArgumentList $arguments -PassThru
+        $run = Start-TestApp $arguments
         $report = Join-Path $dest 'Topbar-controls.txt'
         $deadline = [Diagnostics.Stopwatch]::StartNew()
         do {
@@ -70,7 +79,7 @@ try {
             if($probe.ExitCode -ne 0){throw 'The dropdown layout or interaction check failed'}
         }
     } else {
-        $run = Start-Process -FilePath $app -ArgumentList @('--keep-taskbar','--video',('"' + $video + '"'),'--game-executable','WindowScenario.exe') -PassThru
+        $run = Start-TestApp @('--keep-taskbar','--video',('"' + $video + '"'),'--game-executable','WindowScenario.exe')
         Start-Sleep -Seconds 4
         $window = Start-Process -FilePath $fixture -ArgumentList 'plain' -PassThru
         Start-Sleep -Seconds 4

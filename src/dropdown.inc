@@ -40,7 +40,7 @@ void App::layoutDropdown() {
     switch(panel){
     case Panel::media:size={406,227};break;
     case Panel::notice:size={466,378};break;
-    case Panel::control:size={430,controlPage==ControlPage::overview?396:340};break;
+    case Panel::control:size={430,controlPage==ControlPage::overview?421:340};break;
     case Panel::monitor:size={422,278};break;
     case Panel::calendar:size={316,298};break;
     case Panel::wallpaper:size={480,312};break;
@@ -66,8 +66,12 @@ void App::layoutDropdown() {
         SetWindowPos(GetDlgItem(dropdown,detail+21),nullptr,p(14),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
         SetWindowPos(GetDlgItem(dropdown,detail+20),nullptr,w-p(120),h-p(37),0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
     }
-    ui::clipSurface(dropdown,w,h,p(cfg.corner));
-    RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+    const int radius=p(cfg.corner);
+    if(width(old)!=w||height(old)!=h||dropdownRadius!=radius){
+        ui::clipSurface(dropdown,w,h,radius);
+        dropdownRadius=radius;
+    }
+    InvalidateRect(dropdown,nullptr,FALSE);
 }
 
 void App::presentDropdown(DropdownPose pose,ui::CapsuleFrameSample* sample) {
@@ -127,7 +131,13 @@ void App::startDropdown(bool opening,bool changingTab) {
         if(!opening&&panel!=requestedPanel)changePanel(changingTab);
         return;
     }
-    if(opening&&!IsWindowVisible(dropdown))presentDropdown({1.0/255,changingTab?0.0:-6.0});
+    if(opening&&!IsWindowVisible(dropdown)){
+        const auto before=now.QuadPart;
+        presentDropdown({1.0/255,changingTab?0.0:-6.0});
+        // Let the full fade run after the first layout and its synchronous paint have finished.
+        QueryPerformanceCounter(&now);
+        if(dropdownTrace)log(L"Dropdown prepared in "+std::to_wstring(1000.0*(now.QuadPart-before)/motionFrequency)+L" ms");
+    }
     const int duration=opening?(changingTab?100:170):(changingTab?72:112);
     const double range=std::abs(target.opacity-dropdownPose.opacity);
     dropdownMotion={dropdownPose,target,std::max(45,static_cast<int>(std::lround(duration*range))),0,now.QuadPart,now.QuadPart,0};

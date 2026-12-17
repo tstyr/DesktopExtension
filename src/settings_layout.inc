@@ -2,6 +2,7 @@ namespace {
 constexpr int settingsSidebar = 206;
 constexpr int settingsHeader = 97;
 constexpr int settingsScrollRail = 12;
+constexpr int settingsSearchTop = 50, settingsSearchBottom = 85;
 }
 
 void App::buildSettings() {
@@ -18,6 +19,7 @@ void App::buildSettings() {
     find=child(tool,L"EDIT",L"",setting+90,40,55,145,30,WS_TABSTOP|ES_AUTOHSCROLL);
     toolChildren.push_back(find);
     SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(L"設定を検索"));
+    SendMessageW(find,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,MAKELPARAM(0,0));
     for(size_t i=0;i<pages.size();++i)
         settingsLinks.push_back(button(settingsNav.window,pages[i],nav+static_cast<int>(i),0,0,1));
 
@@ -196,7 +198,7 @@ void App::buildSettings() {
         break;
     case 13:
         group(L"バージョン");
-        note(L"DesktopExtension v0.1.0-alpha.4");
+        note(L"DesktopExtension v0.1.0-alpha.5");
         note(L"Windows 11 x64");
         break;
     }
@@ -209,11 +211,23 @@ void App::layoutSettings() {
     RECT toolArea{};GetClientRect(tool,&toolArea);
     const int sidebar=p(settingsSidebar), header=p(settingsHeader);
     auto move=[](HWND control,int x,int y,int w,int h) {
-        if(control)SetWindowPos(control,nullptr,x,y,std::max(1,w),std::max(1,h),
-            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|SWP_NOREDRAW);
+        if(!control)return;
+        const RECT next{x,y,x+std::max(1,w),y+std::max(1,h)};
+        RECT previous{};GetWindowRect(control,&previous);
+        MapWindowPoints(HWND_DESKTOP,GetParent(control),reinterpret_cast<POINT*>(&previous),2);
+        if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),SWP_NOZORDER|SWP_NOACTIVATE);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
-    move(find,p(40),p(54),sidebar-p(58),p(28));
+    int searchHeight=p(19);
+    if(const auto dc=GetDC(tool)){
+        const auto previous=SelectObject(dc,font);
+        TEXTMETRICW text{};
+        if(GetTextMetricsW(dc,&text))searchHeight=text.tmHeight+p(2);
+        SelectObject(dc,previous);
+        ReleaseDC(tool,dc);
+    }
+    const int searchMiddle=(p(settingsSearchTop)+p(settingsSearchBottom))/2;
+    move(find,p(40),searchMiddle-searchHeight/2,sidebar-p(58),searchHeight);
     // Leave the window's native resize grips outside both clipped viewports.
     const int grip=p(7);
     move(settingsNav.window,grip,header,sidebar-grip,toolArea.bottom-header-p(15));
@@ -258,7 +272,8 @@ void App::layoutSettings() {
         y+=totalHeight;
     }
     settingsLayout=false;
-    RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE|RDW_UPDATENOW);
+    InvalidateRect(settingsBody.window,nullptr,FALSE);
+    InvalidateRect(settingsNav.window,nullptr,FALSE);
 }
 
 RECT App::settingsThumb(const SettingsPane& pane) const {
@@ -297,11 +312,13 @@ LRESULT App::settingsPaneMessage(SettingsPane& pane,UINT message,WPARAM w,LPARAM
     if(message==WM_PAINT) {
         PAINTSTRUCT ps{};auto dc=BeginPaint(window,&ps);
         RECT client{};GetClientRect(window,&client);
-        ui::fill(dc,client,window==settingsNav.window?c.sidebar:c.base);
-        for(auto section:pane.sections)ui::card(dc,section,p(11),c.card);
-        for(auto line:pane.rules)ui::fill(dc,line,c.line);
-        const auto thumb=settingsThumb(pane);
-        if(!IsRectEmpty(&thumb))ui::card(dc,thumb,p(2),c.track);
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,client,window==settingsNav.window?c.sidebar:c.base);
+            for(const auto& section:pane.sections)if(RectVisible(output,&section))ui::card(output,section,p(11),c.card);
+            for(const auto& line:pane.rules)if(RectVisible(output,&line))ui::fill(output,line,c.line);
+            const auto thumb=settingsThumb(pane);
+            if(RectVisible(output,&thumb))ui::card(output,thumb,p(2),c.track);
+        });
         EndPaint(window,&ps);
         return 0;
     }

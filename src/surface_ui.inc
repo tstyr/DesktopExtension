@@ -1,5 +1,14 @@
 namespace {
 constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
+template<class Paint>
+void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {
+    if(IsRectEmpty(&dirty))return;
+    HDC bufferDc{};
+    const auto buffer=BeginBufferedPaint(target,&dirty,BPBF_COMPATIBLEBITMAP,nullptr,&bufferDc);
+    if(!buffer){paint(target);return;}
+    paint(bufferDc);
+    EndBufferedPaint(buffer,TRUE);
+}
 constexpr int mediaSliderMax=1000;
 int mediaSliderValue(long long position,long long length) {
     return length>0?static_cast<int>(std::lround(mediaSliderMax*(static_cast<double>(position)/length))):0;
@@ -326,20 +335,20 @@ void App::drawPanelContent(HDC dc,RECT area) {
         if(controlPage==ControlPage::overview){
             text(L"コントロール",20,45,290,30,heading,c.text);
             ui::card(dc,dropdownContent({p(18),p(152),p(412),p(221)}),p(13),c.card);
-            ui::card(dc,dropdownContent({p(18),p(228),p(412),p(272)}),p(12),c.card);
-            ui::card(dc,dropdownContent({p(18),p(279),p(412),p(360)}),p(12),c.card);
-            ui::fill(dc,dropdownContent({p(37),p(319),p(392),p(319)+1}),c.line);
+            ui::card(dc,dropdownContent({p(18),p(228),p(412),p(297)}),p(12),c.card);
+            ui::card(dc,dropdownContent({p(18),p(304),p(412),p(385)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(344),p(392),p(344)+1}),c.line);
             text(L"音量",49,156,80,28,bold,c.text);
             ui::icon(dc,Glyph::sound,dropdownContent(symbolAt(p(28),p(162),p(15))),c.quiet);
             int volume=slider?static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)):0;
             text(slider&&IsWindowEnabled(slider)?std::to_wstring(volume)+L"%":L"—",301,155,46,27,smallFont,c.quiet);
             if(radio.brightness>=0){
-                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(29),p(242),p(16))),c.quiet);
-                text(L"明るさ",53,232,78,37,bold,c.text);
+                ui::icon(dc,Glyph::brightness,dropdownContent(symbolAt(p(28),p(238),p(15))),c.quiet);
+                text(L"明るさ",49,232,80,28,bold,c.text);
             }
             if(!radio.battery.empty()){
-                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(368),p(16))),c.quiet);
-                text(radio.battery,48,363,190,28,smallFont,c.quiet);
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(393),p(16))),c.quiet);
+                text(radio.battery,48,388,190,28,smallFont,c.quiet);
             }
         }else{
             const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":

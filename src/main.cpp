@@ -39,6 +39,7 @@ constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
 constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
 constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
 constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
+constexpr wchar_t developmentBarProperty[] = L"DesktopExtension.DevelopmentProfile";
 constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
     L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
     L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
@@ -70,6 +71,7 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
 enum class ControlPage {overview,output,mixer,network,radio};
+constexpr int controlTrackLeft=24,controlTrackWidth=322;
 struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};
@@ -234,6 +236,7 @@ private:
     DropdownMotion dropdownMotion;
     DropdownPose dropdownPose;
     RECT dropdownBounds{};
+    int dropdownRadius{-1};
     int selectedModule{};
     ULONGLONG taskViewAt{};
     int panelModule{};
@@ -545,6 +548,7 @@ void App::display() {
         L" dpi="+std::to_wstring(dpi)+L" refresh="+std::to_wstring(mode.dmDisplayFrequency));
     reserve();
     measureBar(); layoutBar(); layoutDropdown(); layoutDock();
+    RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if (wallpaper&&wallpaper->active()&&!EqualRect(&old,&screen.rcMonitor)&&!wallpaper->reconnect(screen.rcMonitor))
         startVideo(video);
 }
@@ -654,23 +658,29 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
     const int w=motion.currentWidth(),h=p(ui::capsuleHeight);
     if(!w)return;
     const auto layoutStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
-    SetWindowPos(bar,HWND_TOPMOST,screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,screen.rcMonitor.top+p(ui::topInset),
-        w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-    crop(bar,w,h,currentBarRadius());
-    const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
-    syncSurface(bar);
-    if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
+    const int x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,y=screen.rcMonitor.top+p(ui::topInset);
+    const RECT bounds{x,y,x+w,y+h};
+    RECT old{};GetWindowRect(bar,&old);
+    if(!EqualRect(&old,&bounds)){
+        SetWindowPos(bar,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        if(width(old)!=w||height(old)!=h)crop(bar,w,h,currentBarRadius());
+        const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+        syncSurface(bar);
+        if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
+    }
     for (auto& item:barItems) if (item.button) {
-        const int x=item.pos+(w-motion.targetWidth())/2;
-        const bool visible=item.size&&x>=p(3)&&x+item.size<=w-p(3);
-        const bool newlyVisible=visible&&!IsWindowVisible(item.button);
-        SetWindowPos(item.button,nullptr,x,0,item.size,h,
-            SWP_NOACTIVATE|SWP_NOZORDER|(visible?SWP_SHOWWINDOW:SWP_HIDEWINDOW)|(newlyVisible?SWP_NOREDRAW:0));
-        if(newlyVisible)RedrawWindow(item.button,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_NOERASE);
+        const int left=item.pos+(w-motion.targetWidth())/2;
+        const bool visible=item.size&&left>=p(3)&&left+item.size<=w-p(3);
+        const bool wasVisible=(GetWindowLongPtrW(item.button,GWL_STYLE)&WS_VISIBLE)!=0;
+        if(!visible){if(wasVisible)ShowWindow(item.button,SW_HIDE);continue;}
+        RECT previous{};GetWindowRect(item.button,&previous);
+        MapWindowPoints(HWND_DESKTOP,bar,reinterpret_cast<POINT*>(&previous),2);
+        const RECT next{left,0,left+item.size,h};
+        if(!wasVisible||!EqualRect(&previous,&next))SetWindowPos(item.button,nullptr,left,0,item.size,h,
+            SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
     }
     alignDropdown();
     updateSpectrumActivity();
-    RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
 }
 void App::scheduleFrame() {

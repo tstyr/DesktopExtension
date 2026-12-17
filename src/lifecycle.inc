@@ -152,6 +152,9 @@ void App::init() {
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
     if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    if(dataProfile()==DataProfile::development&&!SetPropW(bar,developmentBarProperty,reinterpret_cast<HANDLE>(1))){
+        log(L"Development profile window identification failed");PostQuitMessage(2);return;
+    }
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     display();
@@ -279,11 +282,11 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             auto* sample=trace?trace->currentFrame():nullptr;
             const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
             if(hwnd==bar)drawBar(dc,rect);
-            else drawDropdown(dc,rect);
+            else bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawDropdown(output,rect);});
             if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
         }
         if(hwnd==dock)drawDock(dc,rect);
-        if(hwnd==tool)drawTool(dc,rect);
+        if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
         if(hwnd==dockTip.window){
             ui::fill(dc,rect,dockTip.glass?paintKey:materialFor(true).tone);
             ui::label(dc,dockTip.text,{p(12),0,rect.right-p(12),rect.bottom},smallFont,palette().text,
@@ -324,18 +327,15 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 drawList(item,hwnd);
             }else if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems){
                 drawGridItem(item);
-            }else if(hwnd==dock){
-                auto frame=item;
-                const auto buffer=BeginBufferedPaint(item.hDC,&item.rcItem,BPBF_COMPATIBLEBITMAP,nullptr,&frame.hDC);
-                if(buffer){
-                    drawButton(frame,hwnd);
-                    EndBufferedPaint(buffer,TRUE);
-                }else drawButton(item,hwnd);
             }else{
                 auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
                 auto* sample=trace?trace->currentFrame():nullptr;
                 const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
-                drawButton(item,hwnd);
+                bufferedPaint(item.hDC,item.rcItem,[&](HDC output){
+                    auto frame=item;
+                    frame.hDC=output;
+                    drawButton(frame,hwnd);
+                });
                 if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
             }
             return TRUE;
@@ -701,6 +701,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     const auto profile=takeDataProfile(args);
     if(!profile)return 2;
     setDataProfile(*profile);
+    const auto matchesProfile=[&](HWND window){
+        return (GetPropW(window,developmentBarProperty)!=nullptr)==(*profile==DataProfile::development);
+    };
     if(args.size()==3&&args[0]==L"--guard"){
         try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
     }
@@ -713,12 +716,12 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         auto existing=FindWindowW(barClass,nullptr);
         const auto route=routeNumber(args[1]);
         if(!route)return 2;
-        // A dev launch must not send its requested route to a running product instance.
-        if(existing&&*profile==DataProfile::development)return 4;
+        if(existing&&!matchesProfile(existing))return 4;
         if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
     }
     if(args.size()==1&&args[0]==L"--exit"){
         auto existing=FindWindowW(barClass,nullptr);
+        if(existing&&!matchesProfile(existing))return 4;
         return !existing||PostMessageW(existing,WM_CLOSE,0,0)?0:3;
     }
     try{
