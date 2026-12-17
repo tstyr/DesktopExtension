@@ -64,7 +64,7 @@ void App::panelWidgets(bool refresh) {
         visibleNotices=noticeRows(snapshot,history);
         selection(40,18,105,423,214,L"通知の一覧");
         for(const auto& notice:visibleNotices){row(notice.app+L" "+notice.title);noticeIds.push_back(notice.id);}
-        const int at=noticeSelection(visibleNotices,refresh,selected);
+        const int at=noticeSelection(visibleNotices,refresh,refreshList,selected);
         SendMessageW(list,LB_SETCURSEL,at,0);
         // The saved scroll position wins, unless other rows pushed a selection that was in view out of it.
         SendMessageW(list,LB_SETTOPINDEX,std::min(top,static_cast<int>(visibleNotices.size())-1),0);

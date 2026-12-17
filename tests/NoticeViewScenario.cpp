@@ -14,14 +14,14 @@ void checkSelection() {
         last{3, 300, L"c", L"last", L"", L""}, arrived{4, 400, L"a", L"arrived", L"", L""};
     const dx::NoticeKey key{picked.id, picked.time};
 
-    require(dx::noticeSelection({first, picked, last}, false, {}) == 0, "a newly opened list must select its first row");
-    require(dx::noticeSelection({}, false, {}) == -1, "an empty list cannot have a selection");
-    require(dx::noticeSelection({first, arrived, picked, last}, true, key) == 2, "an insert above moved the selection");
-    require(dx::noticeSelection({first, last}, true, key) == -1, "a vanished notice must not hand its selection to another");
-    require(dx::noticeSelection({}, true, key) == -1, "a refresh into an empty list kept a selection");
-    require(dx::noticeSelection({first, picked, last}, true, {}) == -1, "a refresh must not create a selection");
-    require(dx::noticeSelection({first, {picked.id, 201, L"b"}}, true, key) == -1, "a reused id is a different notice");
-    require(dx::noticeSelection({first, {5, picked.time, L"b"}}, true, key) == -1, "an equal time is a different notice");
+    require(dx::noticeSelection({first, picked, last}, false, false, {}) == 0, "a newly opened list must select its first row");
+    require(dx::noticeSelection({}, false, false, {}) == -1, "an empty list cannot have a selection");
+    require(dx::noticeSelection({first, arrived, picked, last}, true, true, key) == 2, "an insert above moved the selection");
+    require(dx::noticeSelection({first, last}, true, true, key) == -1, "a vanished notice must not hand its selection to another");
+    require(dx::noticeSelection({}, true, true, key) == -1, "a refresh into an empty list kept a selection");
+    require(dx::noticeSelection({first, picked, last}, true, true, {}) == -1, "a refresh must not create a selection");
+    require(dx::noticeSelection({first, {picked.id, 201, L"b"}}, true, true, key) == -1, "a reused id is a different notice");
+    require(dx::noticeSelection({first, {5, picked.time, L"b"}}, true, true, key) == -1, "an equal time is a different notice");
 }
 
 void checkRemoval() {
@@ -31,7 +31,7 @@ void checkRemoval() {
         const auto& next = rows[dx::noticeNeighbour(at, 3)];
         auto left = rows;
         left.erase(left.begin() + at);
-        require(dx::noticeSelection(left, true, dx::NoticeKey{next.id, next.time}) == std::min(at, 1),
+        require(dx::noticeSelection(left, true, true, dx::NoticeKey{next.id, next.time}) == std::min(at, 1),
             "removing a row must select its neighbour at the same position, clamped to the end");
     }
     require(dx::noticeNeighbour(0, 1) == 0, "the only row has no neighbour");
@@ -53,7 +53,7 @@ void checkRebuild() {
     const auto shown = dx::noticeRows(snapshot, false);
     require(shown.size() == 3 && shown[0].id == 2 && shown[1].id == 3 && shown[2].id == 1,
         "rows must be grouped by app and keep their order within an app");
-    require(dx::noticeSelection(shown, true, {}) == -1, "a refresh from the permission buttons must not select a row");
+    require(dx::noticeSelection(shown, true, false, {}) == -1, "a refresh from the permission buttons must not select a row");
     const auto history = dx::noticeRows(snapshot, true);
     require(history.size() == 1 && history[0].id == 4, "history mode must list the history");
 
