@@ -61,7 +61,7 @@ void App::showTool(Tool type) {
     if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,
         WS_EX_APPWINDOW|WS_EX_LAYERED,p(780),p(649));
     if(!tool)return;
-    toolClosing=false;latestSearch.clear();gridPage=0;gridFolders.clear();
+    toolClosing=false;latestSearch.clear();searchSelectionExplicit=false;gridPage=0;gridFolders.clear();
     KillTimer(bar,searchTimer);
     SetWindowTextW(tool,type==Tool::settings?L"DesktopExtension 設定":type==Tool::search?
         L"DesktopExtension 検索":L"DesktopExtension アプリ一覧");
@@ -233,7 +233,12 @@ void App::fillResults() {
     // A refill for the same query (late apps or files) keeps the row the user moved to.
     const auto selected=query==latestSearch?SendMessageW(toolList,LB_GETCURSEL,0,0):LB_ERR;
     const auto top=SendMessageW(toolList,LB_GETTOPINDEX,0,0);
-    if(query!=latestSearch){latestSearch=query;gridPage=0;requestFiles(query);}
+    if(query!=latestSearch){
+        latestSearch=query;
+        searchSelectionExplicit=false;
+        gridPage=0;
+        requestFiles(query);
+    }
     const std::array<AppItem,6> settings{
         AppItem{L"Windows の設定",L"ms-settings:",AppKind::settings},AppItem{L"サウンドの設定",L"ms-settings:sound",AppKind::settings},
         AppItem{L"通知の設定",L"ms-settings:notifications",AppKind::settings},AppItem{L"Wi-Fi の設定",L"ms-settings:network-wifi",AppKind::settings},
@@ -259,9 +264,9 @@ void App::fillResults() {
     SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
     SendMessageW(toolList,LB_RESETCONTENT,0,0);
     for(auto& item:results)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(item.name.c_str()));
-    const auto row=keptRow(before,selected,results);
-    if(row)SendMessageW(toolList,LB_SETTOPINDEX,top,0);
-    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,row,0);
+    const auto row=keptRow(before,selected,results,searchSelectionExplicit);
+    if(row>0)SendMessageW(toolList,LB_SETTOPINDEX,top,0);
+    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,static_cast<WPARAM>(row),0);
     SendMessageW(toolList,WM_SETREDRAW,TRUE,0);
     ShowWindow(toolList,results.empty()?SW_HIDE:SW_SHOWNA);
     InvalidateRect(toolList,nullptr,FALSE);
@@ -273,7 +278,7 @@ void App::flushSearch() {
     KillTimer(bar,searchTimer);fillResults();
 }
 void App::openResult() {
-    if(!toolList||toolClosing)return;
+    if(!toolList||toolClosing||windowText(find)!=latestSearch)return;
     const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
     if(at<0||static_cast<size_t>(at)>=results.size())return;
     const auto item=results[at];
@@ -305,7 +310,11 @@ void App::settingsCommand(int id,int event) {
         if(id==96||id==99)showGridPage(id==96?-1:1);
         return;
     }
-    if(id==91&&event==LBN_DBLCLK&&toolType==Tool::search){openResult();return;}
+    if(id==91&&toolType==Tool::search){
+        if(event==LBN_SELCHANGE)searchSelectionExplicit=true;
+        if(event==LBN_DBLCLK)openResult();
+        return;
+    }
     if(id==93&&event==LBN_DBLCLK&&toolList){
         auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
         if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));

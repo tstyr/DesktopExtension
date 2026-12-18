@@ -34,14 +34,17 @@ int main() {
     // Kinds and targets identify a row; names may repeat.
     const std::vector<Row> first{{0,L"app-a"},{0,L"app-b"},{1,L"ms-settings:sound"}};
     const std::vector<Row> withFiles{{0,L"app-a"},{0,L"app-b"},{1,L"ms-settings:sound"},{2,L"C:\\a.txt"}};
-    require(keptRow(first,2,withFiles)==2,"late file rows must not move the selection");
+    require(keptRow(first,2,withFiles,true)==2,"late file rows must not move the selection");
     const std::vector<Row> moreApps{{0,L"app-new"},{0,L"app-a"},{0,L"app-b"},{1,L"ms-settings:sound"}};
-    require(keptRow(first,1,moreApps)==2,"the selection follows its item when rows are inserted above");
-    require(keptRow(first,0,moreApps)==0,"the default first row is not pinned");
-    require(keptRow(first,2,std::vector<Row>{{0,L"app-a"}})==0,"a vanished item falls back to the first row");
-    require(keptRow(first,1,std::vector<Row>{{0,L"app-a"},{2,L"app-b"}})==0,"same target of another kind is another item");
-    require(keptRow(first,-1,withFiles)==0,"no selection");
-    require(keptRow(first,3,withFiles)==0,"selection past the rows");
+    require(keptRow(first,1,moreApps,true)==2,"the selection follows its item when rows are inserted above");
+    require(keptRow(first,0,moreApps,false)==0,"the default first row is not pinned");
+    require(keptRow(first,0,moreApps,true)==1,"an explicitly selected first row follows its item");
+    require(keptRow(first,2,std::vector<Row>{{0,L"app-a"}},true)==-1,"a vanished item must not select a replacement");
+    require(keptRow(first,1,std::vector<Row>{{0,L"app-a"},{2,L"app-b"}},true)==-1,"same target of another kind is another item");
+    require(keptRow(first,-1,withFiles,true)==-1,"a later refresh must not restore an unselected explicit choice");
+    require(keptRow(first,3,withFiles,true)==-1,"invalid explicit selection stays unselected");
+    require(keptRow(first,-1,withFiles,false)==0,"first result is selected for a new query");
+    require(keptRow(first,0,std::vector<Row>{},false)==-1,"no rows means no selection");
 
     // Search window controls as buildTool() places them, scaled back the way child() does.
     for(const UINT dpi:{96u,120u,144u,168u,192u})for(const int percent:{80,90,100,110,120,130}){

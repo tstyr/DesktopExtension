@@ -18,14 +18,16 @@ inline std::wstring fileSearchSql(std::wstring_view text) {
         L"WHERE System.FileName LIKE '%"+literal+L"%' AND System.ItemPathDisplay IS NOT NULL "
         L"AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC";
 }
-// Row to select after a list is refilled for an unchanged query: the item the user moved to, else the
-// first row. Row 0 is only the default, so it is not followed when other rows appear above it.
+// Automatic selection follows the first result. An explicit choice follows its identity, even on row 0.
+// If that item disappears, leave the list unselected until the user chooses a replacement.
 template<class Item>
-size_t keptRow(const std::vector<Item>& before,std::ptrdiff_t selected,const std::vector<Item>& after) {
-    if(selected<=0||static_cast<size_t>(selected)>=before.size())return 0;
+std::ptrdiff_t keptRow(const std::vector<Item>& before,std::ptrdiff_t selected,
+    const std::vector<Item>& after,bool explicitSelection) {
+    if(!explicitSelection)return after.empty()?-1:0;
+    if(selected<0||static_cast<size_t>(selected)>=before.size())return -1;
     const auto& chosen=before[static_cast<size_t>(selected)];
     for(size_t row=0;row<after.size();++row)
-        if(after[row].kind==chosen.kind&&after[row].target==chosen.target)return row;
-    return 0;
+        if(after[row].kind==chosen.kind&&after[row].target==chosen.target)return static_cast<std::ptrdiff_t>(row);
+    return -1;
 }
 }

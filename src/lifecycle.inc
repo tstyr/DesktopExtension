@@ -671,6 +671,10 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
+        if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
+            const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
+            if(!HIWORD(item)&&LOWORD(item)<results.size())searchSelectionExplicit=true;
+        }
         if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
             weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
         if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
@@ -732,6 +736,7 @@ int App::run() {
                     if(!results.empty()){
                         const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
                         const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
+                        searchSelectionExplicit=true;
                         SendMessageW(toolList,LB_SETCURSEL,next,0);
                     }
                     continue;

@@ -232,6 +232,7 @@ private:
     std::vector<Notice> visibleNotices;
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
+    bool searchSelectionExplicit{};
     bool filePending{},fileUnavailable{},indexReady{},toolClosing{};
     ULONGLONG toolStart{},dockStart{};
     RECT toolFinal{};
