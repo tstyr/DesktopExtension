@@ -12,6 +12,7 @@ namespace dx {
 namespace {
 constexpr size_t maxItems=48;
 constexpr DWORD scanSpacing=150;
+constexpr DWORD visibleTrayRefresh=15000, visibleOverflowRefresh=2500;
 constexpr wchar_t trayIconId[]=L"NotifyItemIcon";
 
 BITMAPINFO bitmapInfo(int width,int height){
@@ -276,6 +277,11 @@ public:
         return result;
     }
 
+    DWORD refreshInterval() const {
+        if(IsWindowVisible(overflow_.hwnd))return visibleOverflowRefresh;
+        return IsWindowVisible(primary_.hwnd)?visibleTrayRefresh:0;
+    }
+
     bool invoke(const TrayItem& item,const TrayWorkerState& state,unsigned long long generation){
         if(!trayCondition_||!properties_||!item.invokable||item.id.empty())return false;
         reconnect();
@@ -418,7 +424,7 @@ void reportUnavailable(TrayWorkerState& state){
 
 void workerLoop(const std::shared_ptr<TrayWorkerState>& state){
     std::unique_ptr<TrayReader> reader;
-    ULONGLONG nextScan{};
+    ULONGLONG nextScan{},refreshAt{};
     while(true){
         bool active{},scan{};
         std::deque<TrayItem> actions;
@@ -432,13 +438,18 @@ void workerLoop(const std::shared_ptr<TrayWorkerState>& state){
             if(active){
                 actions.swap(state->actions);
                 const auto now=ticks();
-                if(state->scan&&now>=nextScan){scan=true;state->scan=false;}
-                else if(state->scan)timeout=static_cast<DWORD>(nextScan-now);
+                if((state->scan&&now>=nextScan)||(refreshAt&&now>=refreshAt)){
+                    scan=true;
+                    state->scan=false;
+                }else{
+                    if(state->scan)timeout=static_cast<DWORD>(nextScan-now);
+                    if(refreshAt)timeout=std::min(timeout,static_cast<DWORD>(refreshAt-now));
+                }
             }
         }
         if(!active){
             reader.reset();
-            nextScan=0;
+            nextScan=refreshAt=0;
         }else if(!reader){
             reader=std::make_unique<TrayReader>(state);
         }
@@ -454,7 +465,10 @@ void workerLoop(const std::shared_ptr<TrayWorkerState>& state){
         }
         if(scan){
             auto updated=std::make_shared<TraySnapshot>(reader->scan());
-            nextScan=ticks()+scanSpacing;
+            const auto now=ticks();
+            const auto interval=reader->refreshInterval();
+            nextScan=now+scanSpacing;
+            refreshAt=interval?now+interval:0;
             std::lock_guard lock(state->mutex);
             if(state->owner&&state->generation==generation&&
                 (!state->snapshot||!sameSnapshot(*state->snapshot,*updated))){
