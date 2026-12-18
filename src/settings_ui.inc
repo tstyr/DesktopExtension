@@ -92,6 +92,7 @@ void App::showTool(Tool type) {
 }
 void App::closeTool() {
     if(!tool||toolClosing)return;
+    endToolFade();
     BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
     if(toolType!=Tool::search||!animations||cfg.reduceMotion){DestroyWindow(tool);return;}
     toolClosing=true;toolStart=ticks();
@@ -110,12 +111,56 @@ void App::animateTool() {
         if(toolClosing)DestroyWindow(tool);
     }
 }
+namespace {
+constexpr int recolorFade=220;
+}
+// Keeps the current look of the settings window above it while it changes underneath. A duration of
+// 0 removes the image as soon as the new look is painted, so it appears in one frame, not in parts.
+void App::beginToolFade(int duration) {
+    if(!tool||toolType!=Tool::settings||!IsWindowVisible(tool)||toolStart||toolClosing||exiting)return;
+    BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(!animations||cfg.reduceMotion)duration=0;
+    if(toolFadePending){toolFadeLength=std::max(toolFadeLength,duration);return;}
+    if(!toolFade.capture(tool,p(23))||!toolFade.show(1)){
+        static bool reported;
+        if(!std::exchange(reported,true))log(L"Settings transition image unavailable; drawing directly");
+        endToolFade();
+        return;
+    }
+    KillTimer(bar,toolFadeTimer);toolFadeStart=0;toolFadeLength=duration;
+    // Posted messages come before WM_PAINT, so this runs once the change has been applied.
+    toolFadePending=PostMessageW(bar,toolFadeReady,0,0)!=FALSE;
+    if(!toolFadePending)endToolFade();
+}
+void App::startToolFade() {
+    toolFadePending=false;
+    if(!tool||!toolFade.active()){endToolFade();return;}
+    // Finish the new look under the image before it is removed.
+    RedrawWindow(tool,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+    GdiFlush();
+    if(toolFadeLength<=0){endToolFade();return;}
+    toolFadeStart=ticks();
+    if(!SetTimer(bar,toolFadeTimer,10,nullptr))endToolFade();
+}
+void App::animateToolFade() {
+    if(!tool||!toolFadeStart){endToolFade();return;}
+    const double progress=static_cast<double>(ticks()-toolFadeStart)/std::max(1,toolFadeLength);
+    if(progress>=1||!toolFade.show(1-ui::ease(progress)))endToolFade();
+}
+void App::endToolFade() {
+    KillTimer(bar,toolFadeTimer);
+    toolFadeStart=0;toolFadeLength=0;toolFadePending=false;
+    toolFade.reset();
+}
 void App::buildTool() {
     if(!tool)return;
     const auto focused=GetFocus();
     const int focusId=IsChild(tool,focused)?GetDlgCtrlID(focused):0;
-    const bool freeze=toolType==Tool::settings&&IsWindowVisible(tool);
-    if(freeze)SendMessageW(tool,WM_SETREDRAW,FALSE,0);
+    // WM_SETREDRAW would clear WS_VISIBLE, and DWM would then show no window for a frame. Nothing
+    // paints until the message loop runs, so the controls are replaced and then painted at once.
+    const bool settings=toolType==Tool::settings&&IsWindowVisible(tool);
+    if(settings)beginToolFade(0);
+    settingsBuilding=settings;
     for(auto* pane:{&settingsBody,&settingsNav}){
         if(pane->window)DestroyWindow(pane->window);
         pane->window=nullptr;pane->sections.clear();pane->rules.clear();pane->dragOffset=-1;
@@ -131,10 +176,9 @@ void App::buildTool() {
     toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
     if(toolType==Tool::settings) {
         buildSettings();
-        if(freeze){
-            SendMessageW(tool,WM_SETREDRAW,TRUE,0);
-            RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
-        }
+        settingsBuilding=false;
+        // RDW_FRAME and RDW_ERASE: the controls were moved without redrawing, list frames included.
+        if(settings)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
         if(focusId){
             auto replacement=GetDlgItem(tool,focusId);
             if(!replacement&&settingsNav.window)replacement=GetDlgItem(settingsNav.window,focusId);
@@ -353,6 +397,16 @@ void App::settingsCommand(int id,int event) {
     if(event!=BN_CLICKED)return;
     bool changed=false,rebuild=true;
     ConfigEffects effects;
+    // A theme or material choice only recolors the page: move the selection instead of rebuilding it.
+    const auto select=[&](std::initializer_list<std::pair<int,bool>> choices){
+        for(const auto& [choice,on]:choices){
+            const auto control=settingsBody.window?GetDlgItem(settingsBody.window,setting+choice):nullptr;
+            if(!control)return true;
+            if(on)SetPropW(control,L"DesktopExtension.SettingSelected",reinterpret_cast<HANDLE>(1));
+            else RemovePropW(control,L"DesktopExtension.SettingSelected");
+        }
+        return false;
+    };
     switch(id){
     case 1:showTool(Tool::search);return;
     case 2:showTool(Tool::apps);return;
@@ -398,8 +452,14 @@ void App::settingsCommand(int id,int event) {
         else if(effects.hideTaskbar)taskbar(true);
         break;
     }
-    case 6:case 7:cfg.glass=id==6;material();changed=true;break;
-    case 8:case 9:case 57:cfg.systemTheme=id==57;if(id!=57)cfg.light=id==8;material();changed=true;break;
+    case 6:case 7:
+        beginToolFade(recolorFade);cfg.glass=id==6;material();changed=true;
+        rebuild=select({{6,cfg.glass},{7,!cfg.glass}});
+        break;
+    case 8:case 9:case 57:
+        beginToolFade(recolorFade);cfg.systemTheme=id==57;if(id!=57)cfg.light=id==8;material();changed=true;
+        rebuild=select({{8,!cfg.systemTheme&&cfg.light},{9,!cfg.systemTheme&&!cfg.light},{57,cfg.systemTheme}});
+        break;
     case 10:cfg.reduceMotion=!cfg.reduceMotion;changed=true;break;
     case 11:cfg.reserveTop=!cfg.reserveTop;reserve();changed=true;break;
     case 12:case 13:case 14:{
@@ -462,7 +522,7 @@ void App::settingsCommand(int id,int event) {
     case 47:cfg.uiScale=cfg.uiScale>=120?90:cfg.uiScale+10;changed=true;break;
     case 48:cfg.corner=cfg.corner>=28?16:cfg.corner+3;changed=true;break;
     case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;changed=true;break;
-    case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
+    case 50:beginToolFade(recolorFade);cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
     case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
     case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
     case 64:cfg.showTrayApps=!cfg.showTrayApps;syncTrayApps();changed=true;break;
@@ -475,6 +535,7 @@ void App::settingsCommand(int id,int event) {
         changed=true;break;
     }
     case 58:
+        beginToolFade(recolorFade);
         cfg.wallAccent=!cfg.wallAccent;
         if(cfg.wallAccent)refreshWallpaperTint();
         material();changed=true;break;

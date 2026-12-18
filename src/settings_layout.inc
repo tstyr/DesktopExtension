@@ -219,14 +219,16 @@ void App::layoutSettings() {
     settingsLayout=true;
     RECT toolArea{};GetClientRect(tool,&toolArea);
     const int sidebar=p(settingsSidebar), header=p(settingsHeader);
-    auto move=[](HWND control,int x,int y,int w,int h) {
+    // While buildTool() replaces the page nothing may paint early: a list would draw its frame at once.
+    const UINT redraw=settingsBuilding?SWP_NOREDRAW:0;
+    auto move=[redraw](HWND control,int x,int y,int w,int h) {
         if(!control)return;
         const RECT next{x,y,x+std::max(1,w),y+std::max(1,h)};
         RECT previous{};GetWindowRect(control,&previous);
         MapWindowPoints(HWND_DESKTOP,GetParent(control),reinterpret_cast<POINT*>(&previous),2);
         // Copying old pixels while siblings move one by one picks up another control's image.
         if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),
-            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS|redraw);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
     // Keep the native EDIT one line tall and draw its padded frame in the parent.
@@ -292,8 +294,9 @@ void App::layoutSettings() {
     settingsLayout=false;
     // Invalidating only a WS_CLIPCHILDREN pane would leave its controls unpainted.
     // Paint now: queued mouse input would otherwise delay WM_PAINT while the thumb is dragged.
+    // While buildTool() replaces the page, it paints the whole window afterwards instead.
     for(const auto pane:{settingsBody.window,settingsNav.window})
-        RedrawWindow(pane,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE|RDW_UPDATENOW);
+        RedrawWindow(pane,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE|(settingsBuilding?0:RDW_UPDATENOW));
 }
 
 RECT App::settingsEditFrame(HWND edit) const {

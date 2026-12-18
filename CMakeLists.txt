@@ -6,6 +6,7 @@ add_executable(DesktopExtension WIN32
   src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
   src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/config_effects.cpp src/tray_apps.cpp src/tray_icon_render.cpp
+  src/crossfade.cpp
   src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
