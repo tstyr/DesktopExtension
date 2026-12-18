@@ -10,6 +10,7 @@
 #include "settings_layout.h"
 #include "capsule_trace.h"
 #include "glass.h"
+#include "crossfade.h"
 #include "icon_images.h"
 #include "system_data.h"
 #include "audio_spectrum.h"
@@ -58,9 +59,9 @@ unsigned routeNumber(const std::wstring& name) {
 }
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
-constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
+constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29, toolFadeReady=WM_APP+30;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
-constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
+constexpr UINT_PTR toolFadeTimer=12,dockPreviewTimer=14,spectrumTimer=15;
 constexpr int tooltipHeight=29;
 constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
@@ -204,6 +205,15 @@ private:
     int additionalClockCount() const;
     void updateCalendarClocks();
     ui::GlassSurface barSurface,dropdownSurface,dockSurface,toolSurface;
+    // The settings window's previous look, kept above it while it redraws and then faded out or removed.
+    ui::Crossfade toolFade;
+    unsigned long long toolFadeStart{};
+    int toolFadeLength{};
+    bool toolFadePending{};
+    void beginToolFade(int duration);
+    void startToolFade();
+    void animateToolFade();
+    void endToolFade();
     COLORREF wallpaperTint{CLR_INVALID},albumTint{CLR_INVALID};
     std::wstring wallpaperSample;
     void refreshWallpaperTint();
@@ -283,7 +293,7 @@ private:
     std::vector<HWND> settingsLinks;
     SIZE settingsSize{};
     int settingsBuiltPage{-1};
-    bool settingsLayout{}, systemLight{true};
+    bool settingsLayout{}, settingsBuilding{}, systemLight{true};
     void layoutSettings();
     void scrollSettings(SettingsPane& pane,int scroll);
     void ensureSettingVisible(HWND child);

@@ -64,6 +64,7 @@ void App::timer(UINT_PTR id) {
         }
         break;
     case toolTimer:animateTool();break;
+    case toolFadeTimer:animateToolFade();break;
     case dockTimer:animateDock();break;
     case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
     case spectrumTimer:refreshSpectrum();break;
@@ -292,6 +293,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(hwnd==tool&&toolType==Tool::settings&&w!=SIZE_MINIMIZED){
             const int unit=std::max(1,p(96));
             settingsSize={MulDiv(LOWORD(l),96,unit),MulDiv(HIWORD(l),96,unit)};
+            endToolFade(); // The image no longer matches the window's size.
             crop(tool,LOWORD(l),HIWORD(l),p(23));
             layoutSettings();
             return 0;
@@ -388,6 +390,9 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         break;
     case WM_ACTIVATEAPP:
         if(hwnd==tool&&toolType==Tool::apps&&!w)PostMessageW(hwnd,dismissApps,0,0);
+        break;
+    case toolFadeReady:
+        if(hwnd==bar){startToolFade();return 0;}
         break;
     case dismissApps:
         if(hwnd==tool&&toolType==Tool::apps&&GetForegroundWindow()!=tool)closeTool();
@@ -632,6 +637,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         return 0; // Alt+F4 must not destroy the Dock or an auxiliary window; teardown uses DestroyWindow.
     case WM_DESTROY:
         if(hwnd==tool){
+            endToolFade();
             toolSurface.hide();toolSurface.reset();
             tool=nullptr;toolChildren.clear();find=nullptr;toolList=nullptr;
             settingsBody={};settingsNav={};settingsRows.clear();settingsLinks.clear();settingsBuiltPage=-1;
