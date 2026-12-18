@@ -112,6 +112,8 @@ void App::buildSettings() {
         toggle(L"画面上端の作業領域を確保",11,cfg.reserveTop);
         group(L"時計");
         toggle(L"Windows の追加時計を表示",63,cfg.showAdditionalClocks);
+        group(L"通知領域");
+        toggle(L"常駐アプリを表示",64,cfg.showTrayApps);
         group(L"モジュール順");
         toolList=child(body,L"LISTBOX",L"モジュール順",setting+92,0,0,1,1,
             WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);

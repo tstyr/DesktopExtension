@@ -9,6 +9,7 @@
 #include "design.h"
 #include "settings_layout.h"
 #include "capsule_trace.h"
+#include "tray_apps.h"
 #include "glass.h"
 #include "icon_images.h"
 #include "system_data.h"
@@ -58,16 +59,18 @@ unsigned routeNumber(const std::wstring& name) {
 }
 constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
 constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
-constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29;
+constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29, trayAppsReady=WM_APP+30;
 constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
-constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15;
+constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15,trayHoverTimer=16;
 constexpr int tooltipHeight=29;
 constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
 constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
-enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh };
+enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh, tray };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
+constexpr int trayModule=10, trayButtonBase=1400, trayIconSlots=3;
+constexpr int trayRowFirst=60, trayRows=6, trayNative=66, trayPrev=67, trayNext=68;
 constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
 constexpr int weatherPanelInset=18,weatherPanelHeight=463,weatherFooterOffset=36;
 constexpr int weatherEarlier=28,weatherLater=29;
@@ -198,7 +201,7 @@ private:
     HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
-    Tooltip dockTip;
+    Tooltip dockTip,trayTip;
     std::array<AdditionalClock,2> additionalClocks;
     bool refreshAdditionalClocks();
     int additionalClockCount() const;
@@ -277,6 +280,29 @@ private:
     bool refreshRadioPanel{};
     Tool toolType{Tool::settings};
     std::array<BarItem,9> barItems;
+    std::array<BarItem,trayIconSlots+1> trayButtons;
+    std::array<int,trayIconSlots> traySlots{-1,-1,-1};
+    TrayApps trayApps;
+    std::shared_ptr<const TraySnapshot> traySnapshot;
+    HWND trayHoverTarget{};
+    bool trayStarted{};
+    int trayPage{},trayPageRows{};
+    HWND moduleButton(int module) const;
+    void syncTrayApps();
+    void updateTrayApps();
+    int measureTrayButtons(int total,int maximum);
+    void createTrayButtons();
+    void hoverTray(HWND control);
+    void showTrayTip();
+    const TrayItem* trayItem(int index) const;
+    void trayBarCommand(int slot);
+    void trayPanelCommand(int id,int event);
+    void showSystemTray();
+    void activateTrayItem(const TrayItem& item);
+    void layoutTrayPanel(int w,int h);
+    void drawTrayPanel(HDC dc,RECT area);
+    bool drawTrayButton(const DRAWITEMSTRUCT& item,HWND parent,COLORREF background,bool focused,bool pressed,bool hover);
+    bool trayContextMenu(HWND parent,HWND child,LPARAM position);
     std::vector<HWND> panelChildren,toolChildren,dockChildren;
     SettingsPane settingsBody, settingsNav;
     std::vector<SettingsRow> settingsRows;
@@ -397,7 +423,7 @@ private:
     BYTE dropdownAlpha() const {return static_cast<BYTE>(std::lround(dropdownPose.opacity*255));}
     bool animationsEnabled() const;
     bool overDropdown(POINT position) const;
-    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar||panel==Panel::weather?0:p(26);}
+    int dropdownInset() const {return panel==Panel::fresh||panel==Panel::calendar||panel==Panel::weather||panel==Panel::tray?0:p(26);}
     RECT dropdownContent(RECT area) const {OffsetRect(&area,0,-dropdownInset());return area;}
     void panelWidgets();
     void mainCommand(int id);
@@ -571,7 +597,7 @@ void App::material() {
     baseBrush=CreateSolidBrush(palette().base);cardBrush=CreateSolidBrush(palette().card);
     if(clearBrush)DeleteObject(clearBrush);
     clearBrush=CreateSolidBrush(paintKey);
-    syncTip(dockTip);
+    syncTip(dockTip);syncTip(trayTip);
     if(preview)InvalidateRect(preview,nullptr,FALSE);
     if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
 }
@@ -596,6 +622,8 @@ void App::display() {
         CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Cascadia Mono");
     measuredMediaWidth=0;
     for (auto& item:barItems) if(item.button) SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+    for(const auto& item:trayButtons)if(item.button)SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+    hoverTray(nullptr);
     for (HWND ctrl:dockChildren) SendMessageW(ctrl,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
     if (tool) buildTool();
     if (panel!=Panel::closed) panelWidgets();
@@ -629,7 +657,9 @@ void App::unreserve() {
 }
 void App::taskbar(bool hide,bool explicitlyRequested) {
     if (!hide) {
-        restoreTaskbar(explicitlyRequested); shellHidden=false; temporaryTray=true; layoutDock(); return;
+        restoreTaskbar(explicitlyRequested); shellHidden=false; temporaryTray=true; layoutDock();
+        if(trayStarted)trayApps.refresh();
+        return;
     }
     if (safe||noTaskbar||shellHidden) return;
     if (!guard) guard=recovery.start();
@@ -644,6 +674,7 @@ void App::reconnect() {
     if (current.empty()||current==explorer) return;
     explorer=current;
     log(L"Explorer handles changed");
+    if(trayStarted)trayApps.refresh();
     restoreTaskbar(); shellHidden=false;
     registered=false; reservedRect={}; reserve();
     if (cfg.hideTaskbar&&!temporaryTray) taskbar(true);
@@ -661,6 +692,7 @@ void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,std::wstr
 void App::measureBar() {
     constexpr int iconButtonWidth=44;
     const auto previous=barItems;
+    const auto previousTray=trayButtons;
     const auto& media=snapshot.media;
     clock=clockText();
     auto clockCaption=clock;
@@ -678,6 +710,8 @@ void App::measureBar() {
     const int clockWidth=additionalClockCount()>1?114:86;
     const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,clockWidth,48,iconButtonWidth,iconButtonWidth,108};
     const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
+    const bool reserveTray=trayStarted&&maximum>=p(clockWidth+iconButtonWidth+cfg.spacing*2+38);
+    const int regularMaximum=maximum-(reserveTray?p(38):0);
     int total=p(cfg.spacing*2);
     for (size_t i=0;i<barItems.size();++i) {
         auto& item=barItems[i]; item.size=0;
@@ -685,20 +719,21 @@ void App::measureBar() {
     }
     auto add=[&](int id) {
         auto& item=barItems[id-1];
-        if (item.size||total+p(spans[id-1])>maximum) return;
+        if (item.size||total+p(spans[id-1])>regularMaximum) return;
         item.pos=total-p(cfg.spacing); item.size=p(spans[id-1]); total+=item.size;
     };
     const int expected=std::accumulate(cfg.modules.begin(),cfg.modules.end(),p(20),[&](int n,int id){return n+p(spans[id-1]);});
-    if (expected>maximum) {add(5);add(7);}
+    if (expected>regularMaximum) {add(5);add(7);}
     for (int id:cfg.modules) {
         if ((id==3&&!cfg.showMedia)||(id==4&&!cfg.showMetrics)||(id==6&&!cfg.showNotifications)||(id==9&&!cfg.weatherBar)) continue;
         add(id);
     }
     add(5);add(7);
+    total=measureTrayButtons(total,maximum);
     if(motion.targetWidth()==total&&(!motion.active()||animationsEnabled())){
-        const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),[](auto& a,auto& b){
-            return a.pos==b.pos&&a.size==b.size;
-        });
+        const auto samePlacement=[](const auto& a,const auto& b){return a.pos==b.pos&&a.size==b.size;};
+        const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),samePlacement)||
+            !std::equal(previousTray.begin(),previousTray.end(),trayButtons.begin(),samePlacement);
         if(moved)layoutBar();
         return;
     }
@@ -731,17 +766,20 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
         syncSurface(bar);
         if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
     }
-    for (auto& item:barItems) if (item.button) {
+    const auto place=[&](const BarItem& item){
+        if(!item.button)return;
         const int left=item.pos+(w-motion.targetWidth())/2;
         const bool visible=item.size&&left>=p(3)&&left+item.size<=w-p(3);
         const bool wasVisible=(GetWindowLongPtrW(item.button,GWL_STYLE)&WS_VISIBLE)!=0;
-        if(!visible){if(wasVisible)ShowWindow(item.button,SW_HIDE);continue;}
+        if(!visible){if(wasVisible)ShowWindow(item.button,SW_HIDE);return;}
         RECT previous{};GetWindowRect(item.button,&previous);
         MapWindowPoints(HWND_DESKTOP,bar,reinterpret_cast<POINT*>(&previous),2);
         const RECT next{left,0,left+item.size,h};
         if(!wasVisible||!EqualRect(&previous,&next))SetWindowPos(item.button,nullptr,left,0,item.size,h,
             SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
-    }
+    };
+    for(const auto& item:barItems)place(item);
+    for(const auto& item:trayButtons)place(item);
     alignDropdown();
     updateSpectrumActivity();
     if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
@@ -862,7 +900,7 @@ void App::policy() {
     if (full!=suppress) {
         full=suppress;
         ShowWindow(bar,full?SW_HIDE:SW_SHOWNOACTIVATE);
-        if(full){barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
+        if(full){hoverTray(nullptr);barSurface.hide();dockSurface.hide();setPanel(Panel::closed);}
         else syncSurface(bar);
         if (full) closePreview();
         updateSpectrumActivity();
@@ -925,6 +963,7 @@ void App::drawArtwork(HDC dc,RECT r) {
 #include "dropdown.inc"
 #include "calendar_ui.inc"
 #include "panels_ui.inc"
+#include "tray_ui.inc"
 #include "dock_ui.inc"
 #include "settings_ui.inc"
 #include "lifecycle.inc"

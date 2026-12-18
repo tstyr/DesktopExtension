@@ -21,6 +21,13 @@ void App::panelWidgets() {
     };
     const auto row=[&](const std::wstring& value){SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));};
     switch(panel){
+    case Panel::tray:
+        for(int i=0;i<trayRows;++i)
+            if(auto row=add(L"",trayRowFirst+i,0,0,1))SetPropW(row,ui::immediateSurfaceClick,reinterpret_cast<HANDLE>(1));
+        add(L"Windows の通知領域を表示",trayNative,0,0,1);
+        add(L"前のページ",trayPrev,0,0,1);
+        add(L"次のページ",trayNext,0,0,1);
+        break;
     case Panel::media:{
         add(L"前の曲",1,126,135,38,38);
         add(L"再生",2,179,130,48,48);
@@ -162,6 +169,7 @@ void App::updateMediaProgress(bool timelineChanged) {
     }
 }
 void App::panelCommand(int id,int event) {
+    if(panel==Panel::tray){trayPanelCommand(id,event);return;}
     if(panel==Panel::weather&&(id==weatherEarlier||id==weatherLater)){
         scrollWeatherHours(id==weatherEarlier?-1:1);
         return;
@@ -248,6 +256,7 @@ void App::drawDropdown(HDC dc,RECT area) {
     if(panel==Panel::closed)return;
     if(panel==Panel::calendar){drawCalendar(dc,area);return;}
     if(panel==Panel::weather){drawWeather(dc,area);return;}
+    if(panel==Panel::tray){drawTrayPanel(dc,area);return;}
 
     if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);

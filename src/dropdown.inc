@@ -8,7 +8,7 @@ RECT App::placeDropdown(int w,int h) const {
     RECT barBounds{},anchor{};
     if(!GetWindowRect(bar,&barBounds))return {};
     if(panelModule){
-        const auto& item=barItems[panelModule-1];
+        const auto& item=panelModule==trayModule?trayButtons.back():barItems[panelModule-1];
         if(IsWindowVisible(item.button))GetWindowRect(item.button,&anchor);
         else if(item.size){
             const auto start=barBounds.left+item.pos+(width(barBounds)-motion.targetWidth())/2;
@@ -52,6 +52,9 @@ void App::layoutDropdown() {
     case Panel::wallpaper:size={480,312};break;
     case Panel::weather:size={508,forecast.current.empty()?138:weatherPanelHeight};break;
     case Panel::fresh:size={328,94};break;
+    case Panel::tray:
+        size={330,100+34*std::clamp(traySnapshot?static_cast<int>(traySnapshot->items.size()):0,1,trayRows)};
+        break;
     default:return;
     }
     RECT barBounds{};
@@ -75,6 +78,7 @@ void App::layoutDropdown() {
         layoutWeatherHours({0,0,w,h});
         describeWeather();
     }
+    if(panel==Panel::tray)layoutTrayPanel(w,h);
     const int radius=p(cfg.corner);
     if(width(old)!=w||height(old)!=h||dropdownRadius!=radius){
         ui::clipSurface(dropdown,w,h,radius);
@@ -207,6 +211,11 @@ void App::changePanel(bool changingTab) {
         SetWindowTextW(dropdown,L"DesktopExtension 天気");
         if(weather){weather->update(cfg.city);forecast=weather->values();}
     }else if(weatherAccessibility)describeWeather();
+    if(panel==Panel::tray){
+        trayPage=0;
+        SetWindowTextW(dropdown,L"DesktopExtension 常駐アプリ");
+        trayApps.refresh();
+    }
     if(panel==Panel::notice&&services){services->markRead();snapshot.unread=0;InvalidateRect(barItems[5].button,nullptr,FALSE);}
     if(panel==Panel::media)SetTimer(bar,mediaTimer,230,nullptr);
     else KillTimer(bar,mediaTimer);
@@ -225,14 +234,15 @@ void App::setPanel(Panel next,int module,ControlPage detailPage) {
         panelWidgets();layoutDropdown();
     }
     if(next==Panel::closed)module=0;
+    else if(next==Panel::tray)module=trayModule;
     else if(!module){
         const auto tab=std::find(modulePanels.begin()+2,modulePanels.end(),next);
         if(tab!=modulePanels.end())module=static_cast<int>(tab-modulePanels.begin())+1;
     }
     const int previous=std::exchange(selectedModule,module);
     if(previous!=module){
-        if(previous)InvalidateRect(barItems[previous-1].button,nullptr,FALSE);
-        if(module)InvalidateRect(barItems[module-1].button,nullptr,FALSE);
+        if(auto button=moduleButton(previous))InvalidateRect(button,nullptr,FALSE);
+        if(auto button=moduleButton(module))InvalidateRect(button,nullptr,FALSE);
     }
     if(next==requestedPanel&&!full)return;
     requestedPanel=next;
