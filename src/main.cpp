@@ -84,14 +84,18 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
 enum class ControlPage {overview,output,mixer,network,radio};
+struct AsyncFileSearch {
+    FileQueryResult result;
+    std::wstring pendingQuery;
+    unsigned long long completed{};
+    bool running{};
+};
 struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};
     RadioStatus radio;
-    FileQueryResult files;
-    unsigned long long generation{},fileComplete{};
-    std::wstring pendingQuery;
-    bool fileRunning{};
+    AsyncFileSearch exactFiles,substringFiles;
+    unsigned long long generation{};
 };
 void fill(HDC dc, RECT rect, COLORREF color) {
     auto brush=CreateSolidBrush(color);

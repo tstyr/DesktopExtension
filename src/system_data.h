@@ -1,5 +1,6 @@
 #pragma once
 #include "common.h"
+#include "search_logic.h"
 #include <audioclient.h>
 #include <memory>
 #include <pdh.h>
@@ -36,5 +37,5 @@ private:
 };
 struct FileMatch { std::wstring name,path; };
 struct FileQueryResult { std::vector<FileMatch> items; HRESULT status{}; };
-FileQueryResult searchFiles(std::wstring text);
+FileQueryResult searchFiles(std::wstring_view text,FileSearchMode mode=FileSearchMode::substring);
 }

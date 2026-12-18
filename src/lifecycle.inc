@@ -638,7 +638,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             gridButtons.clear();gridMatches.clear();gridFolders.clear();results.clear();
             galleryButtons.clear();
             KillTimer(bar,toolTimer);KillTimer(bar,searchTimer);toolStart=0;toolClosing=false;
-            if(async){std::lock_guard lock(async->mutex);++async->generation;async->pendingQuery.clear();}
+            if(async){
+                std::lock_guard lock(async->mutex);
+                ++async->generation;
+                async->exactFiles.pendingQuery.clear();
+                async->substringFiles.pendingQuery.clear();
+            }
         }
         return 0;
     }
@@ -673,7 +678,11 @@ int App::run() {
         if(msg.message==WM_QUIT)break;
         if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
             const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
-            if(!HIWORD(item)&&LOWORD(item)<results.size())searchSelectionExplicit=true;
+            RECT bounds{};
+            if(!HIWORD(item)&&LOWORD(item)<results.size()&&
+                SendMessageW(toolList,LB_GETITEMRECT,LOWORD(item),reinterpret_cast<LPARAM>(&bounds))!=LB_ERR&&
+                PtInRect(&bounds,POINT{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)}))
+                searchSelectionExplicit=true;
         }
         if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
             weatherWheel(msg.message,msg.wParam,msg.lParam))continue;

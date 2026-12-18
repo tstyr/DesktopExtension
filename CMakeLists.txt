@@ -80,7 +80,7 @@ if(BUILD_TESTING)
   target_compile_definitions(DataScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(DataScenario PRIVATE /W4 /utf-8 /EHsc)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-  target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
+  target_link_libraries(DataScenario PRIVATE user32 shell32 shlwapi ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
   add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp
     src/recovery.cpp src/recovery_journal.cpp src/config_effects.cpp)

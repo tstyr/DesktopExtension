@@ -1,5 +1,4 @@
 #include "system_data.h"
-#include "search_logic.h"
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #include <physicalmonitorenumerationapi.h>
@@ -11,6 +10,7 @@
 #include <oledb.h>
 #include <msdasc.h>
 #include <msdaguid.h>
+#include <shlwapi.h>
 #include <map>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Networking.Connectivity.h>
@@ -171,9 +171,9 @@ void SystemTelemetry::update(bool visible) {
     }
     time_=now;read_=inbound;written_=outbound;
 }
-FileQueryResult searchFiles(std::wstring text) {
+FileQueryResult searchFiles(std::wstring_view text,FileSearchMode mode) {
     // Pass only an escaped literal to the local Windows Search provider.
-    const auto sql=fileSearchSql(text);
+    const auto sql=fileSearchSql(text,mode);
     FileQueryResult result;
     ComPtr<IDataInitialize> initializer;ComPtr<IDBInitialize> db;ComPtr<IDBCreateSession> sessions;
     ComPtr<IDBCreateCommand> commands;ComPtr<ICommandText> command;ComPtr<IRowset> rows;
@@ -207,8 +207,12 @@ FileQueryResult searchFiles(std::wstring text) {
         for(DBCOUNTITEM i=0;i<count;++i){
             Cell values[2]{};
             if(SUCCEEDED(rows->GetData(handles[i],read,values))&&values[0].status==DBSTATUS_S_OK&&values[1].status==DBSTATUS_S_OK){
-                std::wstring path=values[1].text;
-                if(fs::path(path).is_absolute())result.items.push_back({values[0].text,std::move(path)});
+                // The display path can contain translated folder names. Use the item's file URL.
+                if(!UrlIsW(values[1].text,URLIS_FILEURL))continue;
+                std::array<wchar_t,2048> path{};
+                DWORD length=static_cast<DWORD>(path.size());
+                if(SUCCEEDED(PathCreateFromUrlW(values[1].text,path.data(),&length,0))&&
+                    fs::path(path.data()).is_absolute())result.items.push_back({values[0].text,path.data()});
             }
         }
         if(count)rows->ReleaseRows(count,handles,nullptr,nullptr,nullptr);

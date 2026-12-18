@@ -5,18 +5,20 @@
 #include <vector>
 
 namespace dx {
-// SYSTEMINDEX statement for files whose name contains text literally.
-inline std::wstring fileSearchSql(std::wstring_view text) {
+enum class FileSearchMode { substring, exact };
+
+inline std::wstring fileSearchSql(std::wstring_view text,FileSearchMode mode=FileSearchMode::substring) {
     // In LIKE, %, _ and [ are literal only inside brackets. A ] with no open set is already literal.
     std::wstring literal;
     for(auto c:text){
         if(c==L'\'')literal+=L"''";
-        else if(c==L'%'||c==L'_'||c==L'['){literal+=L'[';literal+=c;literal+=L']';}
+        else if(mode==FileSearchMode::substring&&(c==L'%'||c==L'_'||c==L'[')){literal+=L'[';literal+=c;literal+=L']';}
         else literal+=c;
     }
-    return L"SELECT TOP 18 System.ItemNameDisplay, System.ItemPathDisplay FROM SYSTEMINDEX "
-        L"WHERE System.FileName LIKE '%"+literal+L"%' AND System.ItemPathDisplay IS NOT NULL "
-        L"AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC";
+    const auto condition=mode==FileSearchMode::exact?L"= '"+literal+L"'":L"LIKE '%"+literal+L"%'";
+    return L"SELECT TOP 18 System.ItemNameDisplay, System.ItemUrl FROM SYSTEMINDEX "
+        L"WHERE System.FileName "+condition+
+        L" AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC";
 }
 // Automatic selection follows the first result. An explicit choice follows its identity, even on row 0.
 // If that item disappears, leave the list unselected until the user chooses a replacement.

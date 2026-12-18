@@ -20,9 +20,11 @@ struct Row { int kind; std::wstring target; };
 }
 
 int main() {
-    require(fileSearchSql(L"a")==L"SELECT TOP 18 System.ItemNameDisplay, System.ItemPathDisplay FROM SYSTEMINDEX "
-        L"WHERE System.FileName LIKE '%a%' AND System.ItemPathDisplay IS NOT NULL "
-        L"AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC","plain statement");
+    require(fileSearchSql(L"a")==L"SELECT TOP 18 System.ItemNameDisplay, System.ItemUrl FROM SYSTEMINDEX "
+        L"WHERE System.FileName LIKE '%a%' AND System.ItemType <> 'Directory' ORDER BY System.DateModified DESC","plain statement");
+    require(fileSearchSql(L"会議_[50%]'件.txt",FileSearchMode::exact).find(
+        L"System.FileName = '会議_[50%]''件.txt' AND ")!=std::wstring::npos,
+        "exact matching escapes only the SQL quote and keeps punctuation literal");
     likeIs(L"O'Brien",L"O''Brien","apostrophe stays inside the literal");
     likeIs(L"my_report",L"my[_]report","underscore is literal");
     likeIs(L"50%",L"50[%]","percent is literal");

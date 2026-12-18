@@ -185,43 +185,60 @@ void App::buildTool() {
 }
 void App::requestFiles(const std::wstring& input) {
     if(!async)return;
-    bool start=false;
+    const auto queue=[&](AsyncFileSearch& lane){
+        lane.pendingQuery=toolType==Tool::search&&input.size()>=2?input:std::wstring{};
+        lane.result={};
+        if(lane.pendingQuery.empty()||lane.running)return false;
+        lane.running=true;
+        return true;
+    };
+    bool startExact{},startSubstring{};
     {
         std::lock_guard lock(async->mutex);
         ++async->generation;
-        async->pendingQuery=toolType==Tool::search&&input.size()>=2?input:std::wstring{};
-        async->files={};
-        filePending=!async->pendingQuery.empty();fileUnavailable=false;
-        if(filePending&&!async->fileRunning){async->fileRunning=true;start=true;}
+        startExact=queue(async->exactFiles);
+        startSubstring=queue(async->substringFiles);
+        filePending=!async->exactFiles.pendingQuery.empty();
+        fileUnavailable=false;
     }
-    if(!start)return;
-    std::thread([state=async] {
-        try{
-            winrt::init_apartment();
-            for(;;){
-                std::wstring query;unsigned long long generation{};
-                {
-                    std::lock_guard lock(state->mutex);
-                    if(!state->owner||state->pendingQuery.empty()){state->fileRunning=false;break;}
-                    query=std::exchange(state->pendingQuery,{});generation=state->generation;
-                }
-                auto result=searchFiles(std::move(query));
-                {
+    // Exact names use a separate worker so a scan for an older partial query cannot delay them.
+    const auto start=[state=async](AsyncFileSearch AsyncSurface::*member,FileSearchMode mode){
+        std::thread([state,member,mode]{
+            auto& lane=state.get()->*member;
+            try{
+                winrt::init_apartment();
+                for(;;){
+                    std::wstring query;
+                    unsigned long long generation{};
+                    {
+                        std::lock_guard lock(state->mutex);
+                        if(!state->owner||lane.pendingQuery.empty()){lane.running=false;break;}
+                        query=std::exchange(lane.pendingQuery,{});
+                        generation=state->generation;
+                    }
+                    FileQueryResult result;
+                    try{result=searchFiles(query,mode);}
+                    catch(...){result.status=E_FAIL;}
                     std::lock_guard lock(state->mutex);
                     if(state->owner&&state->generation==generation){
-                        state->files=std::move(result);
-                        state->fileComplete=generation;
+                        lane.result=std::move(result);
+                        lane.completed=generation;
                         PostMessageW(state->owner,filesReady,0,0);
                     }
                 }
+                winrt::uninit_apartment();
+            }catch(...){
+                std::lock_guard lock(state->mutex);
+                lane.running=false;
+                lane.pendingQuery.clear();
+                lane.result.status=E_FAIL;
+                lane.completed=state->generation;
+                if(state->owner)PostMessageW(state->owner,filesReady,0,0);
             }
-            winrt::uninit_apartment();
-        }catch(...){
-            std::lock_guard lock(state->mutex);state->fileRunning=false;state->files.status=E_FAIL;
-            state->fileComplete=state->generation;
-            if(state->owner)PostMessageW(state->owner,filesReady,0,0);
-        }
-    }).detach();
+        }).detach();
+    };
+    if(startExact)start(&AsyncSurface::exactFiles,FileSearchMode::exact);
+    if(startSubstring)start(&AsyncSurface::substringFiles,FileSearchMode::substring);
 }
 #include "app_grid.inc"
 void App::fillResults() {
@@ -256,9 +273,22 @@ void App::fillResults() {
         for(auto& item:settings)if(contains(item.name))results.push_back(item);
         if(async&&query.size()>=2){
             std::lock_guard lock(async->mutex);
-            filePending=async->fileComplete!=async->generation;
-            fileUnavailable=!filePending&&FAILED(async->files.status);
-            if(!filePending)for(auto& match:async->files.items)results.push_back({match.name,match.path,AppKind::file});
+            const auto& exact=async->exactFiles;
+            const auto& substring=async->substringFiles;
+            filePending=exact.completed!=async->generation||substring.completed!=async->generation;
+            fileUnavailable=!filePending&&exact.result.items.empty()&&FAILED(substring.result.status);
+            const size_t fileEnd=results.size()+18;
+            const auto appendFiles=[&](const FileQueryResult& found){
+                for(const auto& match:found.items){
+                    if(results.size()>=fileEnd)break;
+                    const auto duplicate=std::ranges::any_of(results,[&](const AppItem& item){
+                        return item.kind==AppKind::file&&item.target==match.path;
+                    });
+                    if(!duplicate)results.push_back({match.name,match.path,AppKind::file});
+                }
+            };
+            appendFiles(exact.result);
+            appendFiles(substring.result);
         }
     }
     SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
