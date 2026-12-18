@@ -638,7 +638,12 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
             gridButtons.clear();gridMatches.clear();gridFolders.clear();results.clear();
             galleryButtons.clear();
             KillTimer(bar,toolTimer);KillTimer(bar,searchTimer);toolStart=0;toolClosing=false;
-            if(async){std::lock_guard lock(async->mutex);++async->generation;async->pendingQuery.clear();}
+            if(async){
+                std::lock_guard lock(async->mutex);
+                ++async->generation;
+                async->exactFiles.pendingQuery.clear();
+                async->substringFiles.pendingQuery.clear();
+            }
         }
         return 0;
     }
@@ -671,6 +676,14 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
+        if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
+            const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
+            RECT bounds{};
+            if(!HIWORD(item)&&LOWORD(item)<results.size()&&
+                SendMessageW(toolList,LB_GETITEMRECT,LOWORD(item),reinterpret_cast<LPARAM>(&bounds))!=LB_ERR&&
+                PtInRect(&bounds,POINT{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)}))
+                searchSelectionExplicit=true;
+        }
         if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
             weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
         if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
@@ -728,9 +741,11 @@ int App::run() {
                 const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
                 if(ime)ImmReleaseContext(find,ime);
                 if(!composition){
+                    flushSearch();
                     if(!results.empty()){
                         const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
                         const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
+                        searchSelectionExplicit=true;
                         SendMessageW(toolList,LB_SETCURSEL,next,0);
                     }
                     continue;
@@ -740,7 +755,7 @@ int App::run() {
                 HIMC context=ImmGetContext(find);
                 const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
                 if(context)ImmReleaseContext(find,context);
-                if(!composing){openResult();continue;}
+                if(!composing){flushSearch();openResult();continue;}
             }
         }
         if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){

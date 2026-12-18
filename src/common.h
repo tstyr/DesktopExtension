@@ -22,6 +22,9 @@ inline constexpr UINT WM_VIDEO = WM_APP + 4;
 inline constexpr wchar_t barClass[] = L"DesktopExtension.Bar";
 inline constexpr wchar_t panelClass[] = L"DesktopExtension.Panel";
 inline int dip(int value, UINT dpi) { return MulDiv(value, dpi, 96); }
+inline UINT scaledDpi(UINT dpi, int percent) { return static_cast<UINT>(MulDiv(dpi, percent, 100)); }
+// Client pixels in the layout units that App::p() scales back to pixels, interface scale included.
+inline int layoutUnits(int pixels, UINT dpi, int percent) { return MulDiv(pixels, 96, static_cast<int>(scaledDpi(dpi, percent))); }
 inline ULONGLONG ticks() { return GetTickCount64(); }
 inline int width(RECT r) { return r.right - r.left; }
 inline int height(RECT r) { return r.bottom - r.top; }

@@ -14,6 +14,7 @@
 #include "system_data.h"
 #include "audio_spectrum.h"
 #include "thumbnails.h"
+#include "search_logic.h"
 #include "lifetime.h"
 #include "control_input.h"
 #include <windowsx.h>
@@ -83,14 +84,18 @@ constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspaces,Glyph
 constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
 enum class ControlPage {overview,output,mixer,network,radio};
+struct AsyncFileSearch {
+    FileQueryResult result;
+    std::wstring pendingQuery;
+    unsigned long long completed{};
+    bool running{};
+};
 struct AsyncSurface {
     std::mutex mutex;
     HWND owner{};
     RadioStatus radio;
-    FileQueryResult files;
-    unsigned long long generation{},fileComplete{};
-    std::wstring pendingQuery;
-    bool fileRunning{};
+    AsyncFileSearch exactFiles,substringFiles;
+    unsigned long long generation{};
 };
 void fill(HDC dc, RECT rect, COLORREF color) {
     auto brush=CreateSolidBrush(color);
@@ -231,6 +236,7 @@ private:
     std::vector<Notice> visibleNotices;
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
+    bool searchSelectionExplicit{};
     bool filePending{},fileUnavailable{},indexReady{},toolClosing{};
     ULONGLONG toolStart{},dockStart{};
     RECT toolFinal{};
@@ -346,7 +352,7 @@ private:
     bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
     bool initialized{},closeRequested{},paintReady{};
-    int p(int amount) const { return dip(amount,static_cast<UINT>(MulDiv(dpi,cfg.uiScale,100))); }
+    int p(int amount) const { return dip(amount,scaledDpi(dpi,cfg.uiScale)); }
     bool lightTheme() const { return cfg.systemTheme?systemLight:cfg.light; }
     Palette palette() const {
         const bool light=lightTheme();
@@ -438,6 +444,7 @@ private:
     void settingsCommand(int id,int event);
     void drawTool(HDC dc,RECT rect);
     void fillResults();
+    void flushSearch();
     void openResult();
     void indexApps();
     void refreshWindows();
