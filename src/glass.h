@@ -50,5 +50,5 @@ private:
     BYTE opacity_{255};
     Material material_{};
 };
-void clipSurface(HWND window, int width, int height, int radius);
+void clipSurface(HWND window, int width, int height, int radius, bool redraw = true);
 }

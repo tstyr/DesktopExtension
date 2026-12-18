@@ -500,7 +500,8 @@ HWND App::child(HWND parent,const wchar_t* cls,const wchar_t* value,int id,int x
     return control;
 }
 HWND App::button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h) {
-    auto handle=child(parent,L"BUTTON",text,id,x,y,w,h,BS_OWNERDRAW|WS_TABSTOP|BS_NOTIFY,true);
+    const DWORD style=BS_OWNERDRAW|WS_TABSTOP|BS_NOTIFY|(parent==bar?WS_CLIPSIBLINGS:0);
+    auto handle=child(parent,L"BUTTON",text,id,x,y,w,h,style,true);
     if(handle) {
         SetWindowSubclass(handle,buttonSkin,1,reinterpret_cast<DWORD_PTR>(this));
     }
@@ -759,30 +760,62 @@ void App::layoutBar(ui::CapsuleFrameSample* sample) {
     const int x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,y=screen.rcMonitor.top+p(ui::topInset);
     const RECT bounds{x,y,x+w,y+h};
     RECT old{};GetWindowRect(bar,&old);
+    const bool resized=width(old)!=w||height(old)!=h;
+    const auto paintBefore=sample?sample->paintMs:0.;
     if(!EqualRect(&old,&bounds)){
-        SetWindowPos(bar,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER);
-        if(width(old)!=w||height(old)!=h)crop(bar,w,h,currentBarRadius());
+        SetWindowPos(bar,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER|(resized?SWP_NOCOPYBITS:0));
+        if(resized)ui::clipSurface(bar,w,h,currentBarRadius(),false);
         const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
         syncSurface(bar);
         if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
     }
+    struct Placement { HWND window; RECT bounds; UINT flags; };
+    std::array<Placement,modules.size()+trayIconSlots+1> placements{};
+    size_t count{};
+    RECT dirty{};
+    constexpr UINT moveFlags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS|SWP_NOREDRAW;
     const auto place=[&](const BarItem& item){
         if(!item.button)return;
         const int left=item.pos+(w-motion.targetWidth())/2;
         const bool visible=item.size&&left>=p(3)&&left+item.size<=w-p(3);
         const bool wasVisible=(GetWindowLongPtrW(item.button,GWL_STYLE)&WS_VISIBLE)!=0;
-        if(!visible){if(wasVisible)ShowWindow(item.button,SW_HIDE);return;}
+        if(!visible&&!wasVisible)return;
         RECT previous{};GetWindowRect(item.button,&previous);
         MapWindowPoints(HWND_DESKTOP,bar,reinterpret_cast<POINT*>(&previous),2);
+        if(!visible){
+            placements[count++]={item.button,previous,moveFlags|SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE};
+            UnionRect(&dirty,&dirty,&previous);
+            return;
+        }
         const RECT next{left,0,left+item.size,h};
-        if(!wasVisible||!EqualRect(&previous,&next))SetWindowPos(item.button,nullptr,left,0,item.size,h,
-            SWP_NOACTIVATE|SWP_NOZORDER|(wasVisible?0:SWP_SHOWWINDOW));
+        if(wasVisible&&EqualRect(&previous,&next))return;
+        placements[count++]={item.button,next,moveFlags|(wasVisible?0u:SWP_SHOWWINDOW)};
+        if(wasVisible)UnionRect(&dirty,&dirty,&previous);
+        UnionRect(&dirty,&dirty,&next);
     };
     for(const auto& item:barItems)place(item);
     for(const auto& item:trayButtons)place(item);
+    if(count){
+        auto batch=BeginDeferWindowPos(static_cast<int>(count));
+        for(size_t i=0;batch&&i<count;++i){
+            const auto& [window,area,flags]=placements[i];
+            batch=DeferWindowPos(batch,window,nullptr,area.left,area.top,width(area),height(area),flags);
+        }
+        if(!batch||!EndDeferWindowPos(batch)){
+            for(size_t i=0;i<count;++i){
+                const auto& [window,area,flags]=placements[i];
+                SetWindowPos(window,nullptr,area.left,area.top,width(area),height(area),flags);
+            }
+        }
+    }
+    // Child pixels in the composited bar can survive a move. Repaint the vacated and new areas
+    // after the final geometry is in place, before presenting another animation frame.
+    if(resized||count)RedrawWindow(bar,resized?nullptr:&dirty,nullptr,
+        RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
     alignDropdown();
     updateSpectrumActivity();
-    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)-sample->surfaceMs;
+    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)
+        -sample->surfaceMs-(sample->paintMs-paintBefore);
 }
 void App::scheduleFrame() {
     if(frameArmed)return;
