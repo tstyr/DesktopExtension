@@ -224,7 +224,9 @@ void App::layoutSettings() {
         const RECT next{x,y,x+std::max(1,w),y+std::max(1,h)};
         RECT previous{};GetWindowRect(control,&previous);
         MapWindowPoints(HWND_DESKTOP,GetParent(control),reinterpret_cast<POINT*>(&previous),2);
-        if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),SWP_NOZORDER|SWP_NOACTIVATE);
+        // Copying old pixels while siblings move one by one picks up another control's image.
+        if(!EqualRect(&previous,&next))SetWindowPos(control,nullptr,x,y,width(next),height(next),
+            SWP_NOZORDER|SWP_NOACTIVATE|SWP_NOCOPYBITS);
     };
     move(GetDlgItem(tool,setting+98),toolArea.right-p(45),p(11),p(32),p(32));
     // Keep the native EDIT one line tall and draw its padded frame in the parent.
@@ -288,8 +290,10 @@ void App::layoutSettings() {
         y+=totalHeight;
     }
     settingsLayout=false;
-    InvalidateRect(settingsBody.window,nullptr,FALSE);
-    InvalidateRect(settingsNav.window,nullptr,FALSE);
+    // Invalidating only a WS_CLIPCHILDREN pane would leave its controls unpainted.
+    // Paint now: queued mouse input would otherwise delay WM_PAINT while the thumb is dragged.
+    for(const auto pane:{settingsBody.window,settingsNav.window})
+        RedrawWindow(pane,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE|RDW_UPDATENOW);
 }
 
 RECT App::settingsEditFrame(HWND edit) const {
