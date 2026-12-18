@@ -225,9 +225,13 @@ bool App::drawTrayButton(const DRAWITEMSTRUCT& item,HWND parent,COLORREF backgro
     RECT box=r;
     InflateRect(&box,-p(2),-p(onBar?4:1));
     const bool expanded=onBar&&id==trayButtonBase+trayIconSlots&&selectedModule==trayModule;
+    const auto fill=expanded?ui::mix(color.raised,color.accent,.10):pressed||hover?color.hover:CLR_INVALID;
     if(expanded||focused||pressed||hover)
-        ui::card(dc,box,p(10),expanded?ui::mix(color.raised,color.accent,.10):pressed||hover?color.hover:CLR_INVALID,
-            expanded||focused?color.focus:CLR_INVALID);
+        ui::card(dc,box,p(10),fill,expanded||focused?color.focus:CLR_INVALID);
+    const bool onGlass=onBar?barGlass:dropdownGlass;
+    const bool directlyOnGlass=onGlass&&fill==CLR_INVALID;
+    const auto backdrop=directlyOnGlass?materialFor().tone:fill!=CLR_INVALID?fill:color.base;
+    const TrayIconColors iconColors{color.text,backdrop,directlyOnGlass};
     const int middle=height(r)/2;
     if(onBar){
         const int slot=id-trayButtonBase;
@@ -238,7 +242,7 @@ bool App::drawTrayButton(const DRAWITEMSTRUCT& item,HWND parent,COLORREF backgro
             for(int offset:{-6,0,6})ui::card(dc,symbolAt(x+p(offset)-d/2,middle-d/2,d),d,ink);
         }else if(const auto* entry=trayItem(traySlots[slot]);entry&&entry->icon){
             const int size=p(18);
-            entry->icon->draw(dc,symbolAt((width(r)-size)/2,(height(r)-size)/2,size));
+            entry->icon->draw(dc,symbolAt((width(r)-size)/2,(height(r)-size)/2,size),iconColors);
         }
         return true;
     }
@@ -251,7 +255,7 @@ bool App::drawTrayButton(const DRAWITEMSTRUCT& item,HWND parent,COLORREF backgro
         ui::label(dc,windowText(item.hwndItem),r,smallFont,color.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS);
     }else if(const auto* entry=trayItem(trayPage*trayPageRows+panelId-trayRowFirst)){
         const int size=p(18);
-        if(entry->icon)entry->icon->draw(dc,symbolAt(p(11),middle-size/2,size));
+        if(entry->icon)entry->icon->draw(dc,symbolAt(p(11),middle-size/2,size),iconColors);
         surfaceText(dc,entry->name,{p(entry->icon?38:11),0,r.right-p(11),r.bottom},font,color.text);
     }
     return true;

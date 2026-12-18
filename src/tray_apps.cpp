@@ -1,7 +1,7 @@
 #include "tray_apps.h"
+#include "tray_icon_render.h"
 
 #include <uiautomation.h>
-#include <cstring>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -25,29 +25,6 @@ BITMAPINFO bitmapInfo(int width,int height){
     info.bmiHeader.biCompression=BI_RGB;
     return info;
 }
-}
-
-TrayIcon::TrayIcon(int width,int height,std::vector<std::uint32_t> pixels):
-    width_(width),height_(height),pixels_(std::move(pixels)){
-    void* bits{};
-    const auto info=bitmapInfo(width_,height_);
-    bitmap_=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-    if(bits)std::memcpy(bits,pixels_.data(),pixels_.size()*sizeof(pixels_[0]));
-}
-TrayIcon::~TrayIcon(){if(bitmap_)DeleteObject(bitmap_);}
-bool TrayIcon::sameImage(const TrayIcon& other) const{
-    return width_==other.width_&&height_==other.height_&&pixels_==other.pixels_;
-}
-void TrayIcon::draw(HDC target,RECT bounds) const{
-    if(!bitmap_||width(bounds)<=0||height(bounds)<=0)return;
-    const auto source=CreateCompatibleDC(target);
-    if(!source)return;
-    if(const auto previous=SelectObject(source,bitmap_);previous&&previous!=HGDI_ERROR){
-        AlphaBlend(target,bounds.left,bounds.top,width(bounds),height(bounds),
-            source,0,0,width_,height_,BLENDFUNCTION{AC_SRC_OVER,0,255,AC_SRC_ALPHA});
-        SelectObject(source,previous);
-    }
-    DeleteDC(source);
 }
 
 struct TrayWorkerState {
@@ -201,23 +178,35 @@ public:
             return pixels_[size_t(y-bounds_.top)*size_t(width(bounds_))+size_t(x-bounds_.left)]&0x00ffffff;
         };
         const auto first=pixel(area.left,area.top);
-        const RECT surround{area.left-1,area.top-1,area.right+1,area.bottom+1};
-        const bool haveSurround=contains(bounds_,surround);
-        const auto background=haveSurround?pixel(area.left-1,area.top-1):first;
-        const bool uniform=haveSurround&&colorDistance(background,pixel(area.right,area.top-1))<=10&&
-            colorDistance(background,pixel(area.left-1,area.bottom))<=10&&
-            colorDistance(background,pixel(area.right,area.bottom))<=10;
+        const RECT outside{area.left-1,area.top-1,area.right+1,area.bottom+1};
+        bool uniform=false;
+        std::uint32_t background{};
+        if(contains(bounds_,outside)){
+            const int mx=(area.left+area.right)/2,my=(area.top+area.bottom)/2;
+            const std::array border{
+                pixel(outside.left,outside.top),pixel(mx,outside.top),pixel(area.right,outside.top),
+                pixel(outside.left,my),pixel(area.right,my),
+                pixel(outside.left,area.bottom),pixel(mx,area.bottom),pixel(area.right,area.bottom)};
+            for(unsigned shift:{0u,8u,16u}){
+                std::array<std::uint32_t,border.size()> channel{};
+                std::ranges::transform(border,channel.begin(),[&](auto color){return (color>>shift)&255;});
+                std::ranges::sort(channel);
+                background|=channel[channel.size()/2]<<shift;
+            }
+            const auto match=std::ranges::count_if(border,[&](auto value){return colorDistance(background,value)<=10;});
+            uniform=match>=6;
+        }
         std::vector<std::uint32_t> result;
         result.reserve(size_t(width(area))*size_t(height(area)));
         bool hasImage=false;
         for(int y=area.top;y<area.bottom;++y)for(int x=area.left;x<area.right;++x){
             const auto color=pixel(x,y);
-            if(colorDistance(first,color)>5)hasImage=true;
-            result.push_back(uniform&&colorDistance(background,color)<=5?0:0xff000000|color);
+            hasImage|=colorDistance(uniform?background:first,color)>8;
+            result.push_back(0xff000000|color);
         }
         if(!hasImage)return {};
-        auto icon=std::make_shared<TrayIcon>(width(area),height(area),std::move(result));
-        return icon->valid()?icon:nullptr;
+        if(uniform)recoverTrayAlpha(result,background);
+        return std::make_shared<TrayIcon>(width(area),height(area),std::move(result));
     }
 private:
     static bool contains(RECT outer,RECT inner){

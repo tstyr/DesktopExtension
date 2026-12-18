@@ -5,20 +5,30 @@
 #include <memory>
 
 namespace dx {
+struct TrayIconColors {
+    COLORREF foreground{CLR_INVALID},backdrop{CLR_INVALID};
+    bool keyedSurface{};
+    bool operator==(const TrayIconColors&) const=default;
+};
+
 struct TrayIcon {
     TrayIcon(int width,int height,std::vector<std::uint32_t> pixels);
     ~TrayIcon();
     TrayIcon(const TrayIcon&)=delete;
     TrayIcon& operator=(const TrayIcon&)=delete;
 
-    void draw(HDC target,RECT bounds) const;
-    bool valid() const{return bitmap_!=nullptr;}
+    void draw(HDC target,RECT bounds,TrayIconColors colors={}) const;
+    bool valid() const;
     bool sameImage(const TrayIcon& other) const;
 
 private:
     int width_{},height_{};
     std::vector<std::uint32_t> pixels_;
-    HBITMAP bitmap_{};
+    // These cached draw resources are used by the UI thread. Selection and snapshot comparison use immutable pixels.
+    bool prepare(int w,int h,TrayIconColors colors) const;
+    mutable HBITMAP bitmap_{};
+    mutable int drawWidth_{},drawHeight_{};
+    mutable TrayIconColors drawColors_;
 };
 
 struct TrayItem {
