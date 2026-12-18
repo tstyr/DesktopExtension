@@ -71,6 +71,14 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
         return DefSubclassProc(hwnd,msg,w,l);
     }
+    if(GetPropW(hwnd,ui::surfaceHoverControl)){
+        if(msg==WM_MOUSEMOVE&&app.trayHoverTarget!=hwnd){
+            TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+            app.hoverTray(hwnd);
+        }
+        if(msg==WM_MOUSELEAVE&&app.trayHoverTarget==hwnd)app.hoverTray(nullptr);
+    }
     if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
         SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
         TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
@@ -83,6 +91,8 @@ LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR k
         SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
     }
     if(msg==WM_NCDESTROY){
+        RemovePropW(hwnd,ui::immediateSurfaceClick);
+        RemovePropW(hwnd,ui::surfaceHoverControl);
         if(app.dropdownHover==hwnd)app.dropdownHover=nullptr;
         RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
     }

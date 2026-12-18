@@ -380,6 +380,7 @@ void App::settingsCommand(int id,int event) {
         if(write)keepSavedHistory(Config::stored(file),next);
         if(exiting)return;
         effects=configEffects(cfg,next);cfg=std::move(next);changed=true;
+        syncTrayApps();
         if(write&&!cfg.replaceFile(file))
             MessageBoxW(tool,L"設定を保存できませんでした。",L"設定",MB_OK|MB_ICONWARNING);
         if(services){
@@ -464,6 +465,7 @@ void App::settingsCommand(int id,int event) {
     case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
     case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
     case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
+    case 64:cfg.showTrayApps=!cfg.showTrayApps;syncTrayApps();changed=true;break;
     case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
     case 55:{
         auto at=galleryChoice;

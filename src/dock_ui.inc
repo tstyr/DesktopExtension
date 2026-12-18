@@ -398,6 +398,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const auto background=controlRow||onSettingsBody&&!sample?c.card:
         (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
     const auto caption=windowText(item.hwndItem);
+    if(drawTrayButton(item,parent,background,focused,pressed,isHover))return;
     ui::fill(dc,r,background);
     const auto centered=[&](Glyph glyph,int size,COLORREF color){
         ui::icon(dc,glyph,symbolAt((width(r)-size)/2,(height(r)-size)/2,size),color);

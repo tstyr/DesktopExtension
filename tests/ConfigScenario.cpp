@@ -37,6 +37,8 @@ void checkConfig(const dx::fs::path& directory) {
     require(legacy.light && !legacy.systemTheme, "legacy light mode or its compatibility default changed");
     require(legacy.uiScale == 130 && legacy.surfaceOpacity == 75, "settings limits changed");
     require(legacy.modules == std::vector<int>{3, 1}, "module order, filtering or deduplication changed");
+    require(legacy.showTrayApps, "previous settings should get the notification area indicator");
+    legacy.showTrayApps = false;
     legacy.city = L"テスト";
     require(legacy.exportTo(exported), "could not export settings");
 
@@ -44,7 +46,7 @@ void checkConfig(const dx::fs::path& directory) {
     require(dx::Config::importFrom(exported, roundTrip), "could not reimport exported settings");
     require(roundTrip.light && roundTrip.uiScale == legacy.uiScale &&
         roundTrip.surfaceOpacity == legacy.surfaceOpacity && roundTrip.modules == legacy.modules &&
-        roundTrip.city == legacy.city, "settings changed during export and import");
+        roundTrip.city == legacy.city && !roundTrip.showTrayApps, "settings changed during export and import");
 
     writeFixture(fixture, R"({"schemaVersion":99,"light":false})");
     require(!dx::Config::importFrom(fixture, roundTrip), "unsupported schema was accepted");

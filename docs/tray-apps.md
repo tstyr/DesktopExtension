@@ -1,0 +1,13 @@
+# トップバーの常駐アプリ
+
+設定の **トップバー → 常駐アプリを表示** で切り替えます。トップバーに最大3個のアイコンが並び、右端の「•••」から取得できた項目を確認できます。幅が足りないときは一覧を使います。時計とコントロールセンターの配置も維持します。
+
+アイコンにポインターを置くと、Windowsが提供した名前や説明を表示します。操作を公開している項目はそこから開けます。右クリックや、Windows側で操作を公開していない項目には **Windows の通知領域を表示** を使えます。標準の通知領域にあるメニューや隠しアイコンは、Windowsで操作します。起動時から標準タスクバーを併用するには `DesktopExtension.exe --keep-taskbar` を指定します。
+
+## Windows側の取得範囲
+
+Explorerの通知領域と、開いているときの標準の隠しアイコン一覧を調べます。アプリの登録項目をUI Automationから照合し、Explorerが描画した画像を取れた項目にアイコンを表示します。画像が取得できない項目は、Windowsから名前を取得できれば一覧に表示します。Windows 11 Build 26300では標準タスクバーを非表示にすると、Explorerがトレイ項目を公開しなくなります。既定のタスクバー非表示を使う場合は「•••」から標準タスクバーを表示してください。標準の隠しアイコン一覧が閉じている場合や、Explorerの構成によって項目や画像を取得できない場合も、標準の通知領域を使えます。取得できない操作には標準の通知領域を表示するボタンを用意しています。
+
+取得は専用のワーカーで行い、Explorerのアクセシビリティイベントと表示状態の変化をまとめて処理します。Explorerがイベントを出さない変更を補うため、標準タスクバーが見えている間は15秒間隔、標準の隠しアイコン一覧が開いている間は2.5秒間隔で再取得します。標準の通知領域が非表示の間は定期取得を行いません。「•••」を開いたときにも取得します。Explorer自身の一覧に変更が反映されない場合、DesktopExtensionでも古い表示が残ることがあります。Explorerが公開する `Invoke` を実行する直前に対象を照合します。標準タスクバーの表示には、既存の復旧経路を使います。 [通知領域のWindows API](https://learn.microsoft.com/windows/win32/shell/notification-area) · [閉じた隠しアイコン一覧の制約](https://devblogs.microsoft.com/oldnewthing/20250929-00/?p=111637) · [UI Automationのスレッド処理](https://learn.microsoft.com/windows/win32/winauto/uiauto-threading) · [ウィンドウ画像の取得](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-printwindow)
+
+CTestの `tray-apps` はアイコンの生成・透過描画と比較を確認します。`TrayAppScenario.exe --interactive [件数]` は実際の通知領域に検証用アイコンを登録します。`--command modify <ID>`、`--command remove <ID>`、`--command quit` で状態を変えられます。別プロセスの `--observe <ID>` では追加、削除、名前と画像の更新を個別に記録します。更新を確認できない場合は非ゼロで終了します。 [Issue #67](https://github.com/tstyr/DesktopExtension/issues/67)
