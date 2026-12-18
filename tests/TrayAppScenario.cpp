@@ -367,6 +367,7 @@ int observe(unsigned id) {
     HWND fixture{};
     const ULONGLONG deadline = GetTickCount64() + 60000;
     unsigned stage{};
+    bool reportedBitmap{}, reportedLabel{};
     while (GetTickCount64() < deadline) {
         if (const auto items = source.snapshot(); items && items->available) {
             const dx::TrayItem* before{};
@@ -382,13 +383,26 @@ int observe(unsigned id) {
                 std::puts(R"({"kind":"provider-stage","state":"added","bitmap":true})");
                 std::fflush(stdout);
             }
-            if (stage == 1 && after && after->icon && !original->sameImage(*after->icon)) {
+            const auto* updated = after ? after : before;
+            if (stage == 1 && updated) {
+                if (after && !reportedLabel) {
+                    reportedLabel = true;
+                    std::puts(R"({"kind":"provider-stage","state":"label-updated"})");
+                    std::fflush(stdout);
+                }
+                if (updated->icon && !reportedBitmap && !original->sameImage(*updated->icon)) {
+                    reportedBitmap = true;
+                    std::puts(R"({"kind":"provider-stage","state":"bitmap-updated"})");
+                    std::fflush(stdout);
+                }
+            }
+            if (stage == 1 && reportedLabel && reportedBitmap) {
                 stage = 2;
                 std::puts(R"({"kind":"provider-stage","state":"updated","bitmapChanged":true})");
                 std::fflush(stdout);
             }
             RECT removedBounds{};
-            if (stage == 2 && !before && !after && fixture &&
+            if (stage >= 1 && !before && !after && fixture &&
                 FAILED(notificationRectangle(fixture, id, removedBounds))) {
                 stage = 3;
                 std::puts(R"({"kind":"provider-stage","state":"removed"})");
@@ -404,8 +418,9 @@ int observe(unsigned id) {
     }
     source.stop();
     DestroyWindow(hwnd);
-    if (stage != 3) std::fprintf(stderr, "Provider observation ended at stage %u (expected 3).\n", stage);
-    return stage == 3 ? 0 : 1;
+    if (stage != 3 || !reportedLabel || !reportedBitmap)
+        std::fprintf(stderr, "Provider observation ended at stage %u; label=%d bitmap=%d.\n", stage, reportedLabel, reportedBitmap);
+    return stage == 3 && reportedLabel && reportedBitmap ? 0 : 1;
 }
 
 unsigned parseId(const wchar_t* value) {
