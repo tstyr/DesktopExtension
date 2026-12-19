@@ -132,6 +132,110 @@ App::~App() {
     if(frameClock)CloseHandle(frameClock);
 }
 
+bool App::handleGridWheel(const MSG& msg) {
+    if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
+        POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
+        RECT area{};
+        if(ScreenToClient(tool,&cursor)&&GetClientRect(tool,&area)&&PtInRect(&area,cursor)){
+            gridWheelRemainder+=GET_WHEEL_DELTA_WPARAM(msg.wParam);
+            const int steps=gridWheelRemainder/WHEEL_DELTA;
+            gridWheelRemainder%=WHEEL_DELTA;
+            if(steps)showGridPage(-steps);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool App::handleWeatherKey(const MSG& msg) {
+    if(panel==Panel::weather&&(msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd))&&
+        (msg.wParam==VK_LEFT||msg.wParam==VK_RIGHT)){
+        scrollWeatherHours(msg.wParam==VK_LEFT?-1:1);
+        return true;
+    }
+    return false;
+}
+
+bool App::handleGridKey(const MSG& msg) {
+    const auto tile=std::find(gridButtons.begin(),gridButtons.end(),msg.hwnd);
+    if(tile!=gridButtons.end()){
+        const auto at=static_cast<int>(tile-gridButtons.begin());
+        const auto step=msg.wParam==VK_UP?-gridColumns:msg.wParam==VK_DOWN?gridColumns:
+            msg.wParam==VK_LEFT?-1:msg.wParam==VK_RIGHT?1:0;
+        if(step){
+            const auto next=at+step;
+            if(next>=0&&static_cast<size_t>(next)<results.size())SetFocus(gridButtons[next]);
+            else if(msg.wParam==VK_UP)SetFocus(find);
+            return true;
+        }
+        if(msg.wParam==VK_RETURN){openGridItem(at);return true;}
+    }else if(msg.hwnd==find&&(msg.wParam==VK_RETURN||msg.wParam==VK_DOWN)){
+        const auto ime=ImmGetContext(find);
+        const bool composing=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
+        if(ime)ImmReleaseContext(find,ime);
+        if(!composing&&!results.empty()){
+            if(msg.wParam==VK_RETURN)openGridItem(0);
+            else SetFocus(gridButtons.front());
+            return true;
+        }
+    }
+    return false;
+}
+
+bool App::handleSearchKey(const MSG& msg) {
+    if(msg.hwnd==find&&toolList&&
+        (msg.wParam==VK_DOWN||msg.wParam==VK_UP)){
+        HIMC ime=ImmGetContext(find);
+        const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
+        if(ime)ImmReleaseContext(find,ime);
+        if(!composition){
+            flushSearch();
+            if(!results.empty()){
+                const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
+                const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
+                searchSelectionExplicit=true;
+                SendMessageW(toolList,LB_SETCURSEL,next,0);
+            }
+            return true;
+        }
+    }
+    if((msg.hwnd==find||msg.hwnd==toolList)&&msg.wParam==VK_RETURN) {
+        HIMC context=ImmGetContext(find);
+        const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
+        if(context)ImmReleaseContext(find,context);
+        if(!composing){flushSearch();openResult();return true;}
+    }
+    return false;
+}
+
+bool App::handleInput(const MSG& msg) {
+    if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
+        const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
+        RECT bounds{};
+        if(!HIWORD(item)&&LOWORD(item)<results.size()&&
+            SendMessageW(toolList,LB_GETITEMRECT,LOWORD(item),reinterpret_cast<LPARAM>(&bounds))!=LB_ERR&&
+            PtInRect(&bounds,POINT{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)}))
+            searchSelectionExplicit=true;
+    }
+    if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
+        weatherWheel(msg.message,msg.wParam,msg.lParam))return true;
+    if(handleGridWheel(msg))return true;
+    if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
+        tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
+        const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
+        if(handleWeatherKey(msg))return true;
+        if(msg.wParam==VK_ESCAPE){
+            if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
+            else if(inTool)closeTool();
+            else if(panel!=Panel::closed)setPanel(Panel::closed);
+            return true;
+        }
+        if(inTool&&toolType==Tool::apps&&handleGridKey(msg))return true;
+        if(inTool&&toolType==Tool::search&&handleSearchKey(msg))return true;
+    }
+    return false;
+}
+
 int App::run() {
     for(const auto cls:{barClass,dropdownClass,dockClass,panelClass,reserveClass,previewClass,tipClass,settingsPaneClass}){
         WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
@@ -159,88 +263,7 @@ int App::run() {
             continue;
         }
         if(msg.message==WM_QUIT)break;
-        if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
-            const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
-            RECT bounds{};
-            if(!HIWORD(item)&&LOWORD(item)<results.size()&&
-                SendMessageW(toolList,LB_GETITEMRECT,LOWORD(item),reinterpret_cast<LPARAM>(&bounds))!=LB_ERR&&
-                PtInRect(&bounds,POINT{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)}))
-                searchSelectionExplicit=true;
-        }
-        if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
-            weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
-        if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
-            POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
-            RECT area{};
-            if(ScreenToClient(tool,&cursor)&&GetClientRect(tool,&area)&&PtInRect(&area,cursor)){
-                gridWheelRemainder+=GET_WHEEL_DELTA_WPARAM(msg.wParam);
-                const int steps=gridWheelRemainder/WHEEL_DELTA;
-                gridWheelRemainder%=WHEEL_DELTA;
-                if(steps)showGridPage(-steps);
-                continue;
-            }
-        }
-        if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
-            tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
-            const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
-            if(panel==Panel::weather&&(msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd))&&
-                (msg.wParam==VK_LEFT||msg.wParam==VK_RIGHT)){
-                scrollWeatherHours(msg.wParam==VK_LEFT?-1:1);
-                continue;
-            }
-            if(msg.wParam==VK_ESCAPE){
-                if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
-                else if(inTool)closeTool();
-                else if(panel!=Panel::closed)setPanel(Panel::closed);
-                continue;
-            }
-            if(inTool&&toolType==Tool::apps){
-                const auto tile=std::find(gridButtons.begin(),gridButtons.end(),msg.hwnd);
-                if(tile!=gridButtons.end()){
-                    const auto at=static_cast<int>(tile-gridButtons.begin());
-                    const auto step=msg.wParam==VK_UP?-gridColumns:msg.wParam==VK_DOWN?gridColumns:
-                        msg.wParam==VK_LEFT?-1:msg.wParam==VK_RIGHT?1:0;
-                    if(step){
-                        const auto next=at+step;
-                        if(next>=0&&static_cast<size_t>(next)<results.size())SetFocus(gridButtons[next]);
-                        else if(msg.wParam==VK_UP)SetFocus(find);
-                        continue;
-                    }
-                    if(msg.wParam==VK_RETURN){openGridItem(at);continue;}
-                }else if(msg.hwnd==find&&(msg.wParam==VK_RETURN||msg.wParam==VK_DOWN)){
-                    const auto ime=ImmGetContext(find);
-                    const bool composing=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
-                    if(ime)ImmReleaseContext(find,ime);
-                    if(!composing&&!results.empty()){
-                        if(msg.wParam==VK_RETURN)openGridItem(0);
-                        else SetFocus(gridButtons.front());
-                        continue;
-                    }
-                }
-            }
-            if(inTool&&toolType==Tool::search&&msg.hwnd==find&&toolList&&
-                (msg.wParam==VK_DOWN||msg.wParam==VK_UP)){
-                HIMC ime=ImmGetContext(find);
-                const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
-                if(ime)ImmReleaseContext(find,ime);
-                if(!composition){
-                    flushSearch();
-                    if(!results.empty()){
-                        const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
-                        const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
-                        searchSelectionExplicit=true;
-                        SendMessageW(toolList,LB_SETCURSEL,next,0);
-                    }
-                    continue;
-                }
-            }
-            if(inTool&&toolType==Tool::search&&(msg.hwnd==find||msg.hwnd==toolList)&&msg.wParam==VK_RETURN) {
-                HIMC context=ImmGetContext(find);
-                const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
-                if(context)ImmReleaseContext(find,context);
-                if(!composing){flushSearch();openResult();continue;}
-            }
-        }
+        if(handleInput(msg))continue;
         if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
             const auto previousFocus=toolType==Tool::settings?GetFocus():nullptr;
             if(IsDialogMessageW(tool,&msg)){
