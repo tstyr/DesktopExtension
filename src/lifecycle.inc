@@ -77,7 +77,11 @@ void App::timer(UINT_PTR id) {
         }
         if(guard){
             recovery.heartbeat();
-            if(!recovery.healthy()){recovery.stop();guard=false;taskbar(false);log(L"Guard exited; safe taskbar restored");}
+            if(!recovery.healthy()){
+                recovery.stop();guard=false;
+                guardExited(shellHidden,sessionRehide,[]{return restoreTaskbar();},[this]{taskbar(false);});
+                log(L"Guard exited; safe taskbar restored");
+            }
         }
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
         if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);
@@ -205,6 +209,10 @@ void App::init() {
     initialized=true;
     if(closeRequested)PostMessageW(bar,WM_CLOSE,0,0);
 }
+void App::saveDirtyConfig() {
+    if(safe||exercise||!reviewAssets.empty()||!dirtyConfig)return;
+    if(cfg.save())dirtyConfig=false; else log(L"Settings save failed");
+}
 void App::shutdown() {
     if(exiting)return;
     exiting=true;
@@ -235,7 +243,7 @@ void App::shutdown() {
     if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
     barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
     KillTimer(bar,saveTimer);
-    if(!safe&&!exercise&&reviewAssets.empty()&&dirtyConfig)cfg.save();
+    saveDirtyConfig();
     if(tool)DestroyWindow(tool);
     if(dropdown)DestroyWindow(dropdown);
     if(preview)DestroyWindow(preview); // Also destroys the owned thumbnail window.
@@ -641,8 +649,17 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case restoreMessage:if(hwnd==bar)taskbar(false);return 0;
     case openSurface:if(hwnd==bar&&w>=1&&w<=routes.size())openRoute(static_cast<unsigned>(w));return 0;
     case WM_QUERYENDSESSION:
-        if(hwnd==bar)restoreTaskbar();
+        if(hwnd==bar){
+            const bool wasHidden=shellHidden;
+            querySessionEnd(shellHidden,sessionRehide,[]{return restoreTaskbar();});
+            if(wasHidden)layoutDock();
+        }
         return TRUE;
+    case WM_ENDSESSION:
+        if(hwnd!=bar)return 0;
+        if(w)saveDirtyConfig(); // The process ends without shutdown().
+        else cancelSessionEnd(shellHidden,sessionRehide,temporaryTray,[]{return restoreTaskbar();},[this]{taskbar(true);});
+        return 0;
     case WM_CLOSE:
         if(hwnd==bar){
             if(!initialized){closeRequested=true;return 0;} // init() posts it again when everything exists.

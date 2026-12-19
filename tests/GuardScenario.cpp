@@ -46,6 +46,68 @@ void checkGuardRestart() {
     require(!recovery.healthy(), "stopped guard still reported healthy");
     CloseHandle(launches);
 }
+
+void checkSessionEnd() {
+    // Fakes for restoreTaskbar() and taskbar(true): a failed restore leaves the journal, which refuses a hide.
+    bool journal = false, restoreFails = false;
+    int restores = 0, hides = 0;
+    const auto restore = [&] {
+        ++restores;
+        if (!restoreFails) journal = false;
+        return !restoreFails;
+    };
+    const auto hide = [&] { if (!journal) ++hides; };
+
+    bool hidden = true, pending = false;
+    journal = restoreFails = true;
+    dx::querySessionEnd(hidden, pending, restore);
+    require(restores == 1 && !hidden && pending, "a failed restore at query time was not recorded for hiding again");
+    dx::querySessionEnd(hidden, pending, restore);
+    require(pending, "a repeated query dropped the pending hide");
+    restoreFails = false;
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(hides == 1 && !pending, "a cancelled session end did not restore and then hide again");
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(hides == 1, "a cancelled session end hid twice");
+
+    restores = hides = 0;
+    pending = true;
+    dx::cancelSessionEnd(false, pending, true, restore, hide);
+    require(!restores && !hides && !pending, "a show request did not suppress the hide");
+    pending = true;
+    dx::cancelSessionEnd(true, pending, false, restore, hide);
+    require(!restores && !hides && !pending, "a new hide was restored and hidden again");
+
+    dx::querySessionEnd(hidden, pending, restore);
+    dx::cancelSessionEnd(hidden, pending, false, restore, hide);
+    require(!hides, "a shown taskbar was hidden after a cancel");
+
+    // Windows may end the guard while the session end is still pending, and the periodic check can notice
+    // that before the cancel arrives. show() stands in for App::taskbar(false).
+    bool temporaryTray = false;
+    const auto show = [&] { temporaryTray = true; restore(); hidden = false; };
+    const auto guardExited = [&] { dx::guardExited(hidden, pending, restore, show); };
+
+    hidden = true; pending = false; restores = hides = 0;
+    journal = restoreFails = true;
+    dx::querySessionEnd(hidden, pending, restore);
+    restoreFails = false;
+    guardExited();
+    require(restores == 2 && !journal, "an exited guard did not retry the restore");
+    dx::cancelSessionEnd(hidden, pending, temporaryTray, restore, hide);
+    require(hides == 1, "a guard that exited during a cancelled session end left the taskbar shown");
+
+    hidden = true; pending = false; temporaryTray = false;
+    guardExited();
+    require(temporaryTray && !hidden, "an exited guard did not show the tray");
+    temporaryTray = false;
+    guardExited();
+    require(temporaryTray, "an exited guard with nothing hidden did not record the shown tray");
+    // Hidden again while the query is still unanswered: nothing would guard that tray.
+    hidden = true; pending = true; temporaryTray = false;
+    guardExited();
+    require(temporaryTray && !hidden, "an exited guard left a tray hidden during a pending session end");
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -54,9 +116,13 @@ int wmain(int argc, wchar_t** argv) {
     try {
         if (profile == dx::DataProfile::development && args.size() == 3 && args[0] == L"--guard")
             return standInGuard(args[1], args[2]);
+        if (args.size() == 1 && args[0] == L"--session-end") {
+            checkSessionEnd();
+            return 0;
+        }
         // An explicit switch keeps an unexpected guard command line from starting the test again.
         if (args.size() != 1 || args[0] != L"--restart") {
-            std::fputs("Usage: GuardScenario --restart\n", stderr);
+            std::fputs("Usage: GuardScenario --restart | --session-end\n", stderr);
             return 2;
         }
         dx::setDataProfile(dx::DataProfile::development);

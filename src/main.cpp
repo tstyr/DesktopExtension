@@ -386,7 +386,7 @@ private:
     int dragDock{-1};POINT dragOrigin{};bool dragActive{};
     std::vector<std::wstring> galleryDisplayed;
     ULONGLONG started{ticks()},edgeSince{},insideAt{},dismissAfter{},noticeUntil{},dockVisibleUntil{};
-    bool registered{},shellHidden{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
+    bool registered{},shellHidden{},sessionRehide{},temporaryTray{},guard{},barGlass{},dropdownGlass{},dockGlass{},opaque{},contrast{},full{},locked{},screenOff{},sleeping{};
     bool dirtyConfig{},dockShown{},dockOverlap{},dockForced{},dockMenuOpen{},history{},exiting{},searchIndexStarted{};
     bool initialized{},closeRequested{},paintReady{};
     int p(int amount) const { return dip(amount,scaledDpi(dpi,cfg.uiScale)); }
@@ -413,6 +413,7 @@ private:
     HWND button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h=33);
     void init();
     void shutdown();
+    void saveDirtyConfig();
     void display();
     void material();
     void reserve();
@@ -675,7 +676,7 @@ void App::taskbar(bool hide,bool explicitlyRequested) {
         return;
     }
     if (safe||noTaskbar||shellHidden) return;
-    if (!guard) guard=recovery.start();
+    guard=recovery.start(); // Keeps a running guard; replaces one that exited since the last tick.
     if (!guard) { log(L"Guard unavailable; taskbar unchanged"); return; }
     temporaryTray=false;
     shellHidden=recovery.hideTaskbar();
@@ -690,7 +691,8 @@ void App::reconnect() {
     if(trayStarted)trayApps.refresh();
     restoreTaskbar(); shellHidden=false;
     registered=false; reservedRect={}; reserve();
-    if (cfg.hideTaskbar&&!temporaryTray) taskbar(true);
+    // An exited guard is left to the periodic check, which shows the tray instead of replacing the guard.
+    if (cfg.hideTaskbar&&!temporaryTray&&(!guard||recovery.healthy())) taskbar(true);
     if (wallpaper&&!video.empty()&&(!wallpaper->active()||!wallpaper->reconnect(screen.rcMonitor))) {
         auto path=video; startVideo(path);
     }
