@@ -209,7 +209,7 @@ void App::panelCommand(int id,int event) {
         panelWidgets();layoutDropdown();
     }
     if(id==13)showTool(Tool::settings);
-    if(id==14)applyWallpaper(selectFile(dropdown,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
+    if(id==14)addWallpaper(dropdown);
     if(id==15){page=4;showTool(Tool::settings);}
     if(id==16){cfg.video.clear();startVideo({});dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
     if(id==19)launchTarget(controlPage==ControlPage::network?(radio.usesEthernet()?L"ms-settings:network-ethernet":L"ms-settings:network-wifi"):controlPage==ControlPage::radio?
@@ -229,7 +229,7 @@ void App::panelCommand(int id,int event) {
     }
     if(id==41&&event==LBN_DBLCLK&&list){
         auto at=SendMessageW(list,LB_GETCURSEL,0,0);
-        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
+        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]),dropdown);
     }
     if((id==26||id==43)&&list){
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);

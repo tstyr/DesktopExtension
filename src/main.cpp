@@ -65,6 +65,7 @@ constexpr UINT_PTR dockPreviewTimer=14,spectrumTimer=15,trayHoverTimer=16;
 constexpr int tooltipHeight=29;
 constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
 constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
+constexpr int galleryPageSize=6;
 constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
 enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh, tray };
 constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
@@ -134,7 +135,14 @@ std::wstring selectFile(HWND owner,const wchar_t* filter,bool save=false) {
     of.hwndOwner=owner; of.lpstrFile=value.data(); of.nMaxFile=static_cast<DWORD>(value.size());
     of.lpstrFilter=filter; of.lpstrDefExt=save?L"json":nullptr;
     of.Flags=OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|(save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
-    if (!(save?GetSaveFileNameW(&of):GetOpenFileNameW(&of))) return {};
+    if (!(save?GetSaveFileNameW(&of):GetOpenFileNameW(&of))) {
+        if (const auto error=CommDlgExtendedError()) {
+            const auto message=L"ファイル選択画面でエラーが発生しました。\n"+errorHex(static_cast<HRESULT>(error));
+            log(message);
+            MessageBoxW(owner,message.c_str(),L"ファイルの選択",MB_OK|MB_ICONWARNING);
+        }
+        return {};
+    }
     value.resize(wcslen(value.c_str()));
     return value;
 }
@@ -483,7 +491,8 @@ private:
     void closePreview();
     HICON icon(const std::wstring& path);
     void startVideo(const std::wstring& path);
-    void applyWallpaper(const std::wstring& path);
+    void addWallpaper(HWND owner);
+    void applyWallpaper(const std::wstring& path,HWND owner,bool adding=false);
     void policy();
     void serviceChanged(WPARAM value);
     void updateWidgets();
@@ -874,23 +883,56 @@ void App::startVideo(const std::wstring& path) {
     else status=wallpaper->status();
     if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
 }
-void App::applyWallpaper(const std::wstring& path) {
+void App::addWallpaper(HWND owner) {
+    auto path=selectFile(owner,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0");
+    if (!path.empty()) applyWallpaper(path,owner,true);
+}
+void App::applyWallpaper(const std::wstring& path,HWND owner,bool adding) {
     if (path.empty()) return;
-    if (isVideo(path)) { cfg.video=path;startVideo(path); }
-    else {
-        HRESULT hr=Wallpaper::staticImage(path,monitor);
-        if (FAILED(hr)) {
-            status=L"壁紙を適用できません "+errorHex(hr);
-            if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
-            return;
+    std::wstring error;
+    if (isVideo(path)) {
+        startVideo(path);
+        if (wallpaper&&wallpaper->active()) cfg.video=path;
+        else {
+            error=wallpaper?status:L"動画壁紙を開始できませんでした。";
+            video.clear();
+            if (!cfg.video.empty()) {
+                cfg.video.clear();
+                dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
+            }
         }
-        cfg.image=path;refreshWallpaperTint();cfg.video.clear();startVideo({});
+    } else {
+        const auto hr=Wallpaper::staticImage(path,monitor);
+        if (FAILED(hr)) {
+            error=L"静止画を適用できませんでした。 "+errorHex(hr);
+            status=error;
+            if(panel==Panel::wallpaper)InvalidateRect(dropdown,nullptr,FALSE);
+        } else {
+            cfg.image=path;cfg.video.clear();startVideo({});refreshWallpaperTint();
+        }
     }
-    std::erase(cfg.gallery,path);cfg.gallery.insert(cfg.gallery.begin(),path);
-    if (cfg.gallery.size()>80) cfg.gallery.pop_back();
-    dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-    if (panel==Panel::wallpaper) {panelWidgets();layoutDropdown();}
-    if (tool&&toolType==Tool::settings&&page==4) buildTool();
+    if (adding||error.empty()) {
+        std::erase(cfg.gallery,path);cfg.gallery.insert(cfg.gallery.begin(),path);
+        if (cfg.gallery.size()>80) cfg.gallery.pop_back();
+        dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
+        if (panel==Panel::wallpaper) {panelWidgets();layoutDropdown();}
+        if (tool&&toolType==Tool::settings&&page==4) {
+            if (adding) {
+                const auto favorite=[&](const auto& item) {
+                    return std::find(cfg.favorites.begin(),cfg.favorites.end(),item)!=cfg.favorites.end();
+                };
+                const auto position=favorite(path)?0:std::count_if(cfg.gallery.begin(),cfg.gallery.end(),favorite);
+                galleryPage=static_cast<int>(position/galleryPageSize);
+                galleryChoice=static_cast<int>(position%galleryPageSize);
+            }
+            buildTool();
+        }
+    }
+    if (!error.empty()) {
+        log(L"Wallpaper "+error);
+        if (adding) error=L"ギャラリーに追加しました。\n"+error;
+        MessageBoxW(owner,error.c_str(),L"壁紙",MB_OK|MB_ICONWARNING);
+    }
 }
 void App::policy() {
     auto active=GetForegroundWindow();

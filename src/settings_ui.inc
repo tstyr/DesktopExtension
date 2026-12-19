@@ -327,10 +327,10 @@ void App::settingsCommand(int id,int event) {
         return;
     }
     if(id==98&&event==BN_CLICKED){closeTool();return;}
-    if(id>=100&&id<106&&event==BN_CLICKED&&toolType==Tool::settings&&page==4){
+    if(id>=100&&id<100+galleryPageSize&&event==BN_CLICKED&&toolType==Tool::settings&&page==4){
         const int at=id-100;
         if(static_cast<size_t>(at)<galleryDisplayed.size()){
-            if(galleryChoice==at)applyWallpaper(std::wstring(galleryDisplayed[at]));
+            if(galleryChoice==at)applyWallpaper(std::wstring(galleryDisplayed[at]),tool);
             else {galleryChoice=at;refreshGalleryIcons();}
         }
         return;
@@ -347,7 +347,7 @@ void App::settingsCommand(int id,int event) {
     }
     if(id==93&&event==LBN_DBLCLK&&toolList){
         auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
-        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
+        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]),tool);
         return;
     }
     if(event!=BN_CLICKED)return;
@@ -420,7 +420,7 @@ void App::settingsCommand(int id,int event) {
         if(choice){cfg.modules.push_back(choice);changed=true;}break;
     }
     case 16:case 17:cfg.dockAlways=id==17;changed=true;break;
-    case 18:applyWallpaper(selectFile(tool,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));return;
+    case 18:addWallpaper(tool);return;
     case 19:cfg.video.clear();startVideo({});changed=true;break;
     case 20:cfg.saver=!cfg.saver;changed=true;break;
     case 21:cfg.game=filename(windowText(gameEdit));cfg.keepPlaying=filename(windowText(ruleEdit));changed=true;break;
@@ -480,7 +480,7 @@ void App::settingsCommand(int id,int event) {
         material();changed=true;break;
     case 56:
         if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
-            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]));
+            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]),tool);
         return;
     case 52:
         if(cfg.face==L"Segoe UI")cfg.face=L"Yu Gothic UI";
@@ -507,9 +507,9 @@ void App::galleryGrid() {
     auto ordered=cfg.gallery;
     const auto favorite=[&](const auto& path){return std::find(cfg.favorites.begin(),cfg.favorites.end(),path)!=cfg.favorites.end();};
     std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){return favorite(a)>favorite(b);});
-    galleryPage=std::clamp(galleryPage,0,std::max(0,(static_cast<int>(ordered.size())-1)/6));
-    const auto first=static_cast<size_t>(galleryPage)*6;
-    const auto last=std::min(first+6,ordered.size());
+    galleryPage=std::clamp(galleryPage,0,std::max(0,(static_cast<int>(ordered.size())-1)/galleryPageSize));
+    const auto first=static_cast<size_t>(galleryPage)*galleryPageSize;
+    const auto last=std::min(first+galleryPageSize,ordered.size());
     galleryDisplayed.assign(ordered.begin()+first,ordered.begin()+last);
     if(galleryChoice<0||static_cast<size_t>(galleryChoice)>=galleryDisplayed.size()){
         galleryChoice=-1;
