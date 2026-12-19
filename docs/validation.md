@@ -20,11 +20,10 @@
 
 ## 再現
 
-[開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) に従い、x64 の開発環境を読み込んだ PowerShell で実行します。
+[開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) のツールを用意して、PowerShell で実行します。
 
 ```powershell
-cmake --preset win-x64
-cmake --build --preset release --parallel
+.\Build.ps1
 ffmpeg -f lavfi -i 'testsrc2=size=1920x1080:rate=30:duration=18' -c:v libx264 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 'work/m0-h264-1080p30.mp4'
 .\tests\Smoke.ps1 -Case Taskbar
 .\tests\Smoke.ps1 -Case Video

@@ -8,18 +8,17 @@
 - CMake 4.2 以上と Ninja。Visual Studio Installer の「Windows 用 C++ CMake ツール」に Ninja が含まれます。alpha.4 の実績は CMake 4.4.4、MSVC 14.44.35207 です。 [検証環境](docs/environment.md)
 - C++20 と Windows SDK を使用します。FFmpeg は動画試験素材を作る場合、Python と Pillow はブランド素材を再生成する場合に使います。
 
-招待を受けて GitHub にサインインしたら、スタートメニューから `x64 Native Tools Command Prompt for VS 2022` を開き、`powershell -NoProfile` で PowerShell を起動してから実行します。
+招待を受けて GitHub にサインインしたら、PowerShell で実行します。`Build.ps1` が MSVC x64 と Windows SDK の環境を読み込みます。
 
 ```powershell
 git clone https://github.com/tstyr/DesktopExtension.git
 Set-Location DesktopExtension
-cmake --preset win-x64
-cmake --build --preset release --parallel
+.\Build.ps1
 ctest --preset win-x64-release
 .\work\ninja\Release\DesktopExtension.exe --keep-taskbar --settings
 ```
 
-Ninja Multi-Config は Release と Debug をそれぞれ `work/ninja/Release` と `work/ninja/Debug` に生成します。
+Ninja Multi-Config は Release と Debug をそれぞれ `work/ninja/Release` と `work/ninja/Debug` に生成します。Debug をビルドするには `.\Build.ps1 -Configuration Debug` を実行します。構成に失敗したキャッシュからやり直すときは `.\Build.ps1 -Fresh` を使います。
 
 開発版を起動する前に稼働中の DesktopExtension を終了してください。同じ Windows セッションでは単一インスタンスを共有します。設定を隔離する場合は下の開発プロファイルを使います。ソース構造と担当範囲は [アーキテクチャ](docs/architecture.md) を参照してください。
 

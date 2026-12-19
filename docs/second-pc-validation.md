@@ -2,13 +2,12 @@
 
 共同開発者は検証対象のコミットと手元の `git rev-parse HEAD` を揃えます。OS ビルド、GPU、表示倍率、解像度、Hz、画面数、接続方式を PR に記録します。 [Issue #1](https://github.com/tstyr/DesktopExtension/issues/1) · [開発ガイド](../CONTRIBUTING.md)
 
-1. [開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) のツールを用意します。x64 の開発環境を読み込んだ PowerShell で、クローンしたリポジトリのルートから以下を実行します。
+1. [開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) のツールを用意します。PowerShell で、クローンしたリポジトリのルートから以下を実行します。
 
 ```powershell
-cmake --preset win-x64
-cmake --build --preset release --parallel
+.\Build.ps1
 ctest --preset win-x64-release
-cmake --build --preset debug --parallel
+.\Build.ps1 -Configuration Debug
 ctest --test-dir work/ninja -C Debug --output-on-failure
 ```
 

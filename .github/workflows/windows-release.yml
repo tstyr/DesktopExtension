@@ -42,24 +42,14 @@ jobs:
           & (Join-Path $tools 'Scripts/python.exe') -m pip --disable-pip-version-check install --no-deps --only-binary=:all: --require-hashes -r $pin
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include/10.0.26100.0/um/Windows.h'
           if (!(Test-Path -LiteralPath $sdk)) { throw 'Windows SDK 10.0.26100.0 is required.' }
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          if (!$vs) { throw 'Visual Studio 2022 with MSVC x64 tools is required.' }
-          "DE_VS_INSTALL=$vs" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Build x64 Release
-        shell: cmd
+        shell: pwsh
         run: |
-          call "%DE_VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -winsdk=10.0.26100.0
-          if errorlevel 1 exit /b 1
-          ninja --version
-          if errorlevel 1 exit /b 1
-          set "DE_CMAKE=%RUNNER_TEMP%\desktop-extension-tools\Scripts\cmake.exe"
-          "%DE_CMAKE%" --preset win-x64 -DBUILD_TESTING=ON
-          if errorlevel 1 exit /b 1
-          "%DE_CMAKE%" --build --preset release --parallel
-          if errorlevel 1 exit /b 1
-          dir work\ninja\Release\DesktopExtension.exe
+          $tools = Join-Path $env:RUNNER_TEMP 'desktop-extension-tools/Scripts'
+          $env:PATH = "$tools;$env:PATH"
+          ./Build.ps1
+          Get-Item work/ninja/Release/DesktopExtension.exe | Select-Object Name, Length
 
       - name: Run non-interactive CTest checks
         shell: pwsh
