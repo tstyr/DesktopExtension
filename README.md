@@ -48,16 +48,17 @@ Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 
 ## ビルド方法
 
-Visual Studio 2022 または Build Tools 2022 の MSVC v143、Windows SDK `10.0.26100.0`、CMake 4.2 以上を使用します。C++20、Win32、C++/WinRT、Media Foundation を使用し、MSVC ランタイムは静的リンクします。
+Visual Studio 2022 または Build Tools 2022 の MSVC v143、Windows SDK `10.0.26100.0`、CMake 4.2 以上、Ninja を使用します。C++20、Win32、C++/WinRT、Media Foundation を使用し、MSVC ランタイムは静的リンクします。
+
+PowerShell でリポジトリのルートを開いて実行します。`Build.ps1` が MSVC x64 と Windows SDK の環境を読み込みます。
 
 ```powershell
-cmake --preset win-x64
-cmake --build --preset release --parallel
+.\Build.ps1
 ctest --preset win-x64-release
-.\work\vs2022\Release\DesktopExtension.exe --dev-profile --keep-taskbar
+.\work\ninja\Release\DesktopExtension.exe --dev-profile --keep-taskbar
 ```
 
-Debug は `cmake --build --preset debug` で生成できます。対話デスクトップを使うスモーク試験と MSIX 開発用パッケージは [開発ガイド](CONTRIBUTING.md) を参照してください。
+Debug は `.\Build.ps1 -Configuration Debug` で生成できます。対話デスクトップを使うスモーク試験と MSIX 開発用パッケージは [開発ガイド](CONTRIBUTING.md) を参照してください。
 
 ## 共同開発への参加
 

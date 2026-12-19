@@ -1,15 +1,14 @@
 # 別の Windows 11 PC での確認
 
-共同開発者は PR #32 の対象コミットと手元の `git rev-parse HEAD` を揃えます。OS ビルド、GPU、表示倍率、解像度、Hz、画面数、接続方式を PR に記録します。 [Issue #1](https://github.com/tstyr/DesktopExtension/issues/1) · [開発ガイド](../CONTRIBUTING.md)
+共同開発者は検証対象のコミットと手元の `git rev-parse HEAD` を揃えます。OS ビルド、GPU、表示倍率、解像度、Hz、画面数、接続方式を PR に記録します。 [Issue #1](https://github.com/tstyr/DesktopExtension/issues/1) · [開発ガイド](../CONTRIBUTING.md)
 
-1. Visual Studio 2022 Build Tools の C++ デスクトップ開発、Windows SDK `10.0.26100.0`、CMake 4.2 以上を用意します。以下をクローンしたリポジトリのルートで実行します。
+1. [開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) のツールを用意します。PowerShell で、クローンしたリポジトリのルートから以下を実行します。
 
 ```powershell
-cmake --preset win-x64
-cmake --build --preset release --parallel
+.\Build.ps1
 ctest --preset win-x64-release
-cmake --build --preset debug --parallel
-ctest --test-dir work/vs2022 -C Debug --output-on-failure
+.\Build.ps1 -Configuration Debug
+ctest --test-dir work/ninja -C Debug --output-on-failure
 ```
 
 2. 配布版を通常終了してから `DesktopExtension.exe --dev-profile --keep-taskbar --settings` で起動します。配布版の設定・通知履歴のハッシュを起動前後に記録し、開発版の設定を変更して再起動したときも一致することを確認します。画面キャプチャには個人の通知、位置情報、ファイル名を残さないでください。
