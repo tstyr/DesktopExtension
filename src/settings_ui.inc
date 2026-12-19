@@ -57,6 +57,7 @@ void App::indexApps() {
 void App::showTool(Tool type) {
     if(requestedPanel!=Panel::closed)setPanel(Panel::closed);
     bool fresh=tool==nullptr;
+    endToolFade(); // Its image belongs to what the window showed until now.
     toolType=type;
     if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,
         WS_EX_APPWINDOW|WS_EX_LAYERED,p(780),p(649));
