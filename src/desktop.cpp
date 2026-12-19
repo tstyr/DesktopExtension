@@ -322,19 +322,22 @@ HRESULT Wallpaper::staticImage(const std::wstring& path, HMONITOR monitor) {
     if (FAILED(hr)) return hr;
     MONITORINFO info{sizeof(info)};
     if (!monitor || !GetMonitorInfoW(monitor, &info)) return E_INVALIDARG;
-    UINT count{}; desktop->GetMonitorDevicePathCount(&count);
+    UINT count{};
+    hr = desktop->GetMonitorDevicePathCount(&count);
+    if (FAILED(hr)) return hr;
     for (UINT i = 0; i < count; ++i) {
         PWSTR device{};
         if (FAILED(desktop->GetMonitorDevicePathAt(i, &device))) continue;
         RECT rect{};
-        if (SUCCEEDED(desktop->GetMonitorRECT(device, &rect)) && EqualRect(&rect, &info.rcMonitor)) {
+        if (device && *device && desktop->GetMonitorRECT(device, &rect) == S_OK && EqualRect(&rect, &info.rcMonitor)) {
             hr = desktop->SetWallpaper(device, path.c_str());
             CoTaskMemFree(device);
             return hr;
         }
         CoTaskMemFree(device);
     }
-    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    log(L"Wallpaper monitor unavailable; applying the image to all monitors");
+    return desktop->SetWallpaper(nullptr, path.c_str());
 }
 namespace {
 HRESULT audioEnumerator(ComPtr<IMMDeviceEnumerator>& enumerator) {

@@ -5,7 +5,7 @@ add_executable(DesktopExtension WIN32
   src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp
   src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
-  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/notice_view.cpp src/thumbnails.cpp src/config_effects.cpp
+  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/notice_view.cpp src/thumbnails.cpp src/config_effects.cpp src/tray_apps.cpp src/tray_icon_render.cpp
   src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -14,7 +14,7 @@ set_property(TARGET DesktopExtension PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreade
 target_link_libraries(DesktopExtension PRIVATE
   user32 shell32 shlwapi dwmapi ole32 oleaut32 uuid gdi32 gdiplus comctl32
   comdlg32 imm32 advapi32 propsys windowsapp runtimeobject d3d11 dxgi mf mfplat mfuuid
-  urlmon wtsapi32 winhttp iphlpapi psapi d2d1 dwrite pdh crypt32 windowscodecs dxva2 uxtheme)
+  urlmon wtsapi32 winhttp iphlpapi psapi d2d1 dwrite pdh crypt32 windowscodecs dxva2 uxtheme uiautomationcore msimg32)
 
 
 include(CTest)
@@ -26,6 +26,13 @@ if(BUILD_TESTING)
   add_test(NAME settings-layout COMMAND SettingsLayoutScenario)
   set_tests_properties(settings-layout PROPERTIES TIMEOUT 30)
 
+  add_executable(SearchLogicScenario tests/SearchLogicScenario.cpp)
+  target_compile_features(SearchLogicScenario PRIVATE cxx_std_20)
+  target_compile_definitions(SearchLogicScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(SearchLogicScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET SearchLogicScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_test(NAME search-logic COMMAND SearchLogicScenario)
+  set_tests_properties(search-logic PROPERTIES TIMEOUT 30)
   add_executable(LifetimeScenario WIN32 tests/LifetimeScenario.cpp)
   target_compile_features(LifetimeScenario PRIVATE cxx_std_20)
   target_compile_definitions(LifetimeScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -81,7 +88,7 @@ if(BUILD_TESTING)
   target_compile_definitions(DataScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(DataScenario PRIVATE /W4 /utf-8 /EHsc)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-  target_link_libraries(DataScenario PRIVATE user32 shell32 ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
+  target_link_libraries(DataScenario PRIVATE user32 shell32 shlwapi ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
   add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp
     src/recovery.cpp src/recovery_journal.cpp src/config_effects.cpp)
@@ -96,12 +103,21 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
   set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
 
-  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/app.manifest)
+  add_executable(TrayAppScenario tests/TrayAppScenario.cpp src/tray_apps.cpp src/tray_icon_render.cpp)
+  target_compile_features(TrayAppScenario PRIVATE cxx_std_20)
+  target_compile_definitions(TrayAppScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(TrayAppScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET TrayAppScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_libraries(TrayAppScenario PRIVATE uiautomationcore ole32 oleaut32 msimg32 shell32 user32 gdi32)
+  add_test(NAME tray-apps COMMAND TrayAppScenario --self-test)
+  set_tests_properties(tray-apps PROPERTIES TIMEOUT 30)
+
+  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/glass.cpp src/app.manifest)
   target_compile_features(ControlInputScenario PRIVATE cxx_std_20)
   target_compile_definitions(ControlInputScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ControlInputScenario PRIVATE /W4 /utf-8 /EHsc)
   set_property(TARGET ControlInputScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-  target_link_libraries(ControlInputScenario PRIVATE user32 comctl32)
+  target_link_libraries(ControlInputScenario PRIVATE user32 comctl32 gdi32)
   add_test(NAME control-input COMMAND ControlInputScenario)
   set_tests_properties(control-input PROPERTIES TIMEOUT 30)
 endif()

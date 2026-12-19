@@ -9,6 +9,8 @@ namespace {
 constexpr wchar_t layerClass[] = L"DesktopExtension.Material";
 constexpr wchar_t inputClass[] = L"DesktopExtension.MaterialInput";
 constexpr wchar_t pressedButton[] = L"DesktopExtension.PressedButton";
+constexpr wchar_t lastPressed[] = L"DesktopExtension.LastPressed";
+constexpr wchar_t hoveredControl[] = L"DesktopExtension.HoveredControl";
 constexpr int inputModeOffset = 0;
 LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
@@ -30,15 +32,29 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&tracking);
             PostMessageW(content, WM_SURFACE_HOVER, reinterpret_cast<WPARAM>(controlUnderPointer()), 0);
+        }else{
+            const auto child=controlUnderPointer();
+            const auto target=GetPropW(child,surfaceHoverControl)?child:nullptr;
+            if(target!=GetPropW(hwnd,hoveredControl)){
+                if(target){
+                    SetPropW(hwnd,hoveredControl,target);
+                    TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+                    TrackMouseEvent(&tracking);
+                }else RemovePropW(hwnd,hoveredControl);
+                PostMessageW(content,WM_SURFACE_HOVER,reinterpret_cast<WPARAM>(target),0);
+            }
         }
         return 0;
     }
     if (msg == WM_MOUSELEAVE && content) {
-        if (!aboveContent) PostMessageW(content,WM_SURFACE_HOVER,0,0);
+        if(!aboveContent||RemovePropW(hwnd,hoveredControl))PostMessageW(content,WM_SURFACE_HOVER,0,0);
         return 0;
     }
-    if (msg == WM_LBUTTONDOWN && content) {
+    if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && content) {
         const auto target = controlUnderPointer();
+        // A second quick press on the same control, as that control itself would count it.
+        const bool repeated = msg == WM_LBUTTONDBLCLK && GetPropW(hwnd, lastPressed) == target;
+        SetPropW(hwnd, lastPressed, target);
         wchar_t type[32]{};
         GetClassNameW(target, type, static_cast<int>(std::size(type)));
         const std::wstring_view controlType(type);
@@ -46,15 +62,27 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             // Color-keyed pixels route the press through this backing window.
             POINT point{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
             MapWindowPoints(hwnd, target, &point, 1);
-            SendMessageW(target, msg, w, MAKELPARAM(point.x, point.y));
-        } else if (controlType == L"Button" && SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+            SendMessageW(target, WM_LBUTTONDOWN, w, MAKELPARAM(point.x, point.y));
+        } else if (controlType == L"Button") {
+            // A button reports the second press of a double-click when it goes down and sends
+            // nothing on its release. A bar click has always counted each release.
+            if (repeated && !aboveContent)
+                PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(target), BN_DOUBLECLICKED), reinterpret_cast<LPARAM>(target));
+            else if (SetPropW(hwnd, pressedButton, target)) SetCapture(hwnd);
+        }
         return 0;
     }
     if (msg == WM_LBUTTONUP && content) {
         const auto pressed = reinterpret_cast<HWND>(RemovePropW(hwnd, pressedButton));
         if (GetCapture() == hwnd) ReleaseCapture();
-        if (pressed && pressed == controlUnderPointer())
-            PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED), reinterpret_cast<LPARAM>(pressed));
+        if (pressed && pressed == controlUnderPointer()) {
+            const auto command = MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED);
+            // A live item can be replaced as soon as input capture ends.
+            if (GetPropW(pressed, immediateSurfaceClick))
+                SendMessageW(content, WM_COMMAND, command, reinterpret_cast<LPARAM>(pressed));
+            else
+                PostMessageW(content, WM_COMMAND, command, reinterpret_cast<LPARAM>(pressed));
+        }
         return 0;
     }
     if (msg == WM_MOUSEWHEEL && content && !aboveContent) {
@@ -66,8 +94,13 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);
+    if(msg==WM_NCDESTROY){RemovePropW(hwnd,lastPressed);RemovePropW(hwnd,hoveredControl);}
     if (msg == WM_CONTEXTMENU) {
-        if (content) PostMessageW(content, msg, reinterpret_cast<WPARAM>(content), l);
+        // As with a real control, the content learns which child was clicked. The position is in screen pixels.
+        if (content) {
+            const auto target = childAt(content, {GET_X_LPARAM(l), GET_Y_LPARAM(l)});
+            PostMessageW(content, msg, reinterpret_cast<WPARAM>(target ? target : content), l);
+        }
         return 0;
     }
     return DefWindowProcW(hwnd, msg, w, l);
@@ -127,9 +160,9 @@ HRGN SurfaceShape::region() const {
     std::memcpy(region->Buffer, rows.data(), bytes);
     return ExtCreateRegion(nullptr, static_cast<DWORD>(sizeof(RGNDATAHEADER)) + bytes, region);
 }
-void clipSurface(HWND window, int w, int h, int radius) {
+void clipSurface(HWND window, int w, int h, int radius, bool redraw) {
     if (auto region = SurfaceShape{w, h, radius}.region()) {
-        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+        if (!SetWindowRgn(window, region, redraw)) DeleteObject(region);
     }
 }
 GlassSurface::~GlassSurface() { reset(); }
@@ -217,6 +250,7 @@ bool GlassSurface::sync(HWND content, int radius, int fringe, const Material& ma
     if (input != SurfaceInput::none && !input_) {
         WNDCLASSW inputWindow{};
         inputWindow.hInstance = instance(); inputWindow.lpszClassName = inputClass; inputWindow.lpfnWndProc = inputProc;
+        inputWindow.style = CS_DBLCLKS;
         inputWindow.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         inputWindow.cbWndExtra = sizeof(LONG_PTR);
         if (RegisterClassW(&inputWindow) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS) {
@@ -270,6 +304,9 @@ bool GlassSurface::present(RECT content, BYTE opacity) {
         SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_SHOWWINDOW);
     else if(input_&&IsWindowVisible(input_))ShowWindow(input_,SW_HIDE);
     return true;
+}
+HWND GlassSurface::pressedControl() const {
+    return input_?reinterpret_cast<HWND>(GetPropW(input_,pressedButton)):nullptr;
 }
 void GlassSurface::hide() {
     if (window_ && IsWindowVisible(window_)) ShowWindow(window_, SW_HIDE);

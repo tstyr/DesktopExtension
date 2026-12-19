@@ -304,9 +304,8 @@ void App::updateDockHover() {
     if(!exiting&&dockShown&&!dockMenuOpen&&GetCursorPos(&point)){
         const auto hit=WindowFromPoint(point);
         if(hit&&(hit==dock||GetParent(hit)==dock||dockSurface.isInputWindow(hit))){
-            ScreenToClient(dock,&point);
-            const auto child=ChildWindowFromPointEx(dock,point,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
-            if(child&&child!=dock){
+            // Not ChildWindowFromPointEx: the see-through part of an item counts as outside the Dock there.
+            if(const auto child=childAt(dock,point)){
                 const int slot=GetDlgCtrlID(child)-dockId;
                 if(slot>=0&&static_cast<size_t>(slot)<dockChildren.size()&&dockChildren[slot]==child)
                     at=slot;
@@ -399,6 +398,7 @@ void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
     const auto background=controlRow||onSettingsBody&&!sample?c.card:
         (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
     const auto caption=windowText(item.hwndItem);
+    if(drawTrayButton(item,parent,background,focused,pressed,isHover))return;
     ui::fill(dc,r,background);
     const auto centered=[&](Glyph glyph,int size,COLORREF color){
         ui::icon(dc,glyph,symbolAt((width(r)-size)/2,(height(r)-size)/2,size),color);

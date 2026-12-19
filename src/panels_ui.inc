@@ -39,6 +39,13 @@ void App::panelWidgets(bool refresh) {
     };
     const auto row=[&](const std::wstring& value){SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(value.c_str()));};
     switch(panel){
+    case Panel::tray:
+        for(int i=0;i<trayRows;++i)
+            if(auto row=add(L"",trayRowFirst+i,0,0,1))SetPropW(row,ui::immediateSurfaceClick,reinterpret_cast<HANDLE>(1));
+        add(L"Windows の通知領域を表示",trayNative,0,0,1);
+        add(L"前のページ",trayPrev,0,0,1);
+        add(L"次のページ",trayNext,0,0,1);
+        break;
     case Panel::media:{
         add(L"前の曲",1,126,135,38,38);
         add(L"再生",2,179,130,48,48);
@@ -186,6 +193,7 @@ void App::updateMediaProgress(bool timelineChanged) {
     }
 }
 void App::panelCommand(int id,int event) {
+    if(panel==Panel::tray){trayPanelCommand(id,event);return;}
     if(panel==Panel::weather&&(id==weatherEarlier||id==weatherLater)){
         scrollWeatherHours(id==weatherEarlier?-1:1);
         return;
@@ -233,7 +241,7 @@ void App::panelCommand(int id,int event) {
         panelWidgets();layoutDropdown();
     }
     if(id==13)showTool(Tool::settings);
-    if(id==14)applyWallpaper(selectFile(dropdown,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));
+    if(id==14)addWallpaper(dropdown);
     if(id==15){page=4;showTool(Tool::settings);}
     if(id==16){cfg.video.clear();startVideo({});dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);}
     if(id==19)launchTarget(controlPage==ControlPage::network?(radio.usesEthernet()?L"ms-settings:network-ethernet":L"ms-settings:network-wifi"):controlPage==ControlPage::radio?
@@ -253,7 +261,7 @@ void App::panelCommand(int id,int event) {
     }
     if(id==41&&event==LBN_DBLCLK&&list){
         auto at=SendMessageW(list,LB_GETCURSEL,0,0);
-        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
+        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]),dropdown);
     }
     if((id==26||id==43)&&list){
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
@@ -282,6 +290,7 @@ void App::drawDropdown(HDC dc,RECT area) {
     if(panel==Panel::closed)return;
     if(panel==Panel::calendar){drawCalendar(dc,area);return;}
     if(panel==Panel::weather){drawWeather(dc,area);return;}
+    if(panel==Panel::tray){drawTrayPanel(dc,area);return;}
 
     if(panel==Panel::media)drawMediaDetails(dc,area);
     drawPanelContent(dc,area);

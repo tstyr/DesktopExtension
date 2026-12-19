@@ -5,6 +5,8 @@ namespace dx::ui {
 
 // This ink is removed by the native content window. It is never a material color.
 inline constexpr COLORREF clearInk = RGB(17, 29, 25);
+inline constexpr wchar_t immediateSurfaceClick[] = L"DesktopExtension.ImmediateSurfaceClick";
+inline constexpr wchar_t surfaceHoverControl[] = L"DesktopExtension.SurfaceHoverControl";
 inline constexpr UINT WM_SURFACE_HOVER = WM_APP + 31;
 struct Material {
     COLORREF tone{}, shade{}, rim{}, tint{};
@@ -27,6 +29,7 @@ public:
     GlassSurface& operator=(const GlassSurface&) = delete;
     ~GlassSurface();
     bool isInputWindow(HWND window) const { return window && window == input_; }
+    HWND pressedControl() const;
     bool sync(HWND content, int radius, int fringe, const Material& material, SurfaceInput input = SurfaceInput::none, BYTE opacity = 255);
     bool present(RECT content, BYTE opacity);
     void hide();
@@ -47,5 +50,5 @@ private:
     BYTE opacity_{255};
     Material material_{};
 };
-void clipSurface(HWND window, int width, int height, int radius);
+void clipSurface(HWND window, int width, int height, int radius, bool redraw = true);
 }
