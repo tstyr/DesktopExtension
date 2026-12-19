@@ -5,8 +5,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$exe = Join-Path $root 'work\vs2022\Release\DesktopExtension.exe'
-$fixture = Join-Path $root 'work\vs2022\Release\WindowScenario.exe'
+$exe = Join-Path $root 'work\ninja\Release\DesktopExtension.exe'
+$fixture = Join-Path $root 'work\ninja\Release\WindowScenario.exe'
 $video = Join-Path $root 'work\m0-h264-1080p30.mp4'
 $diag = Join-Path $env:LOCALAPPDATA 'DesktopExtension\diagnostics.log'
 $perf = Join-Path $root 'work\perf'
