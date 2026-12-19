@@ -54,6 +54,25 @@ git switch -c fix/2-animation-performance
 
 ブランチ名の例は `feat/media-panel`、`fix/3-mixed-dpi`、`refactor/settings-controller`、`perf/rendering`、`docs/development-guide`、`chore/github-infrastructure`、`test/recovery` です。
 
+## コミットメッセージ
+
+AI が `git log` から変更の種類・対象・理由を読み取れるよう、手書きするコミットと Squash Merge の最終メッセージに同じ書式を使います。件名と本文の間には空行を入れます。
+
+```text
+fix(settings): スクロール後に設定画面を再描画する
+
+スクロール後に古い描画内容が残るため、スクロールした領域を無効化する。
+
+Refs: #42
+```
+
+- 件名は `type(scope): 要約` の1行です。要約と本文は日本語・英語のどちらでも書けます。`type` は `feat`（機能）、`fix`（修正）、`perf`（性能）、`refactor`（振る舞いを保つ内部変更）、`docs`（文書）、`test`（テスト）、`build`（ビルド・配布）、`ci`（CI）、`chore`（その他の保守）、`revert`（取り消し）から主目的に合うものを1つ選びます。
+- `scope` は `settings`、`wallpaper`、`recovery` など既存のモジュールや機能の名前を使い、英小文字・数字・ハイフンで1つ指定します。変更がシステム全体に及ぶときは `repo` を使います。
+- 本文には、差分だけでは分からない変更理由を書きます。互換性や復旧手順に影響があれば、その影響と必要な対応を記します。取り消しの場合は対象コミットの SHA を含めます。
+- 関連 Issue があれば、本文の後に空行を入れ、末尾に `Refs: #42` の形式で1件ずつ記録します。Git の `git interpret-trailers --parse` で読み取れます。Issue の終了条件は PR 本文の `Closes #42` で管理します。
+
+既存の履歴と Git・GitHub が自動生成する通常のマージコミットには適用しません。
+
 ## AI 開発環境での作業
 
 Codex Cloud、Codex CLI、Claude Code でこのリポジトリを開き、Issue 番号、作業範囲、完了条件を渡します。 [共通ルール](AGENTS.md)
