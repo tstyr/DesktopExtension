@@ -1,7 +1,14 @@
-namespace {
+#pragma once
+#include "core/common.h"
+#include "graphics/design.h"
+#include "services/weather.h"
+#include <gdiplus.h>
+#include <optional>
+
+namespace dx {
 enum class WeatherIcon { clear, partlyCloudy, cloudy, rain, snow, storm, fog, moon, nightCloudy, nightOvercast, count };
 
-std::optional<WeatherIcon> weatherIcon(std::optional<int> code,std::optional<bool> daylight) {
+inline std::optional<WeatherIcon> weatherIcon(std::optional<int> code,std::optional<bool> daylight) {
     const auto condition=weatherCondition(code);
     if(!condition)return {};
     switch(*condition){
@@ -16,7 +23,7 @@ std::optional<WeatherIcon> weatherIcon(std::optional<int> code,std::optional<boo
     return {};
 }
 
-Gdiplus::Color weatherColor(COLORREF rgb) {
+inline Gdiplus::Color weatherColor(COLORREF rgb) {
     return {GetRValue(rgb),GetGValue(rgb),GetBValue(rgb)};
 }
 

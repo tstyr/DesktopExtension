@@ -1,29 +1,7 @@
 namespace {
-constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
-template<class Paint>
-void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {
-    if(IsRectEmpty(&dirty))return;
-    HDC bufferDc{};
-    const auto buffer=BeginBufferedPaint(target,&dirty,BPBF_COMPATIBLEBITMAP,nullptr,&bufferDc);
-    if(!buffer){paint(target);return;}
-    paint(bufferDc);
-    EndBufferedPaint(buffer,TRUE);
-}
-constexpr int mediaSliderMax=1000;
-constexpr int controlRowLeft=20,controlRowRight=410;
-constexpr int controlVolumeTop=152,controlRowStep=51,controlRowHeight=44;
-constexpr int controlSliderLeft=151,controlSliderWidth=211;
-int mediaSliderValue(long long position,long long length) {
-    return length>0?static_cast<int>(std::lround(mediaSliderMax*(static_cast<double>(position)/length))):0;
-}
 RECT sliderTrack(RECT area,int pad,int line) {
     const int middle=height(area)/2;
     return {pad,middle-line/2,area.right-pad,middle+line/2+1};
-}
-RECT symbolAt(int x,int y,int s) {return {x,y,x+s,y+s};}
-Glyph networkGlyph(const RadioStatus& radio) {return radio.usesEthernet()?Glyph::ethernet:Glyph::wifi;}
-void surfaceText(HDC dc,std::wstring_view text,RECT area,HFONT font,COLORREF color) {
-    ui::label(dc,text,area,font,color,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS);
 }
 std::wstring mediaLength(long long position) {
     const auto seconds=std::max(0LL,position/10000000);

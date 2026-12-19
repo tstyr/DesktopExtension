@@ -1,9 +1,3 @@
-namespace {
-bool matchesSearch(std::wstring_view text,const std::wstring& query) {
-    return query.empty()||FindNLSStringEx(LOCALE_NAME_USER_DEFAULT,FIND_FROMSTART|NORM_IGNORECASE,text.data(),
-        static_cast<int>(text.size()),query.c_str(),static_cast<int>(query.size()),nullptr,nullptr,nullptr,0)>=0;
-}
-}
 void App::positionGrid() {
     RECT area{};GetClientRect(tool,&area);
     const int availableWidth=std::max(1,width(area)-2*p(gridInset));

@@ -820,6 +820,7 @@ int App::run() {
     shutdown();
     return static_cast<int>(msg.wParam);
 }
+namespace {
 struct StartupPlatform {
     static void stopGraphics(ULONG_PTR token){Gdiplus::GdiplusShutdown(token);}
     static void closeHandle(HANDLE handle){CloseHandle(handle);}

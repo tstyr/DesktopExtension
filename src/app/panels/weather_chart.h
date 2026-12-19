@@ -1,4 +1,9 @@
-namespace {
+#pragma once
+#include "app/panels/weather_art.h"
+#include <gdiplus.h>
+#include <optional>
+
+namespace dx {
 struct WeatherChartSample {
     int x{};
     std::optional<int> high,low;

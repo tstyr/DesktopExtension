@@ -6,7 +6,7 @@
 
 | 範囲 | 主な実装ファイル | 依存する状態・処理 | 担当案 |
 | --- | --- | --- | --- |
-| App Core | [main.cpp](../src/app/main.cpp)、[lifecycle.inc](../src/app/lifecycle.inc)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
+| App Core | [app.h](../src/app/app.h)、[main.cpp](../src/app/main.cpp)、[lifecycle.inc](../src/app/lifecycle.inc)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
 | トップバー・メディア・コントロールセンター | [main.cpp](../src/app/main.cpp)、[dropdown.inc](../src/app/panels/dropdown.inc)、[surface_ui.inc](../src/app/surface_ui.inc)、[panels_ui.inc](../src/app/panels/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
 | Dock | [dock_ui.inc](../src/app/dock/dock_ui.inc)、[icon_images.cpp](../src/graphics/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
 | 設定・検索・アプリ一覧 | [settings_ui.inc](../src/app/tool/settings_ui.inc)、[settings_layout.inc](../src/app/tool/settings_layout.inc)、[settings_layout.cpp](../src/app/tool/settings_layout.cpp)、[config_effects.cpp](../src/services/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
@@ -19,7 +19,7 @@
 
 ## 共有状態とイベント
 
-- `App` の定義と UI・ライフサイクルの `.inc` は `main.cpp` の同じ翻訳単位に入ります。設定レイアウトは `settings_ui.inc` から取り込みます。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
+- `App` の宣言と、実装が共有する定数・型・補助関数は `app/app.h` にあります。実装は `main.cpp` と、そこから取り込む UI・ライフサイクルの `.inc` で、同じ翻訳単位に入ります。設定レイアウトは `settings_ui.inc` から取り込みます。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
 - 設定の行・列、折り返し、各セルの矩形は `settings_layout.*` が計算します。App は既存の DPI・UI 倍率で換算した寸法を渡し、設定ペインや子 HWND、スクロール位置、フォーカス、`SetWindowPos` を引き続き管理します。カラムの境界、空行、入力欄の高さを [計算テスト](../tests/SettingsLayoutScenario.cpp) で確認します。
 - `App::callback` は `GWLP_USERDATA` から App を取り出して `handle` へ渡します。サービス・バックグラウンド処理は `WM_SERVICE` や専用の `WM_APP` メッセージで結果を通知します。ラジオやファイル検索の `AsyncSurface` とアプリ索引は mutex で保護され、終了時に所有 HWND が外れます。ファイル検索は世代で古い応答を判別します。
 - `WM_DISPLAYCHANGE`・`WM_DPICHANGED` で画面情報と配置を再計算します。現行の `display()` の基準は座標原点側のプライマリ画面とバーの DPI です。テーマ変更は素材を更新し、電源・セッション通知や前面ウィンドウの変化は Dock・壁紙のポリシーに伝わります。
@@ -31,7 +31,7 @@
 
 | ファイル | 競合しやすい変更 | レビューで共有する点 |
 | --- | --- | --- |
-| `main.cpp`、`lifecycle.inc`、`common.h` | UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
+| `app.h`、`main.cpp`、`lifecycle.inc`、`common.h` | `App` のメンバー、UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
 | `dropdown.inc`、`surface_ui.inc`、`panels_ui.inc`、`design.*`、`glass.*` | メディアとコントロールの配置、テーマ、形状、透過入力 | 共通のトークンと描画境界、実機の明暗・DPI・フレーム間隔 |
 | `settings_ui.inc`、`settings_layout.inc`、`services.*` | 画面変更、設定項目、通知とメディアサービス | 旧設定と既定値、入出力、設定保存の所有者 |
 | `desktop.*`、`recovery.*` | 全画面と電源状態、Explorer 再接続、復旧記録 | OS API の失敗時の動作、通常終了と異常時復旧の両方 |
@@ -41,7 +41,7 @@
 
 ## alpha.5 着手時の所有権調査
 
-基準の `v0.1.0-alpha.4` と共同開発基盤のソースを確認した。既存 ADR は設計経緯を示す。実装では ADR-01 の ShellHost に相当する具象クラスは `App` で、アプリ内の UI、設定、サービスの接続を担う。設定スキーマは引き続き `Config` の version 1。Win32 メッセージ ID、タイマー ID、子コントロール ID は `main.cpp` と `.inc` 内で直接参照される。
+基準の `v0.1.0-alpha.4` と共同開発基盤のソースを確認した。既存 ADR は設計経緯を示す。実装では ADR-01 の ShellHost に相当する具象クラスは `App` で、アプリ内の UI、設定、サービスの接続を担う。設定スキーマは引き続き `Config` の version 1。Win32 メッセージ ID、タイマー ID、子コントロール ID は主に `app.h` で定義し、`main.cpp` と `.inc` 内で直接参照する。
 
 | リソース・境界 | 所有者と終了順 |
 | --- | --- |
