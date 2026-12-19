@@ -121,6 +121,9 @@ struct App::SettingsPageBuilder {
         group(L"表示方法");
         add(50,SettingsColumns::equal,true,{selected(L"重なりで自動非表示",16,!app.cfg.dockAlways),selected(L"常時表示",17,app.cfg.dockAlways)});
         note(L"アイコンの右クリックメニューからピン留めを変更できます。");
+        group(L"作業領域");
+        toggle(L"Dock の表示中は作業領域を確保",65,app.cfg.dockWorkArea);
+        note(L"最大化したウィンドウが Dock を避けます。標準タスクバーを隠している間は「自動的に隠す」に切り替えて下端の余白をなくし、終了時に戻します。",50);
     }
 
     void wallpaper() {

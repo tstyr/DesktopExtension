@@ -20,7 +20,8 @@ void App::init() {
     dropdown=window(dropdownClass,L"DesktopExtension 詳細",WS_POPUP|WS_CLIPCHILDREN,popup);
     dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
     reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
-    if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
+    dockReservedWindow=window(reserveClass,L"DesktopExtension Dock 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
+    if(!bar||!dropdown||!dock||!reservedWindow||!dockReservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
     async=std::make_shared<AsyncSurface>();async->owner=bar;
     thumbs=std::make_unique<Thumbnails>(bar);
     refreshAdditionalClocks();
@@ -98,7 +99,7 @@ void App::shutdown() {
     audio.clear();
     if(weatherAccessibility){panel=Panel::closed;describeWeather();weatherAccessibility.Reset();}
     tracker.stop();closePreview();
-    unreserve();restoreTaskbar();
+    unreserveDock();unreserve();restoreTaskbar();
     recovery.stop();
     dockTip.surface.reset();
     if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
@@ -110,6 +111,7 @@ void App::shutdown() {
     if(preview)DestroyWindow(preview); // Also destroys the owned thumbnail window.
     if(dock)DestroyWindow(dock);
     if(reservedWindow)DestroyWindow(reservedWindow);
+    if(dockReservedWindow)DestroyWindow(dockReservedWindow);
     if(indexWorker.joinable())indexWorker.join();
     index.images.clear();
     if(baseBrush)DeleteObject(baseBrush);

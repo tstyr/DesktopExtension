@@ -6,6 +6,12 @@ class Recovery {
 public:
     bool start();
     bool hideTaskbar();
+    // Turns taskbar auto-hide on so that a hidden taskbar holds no work area. restoreTaskbar() undoes it,
+    // also from the guard. It shows the taskbar for a moment, so hideTaskbar() comes after it.
+    bool releaseTaskbarSpace();
+    // With auto-hide on, Explorer shows a hidden taskbar again, tucked against the screen edge. This hides
+    // the recorded trays once more. A taskbar that has slid out is in use and is left alone.
+    void hideTuckedTaskbar();
     void heartbeat() const;
     bool healthy() const;
     void stop();

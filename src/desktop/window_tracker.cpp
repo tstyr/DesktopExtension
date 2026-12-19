@@ -52,12 +52,15 @@ void WindowTracker::refresh() {
         auto title = windowText(window);
         if (title.empty()) return TRUE;
         RECT bounds{};
-        if (frameBounds(window, bounds)) self.entries_.push_back({window, std::move(title), processPath(window), bounds});
+        if (frameBounds(window, bounds))
+            self.entries_.push_back({window, std::move(title), processPath(window), bounds, IsZoomed(window) != FALSE});
         return TRUE;
     }, reinterpret_cast<LPARAM>(this));
 }
-bool WindowTracker::overlaps(RECT area) const {
-    return std::any_of(entries_.begin(), entries_.end(), [area](const auto& e) { return rectOverlap(e.bounds, area); });
+bool WindowTracker::overlaps(RECT area, bool ignoreMaximized) const {
+    return std::any_of(entries_.begin(), entries_.end(), [&](const auto& e) {
+        return !(ignoreMaximized && e.maximized) && rectOverlap(e.bounds, area);
+    });
 }
 bool WindowTracker::fullscreen(HWND window) const {
     if (!window || IsIconic(window) || !IsWindowVisible(window) || IsZoomed(window)) return false;
