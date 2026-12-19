@@ -46,11 +46,10 @@ jobs:
       - name: Build x64 Release
         shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $cmake = Join-Path $env:RUNNER_TEMP 'desktop-extension-tools/Scripts/cmake.exe'
-          & $cmake --preset win-x64 -DBUILD_TESTING=ON
-          & $cmake --build --preset release --parallel
-          Get-Item work/vs2022/Release/DesktopExtension.exe | Select-Object Name, Length
+          $tools = Join-Path $env:RUNNER_TEMP 'desktop-extension-tools/Scripts'
+          $env:PATH = "$tools;$env:PATH"
+          ./Build.ps1
+          Get-Item work/ninja/Release/DesktopExtension.exe | Select-Object Name, Length
 
       - name: Run non-interactive CTest checks
         shell: pwsh
@@ -60,6 +59,6 @@ jobs:
           try {
             & $ctest --preset win-x64-release
           } finally {
-            $report = 'work/vs2022/geometry-Release.txt'
+            $report = 'work/ninja/geometry-Release.txt'
             if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report }
           }
