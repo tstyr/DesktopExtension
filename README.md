@@ -40,7 +40,7 @@ Luardex は Explorer を置き換えません。Snap、Alt+Tab、DWM など Wind
 
 - 天気を有効にして市区町村を指定すると、地名と予報地点の座標を [Open-Meteo](https://open-meteo.com/) に送ります。予報データは CC BY 4.0、無料 API は非商用利用向けです。
 - 通知本文は診断ログに出力しません。通知の永続履歴は有効にした場合だけ保存し、同じ Windows ユーザーで復号できる形式にします。
-- 設定は `%LOCALAPPDATA%\DesktopExtension` に保存します。
+- 設定は `%LOCALAPPDATA%\DesktopExtension` に保存します。`--dev-profile` で起動した場合は `%LOCALAPPDATA%\DesktopExtension.Dev` です。
 
 ## 軽量性
 
@@ -70,7 +70,7 @@ alpha.5 の統合候補 `3dac270`（alpha.5 の不具合修正より前）。Win
 | 待機時の PWS 平均（3 回） | 20.05 / 20.25 / 20.11 MiB |
 | 待機時の CPU、全コア比（3 回） | 0.086 / 0.064 / 0.086% |
 
-条件と生の値: [alpha.5 の計測](docs/alpha5-performance.md) · [alpha.4 の性能比較](docs/alpha4-performance.md) · [公開版の性能メモ](https://github.com/tstyr/Luardex/releases/download/v0.1.0-alpha.5/DesktopExtension-alpha5-performance.md)
+条件と生の値: [alpha.5 の計測](docs/alpha5-performance.md) · [alpha.4 の性能比較](docs/alpha4-performance.md) · [公開版に添付した性能メモ](https://github.com/tstyr/Luardex/releases/download/v0.1.0-alpha.5/DesktopExtension-alpha5-performance.md)
 
 ## 対応環境
 
@@ -127,13 +127,13 @@ alpha.5 の統合候補 `3dac270`（alpha.5 の不具合修正より前）。Win
 Start-Process .\DesktopExtension.exe -ArgumentList '--restore-windows' -Wait
 ```
 
-取り除くときは、終了、`--restore-windows`、タスクバーの確認の順に行ってから、展開先を削除します。設定は `%LOCALAPPDATA%\DesktopExtension` に残ります。
+取り除くときは、終了、`--restore-windows`、タスクバーの確認の順に行ってから、展開先を削除します。設定は `%LOCALAPPDATA%\DesktopExtension` に残ります（`--dev-profile` を使った場合は `DesktopExtension.Dev` にも残ります）。
 
 [復旧手順の詳細](docs/recovery.md) · [重大な障害の報告](SECURITY.md)
 
 ## 既知の制約
 
-公開版 alpha.5 には次の制約があります。いずれも `main` では修正済みですが、公開版にはまだ入っていません。
+公開版 alpha.5 には次の制約があります。いずれも `main` に修正を取り込んでいますが、公開版にはまだ入っていません。サインアウトの取り消し、通知一覧、ファイル検索の修正は、実際の操作ではまだ確認していません。
 
 - サインアウトやシャットダウンを取り消すと、隠していた標準タスクバーが表示されたままになります。アプリを再起動すると戻ります。
 - 通知パネルの一覧は、更新のたびに選択が先頭へ戻ります。
