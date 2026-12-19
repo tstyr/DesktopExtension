@@ -35,6 +35,7 @@ struct Notice {
     long long time{};
     std::wstring app, title, body, source;
 };
+using NoticeKey=std::pair<unsigned,long long>; // id and creation time
 struct NowPlaying {
     std::wstring title, artist, app;
     bool playing{}, toggle{}, next{}, previous{}, seek{};
@@ -71,7 +72,7 @@ public:
     void checkPermission();
     static int probeNotifications();
     void removeNotification(unsigned id);
-    void removeFromHistory(unsigned id,long long time);
+    void removeFromHistory(const std::vector<NoticeKey>& keys);
     void persistHistory(bool enabled);
     void markRead();
     void selectMedia(const std::wstring& source);

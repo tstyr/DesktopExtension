@@ -47,8 +47,10 @@ void App::serviceChanged(WPARAM reason) {
         updateMediaProgress(timelineChanged);
         if(artChanged||mediaDetailsChanged)InvalidateRect(dropdown,nullptr,FALSE);
     }else if(panel==Panel::notice&&reason!=1){
-        if(!GetCapture()){panelWidgets();layoutDropdown();}
-        else InvalidateRect(dropdown,nullptr,FALSE);
+        // Marking read or an unchanged sync only repaints; compare with what the controls actually show.
+        if(!GetCapture()&&(noticeMode(snapshot)!=shownNoticeMode||!sameNotices(noticeRows(snapshot,history),visibleNotices))){
+            panelWidgets(true);layoutDropdown();
+        }else InvalidateRect(dropdown,nullptr,FALSE);
     }
     if(reason!=1||titleChanged)measureBar();
 }
