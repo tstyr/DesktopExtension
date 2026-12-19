@@ -24,7 +24,7 @@ Luardex は Explorer を置き換えません。Snap、Alt+Tab、DWM など Wind
 
 ## 主な機能
 
-| 機能&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | できること |
+| 機能&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | できること |
 | --- | --- |
 | トップバー | 内容に合わせて幅が変わるカプセル。再生中の曲名とアートを表示し、再生の操作とシークができます。時計から月間カレンダー、CPU/RAM の表示からタスク マネージャーを開けます。 |
 | Dock | アプリの切り替え。ウィンドウとの重なりに応じて隠れます。 |
