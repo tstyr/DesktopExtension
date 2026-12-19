@@ -20,6 +20,8 @@
 
 ## 再現
 
+[開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) に従い、x64 の開発環境を読み込んだ PowerShell で実行します。
+
 ```powershell
 cmake --preset win-x64
 cmake --build --preset release --parallel

@@ -5,10 +5,10 @@
 ## 環境と初回ビルド
 
 - Windows 11 x64、Git、Visual Studio 2022 または Build Tools 2022 の「C++ によるデスクトップ開発」。MSVC v143 x64/x86 と Windows 11 SDK `10.0.26100.0` を選びます。
-- CMake 4.2 以上。alpha.4 の実績は CMake 4.4.4、MSVC 14.44.35207 です。 [検証環境](docs/environment.md)
+- CMake 4.2 以上と Ninja。Visual Studio Installer の「Windows 用 C++ CMake ツール」に Ninja が含まれます。alpha.4 の実績は CMake 4.4.4、MSVC 14.44.35207 です。 [検証環境](docs/environment.md)
 - C++20 と Windows SDK を使用します。FFmpeg は動画試験素材を作る場合、Python と Pillow はブランド素材を再生成する場合に使います。
 
-招待を受けて GitHub にサインインしたら、PowerShell で実行します。
+招待を受けて GitHub にサインインしたら、スタートメニューから `x64 Native Tools Command Prompt for VS 2022` を開き、`powershell -NoProfile` で PowerShell を起動してから実行します。
 
 ```powershell
 git clone https://github.com/tstyr/DesktopExtension.git
@@ -16,8 +16,10 @@ Set-Location DesktopExtension
 cmake --preset win-x64
 cmake --build --preset release --parallel
 ctest --preset win-x64-release
-.\work\vs2022\Release\DesktopExtension.exe --keep-taskbar --settings
+.\work\ninja\Release\DesktopExtension.exe --keep-taskbar --settings
 ```
+
+Ninja Multi-Config は Release と Debug をそれぞれ `work/ninja/Release` と `work/ninja/Debug` に生成します。
 
 開発版を起動する前に稼働中の DesktopExtension を終了してください。同じ Windows セッションでは単一インスタンスを共有します。設定を隔離する場合は下の開発プロファイルを使います。ソース構造と担当範囲は [アーキテクチャ](docs/architecture.md) を参照してください。
 
@@ -26,7 +28,7 @@ ctest --preset win-x64-release
 配布版を通常終了し、開発版の起動コマンドの先頭に `--dev-profile` を指定します。初回は標準タスクバーを表示したまま確認します。
 
 ```powershell
-.\work\vs2022\Release\DesktopExtension.exe --dev-profile --keep-taskbar --settings
+.\work\ninja\Release\DesktopExtension.exe --dev-profile --keep-taskbar --settings
 ```
 
 開発プロファイルの設定、バックアップ、診断ログ、永続通知履歴は `%LOCALAPPDATA%\DesktopExtension.Dev` に保存します。通常起動は `%LOCALAPPDATA%\DesktopExtension` を使います。キャッシュは現行のプロセス内（シェル側のキャッシュは Windows 管理）です。先頭以外や重複したフラグは終了コード 2 で停止します。同時起動しようとした場合は単一インスタンスの制御で終了コード 4 になります。

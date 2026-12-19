@@ -14,7 +14,7 @@
 
 ## 検証方法
 
-実行中の DesktopExtension を終了し、全画面アプリを抜けた対話デスクトップで実行する。
+実行中の DesktopExtension を終了し、全画面アプリを抜けた対話デスクトップで実行する。[開発ガイド](../CONTRIBUTING.md#環境と初回ビルド) に従い、PowerShell に x64 の開発環境を読み込んでおく。
 
 ```powershell
 cmake --preset win-x64
