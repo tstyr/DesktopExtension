@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 namespace {
 constexpr int dockPreviewDelay=280;
 
@@ -624,3 +627,4 @@ void App::reorderDock(int from,int to) {
     cfg.pins.insert(insert,source);
     dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);refreshWindows();
 }
+} // namespace dx

@@ -1,3 +1,7 @@
+#include "app/app.h"
+#include <oleacc.h>
+
+namespace dx {
 void App::updateWidgets() {
     const ULONGLONG now=ticks();
     static ULONGLONG retry{};

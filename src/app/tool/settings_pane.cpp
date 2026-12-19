@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 namespace {
 constexpr int settingsHeader = 97;
 constexpr int settingsScrollRail = 14;
@@ -498,3 +501,4 @@ LRESULT CALLBACK App::settingsSearchSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UI
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingsSearchSkin,key);
     return DefSubclassProc(hwnd,msg,w,l);
 }
+} // namespace dx

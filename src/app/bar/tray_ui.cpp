@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 HWND App::moduleButton(int module) const {
     if(module==trayModule)return trayButtons.back().button;
     return module>0&&static_cast<size_t>(module)<=barItems.size()?barItems[module-1].button:nullptr;
@@ -260,3 +263,4 @@ bool App::drawTrayButton(const DRAWITEMSTRUCT& item,HWND parent,COLORREF backgro
     }
     return true;
 }
+} // namespace dx

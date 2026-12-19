@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 namespace {
 std::wstring additionalClockValue(const wchar_t* key,const wchar_t* value) {
     wchar_t data[256]{};
@@ -128,3 +131,4 @@ void App::drawCalendar(HDC dc,RECT area) {
         y+=25;
     }
 }
+} // namespace dx

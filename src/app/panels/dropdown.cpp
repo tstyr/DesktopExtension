@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 bool App::animationsEnabled() const {
     BOOL enabled=TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&enabled,0);
@@ -253,3 +256,4 @@ void App::setPanel(Panel next,int module,ControlPage detailPage) {
     }else if(IsWindowVisible(dropdown))startDropdown(false,next!=Panel::closed);
     else changePanel();
 }
+} // namespace dx
