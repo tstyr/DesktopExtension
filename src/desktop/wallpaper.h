@@ -2,31 +2,10 @@
 #include "core/common.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
-#include <mfapi.h>
 #include <mfidl.h>
 #include <mfmediaengine.h>
 
 namespace dx {
-struct WindowEntry {
-    HWND hwnd{};
-    std::wstring title;
-    std::wstring path;
-    RECT bounds{};
-};
-class WindowTracker {
-public:
-    void start(HWND target);
-    void stop();
-    void refresh();
-    bool overlaps(RECT area) const;
-    bool fullscreen(HWND foreground) const;
-    const std::vector<WindowEntry>& entries() const { return entries_; }
-    ~WindowTracker() { stop(); }
-private:
-    std::vector<WindowEntry> entries_;
-    ComPtr<IVirtualDesktopManager> desktops_;
-    std::vector<HWINEVENTHOOK> hooks_;
-};
 class DesktopHost {
 public:
     static HWND attach(HWND child, RECT display);
@@ -59,7 +38,4 @@ private:
     ComPtr<IMFDXGIDeviceManager> manager_;
     ComPtr<IMFMediaEngine> engine_;
 };
-bool knownGame(HWND foreground, const std::wstring& include, const std::wstring& exclude); 
-HRESULT defaultVolume(float& volume, bool& muted, const float* setVolume = nullptr, const bool* setMute = nullptr);
-std::wstring outputDevices(); 
 }

@@ -1,5 +1,6 @@
 #include "app/app.h"
 #include "app/lifetime.h"
+#include "services/audio_endpoint.h"
 #include <oleacc.h>
 
 namespace dx {

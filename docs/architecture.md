@@ -7,13 +7,13 @@
 | 範囲 | 主な実装ファイル | 依存する状態・処理 | 担当案 |
 | --- | --- | --- | --- |
 | App Core | [app.h](../src/app/app.h)、[main.cpp](../src/app/main.cpp)、[app_lifecycle.cpp](../src/app/app_lifecycle.cpp)、[app_messages.cpp](../src/app/app_messages.cpp)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
-| トップバー・メディア・コントロールセンター | [bar.cpp](../src/app/bar/bar.cpp)、[dropdown.cpp](../src/app/panels/dropdown.cpp)、[media.cpp](../src/app/panels/media.cpp)、[panel_content.cpp](../src/app/panels/panel_content.cpp) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
+| トップバー・メディア・コントロールセンター | [bar.cpp](../src/app/bar/bar.cpp)、[dropdown.cpp](../src/app/panels/dropdown.cpp)、[media.cpp](../src/app/panels/media.cpp)、[panel_content.cpp](../src/app/panels/panel_content.cpp)、[audio_endpoint.cpp](../src/services/audio_endpoint.cpp) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
 | Dock | [dock_ui.cpp](../src/app/dock/dock_ui.cpp)、[icon_images.cpp](../src/graphics/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
 | 設定・検索・アプリ一覧 | [tool_window.cpp](../src/app/tool/tool_window.cpp)、[settings_commands.cpp](../src/app/tool/settings_commands.cpp)、[search.cpp](../src/app/tool/search.cpp)、[app_grid.cpp](../src/app/tool/app_grid.cpp)、[app_catalog.cpp](../src/services/app_catalog.cpp)、[settings_pane.cpp](../src/app/tool/settings_pane.cpp)、[settings_layout.cpp](../src/app/tool/settings_layout.cpp)、[config_effects.cpp](../src/services/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
 | テーマ・描画・アニメーション | [design.h](../src/graphics/design.h)、[design.cpp](../src/graphics/design.cpp)、[glass.h](../src/graphics/glass.h)、[glass.cpp](../src/graphics/glass.cpp)、[app_controls.cpp](../src/app/app_controls.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
 | 通知・メディアサービス | [services.h](../src/services/services.h)、[services.cpp](../src/services/services.cpp)、[media_session.cpp](../src/services/media_session.cpp)、[notifications.cpp](../src/services/notifications.cpp)、[history.cpp](../src/services/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
-| 壁紙・ウィジェット | [desktop.cpp](../src/desktop/desktop.cpp)、[thumbnails.cpp](../src/graphics/thumbnails.cpp)、[widget.cpp](../src/desktop/widget.cpp)、[weather.cpp](../src/services/weather.cpp)、[app_wallpaper.cpp](../src/app/app_wallpaper.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
-| システム監視・ディスプレイ・復旧 | [system_data.cpp](../src/services/system_data.cpp)、[metrics.cpp](../src/services/metrics.cpp)、[desktop.cpp](../src/desktop/desktop.cpp)、[app_display.cpp](../src/app/app_display.cpp)、[recovery.cpp](../src/recovery/recovery.cpp) | CPU/RAM・PDH、WinEvent、DPI とモニター情報、AppBar、Explorer の識別と子ガード | B |
+| 壁紙・ウィジェット | [wallpaper.cpp](../src/desktop/wallpaper.cpp)、[thumbnails.cpp](../src/graphics/thumbnails.cpp)、[widget.cpp](../src/desktop/widget.cpp)、[weather.cpp](../src/services/weather.cpp)、[app_wallpaper.cpp](../src/app/app_wallpaper.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
+| システム監視・ディスプレイ・復旧 | [system_data.cpp](../src/services/system_data.cpp)、[metrics.cpp](../src/services/metrics.cpp)、[window_tracker.cpp](../src/desktop/window_tracker.cpp)、[app_display.cpp](../src/app/app_display.cpp)、[recovery.cpp](../src/recovery/recovery.cpp) | CPU/RAM・PDH、WinEvent、DPI とモニター情報、AppBar、Explorer の識別と子ガード | B |
 | 設定スキーマ・ビルド・配布 | [config.h](../src/services/config.h)、[config.cpp](../src/services/config.cpp)、[CMakeLists.txt](../CMakeLists.txt)、[Presets](../CMakePresets.json)、[CI](../.github/workflows/windows-release.yml)、[packaging](../packaging/) | 設定の読み書きとバックアップ、Windows SDK、CTest、ポータブル ZIP、MSIX | 共通 |
 | 性能検証 | [tests](../tests/)、[alpha.4 性能比較](alpha4-performance.md) | リリース EXE と候補の入力準備、関連プロセスの集計、フレーム計測 | B、画面・モーションを A と確認 |
 
@@ -37,7 +37,7 @@
 | `app.h`、`app_ids.h`、`app_types.h`、`main.cpp`、`app_lifecycle.cpp`、`app_messages.cpp`、`common.h` | `App` のメンバー、UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
 | `bar.cpp`、`dropdown.cpp`、`media.cpp`、`panel_content.cpp`、`app_controls.cpp`、`design.*`、`glass.*` | メディアとコントロールの配置、テーマ、形状、透過入力 | 共通のトークンと描画境界、実機の明暗・DPI・フレーム間隔 |
 | `tool_window.cpp`、`settings_commands.cpp`、`settings_pane.cpp`、`config.*`、`services_state.h` | 画面変更、設定項目、通知とメディアサービス | 旧設定と既定値、入出力、設定保存の所有者 |
-| `app_display.cpp`、`app_wallpaper.cpp`、`desktop.*`、`recovery.*` | 全画面と電源状態、Explorer 再接続、復旧記録 | OS API の失敗時の動作、通常終了と異常時復旧の両方 |
+| `app_display.cpp`、`app_wallpaper.cpp`、`window_tracker.*`、`wallpaper.*`、`recovery.*` | 全画面と電源状態、Explorer 再接続、復旧記録 | OS API の失敗時の動作、通常終了と異常時復旧の両方 |
 | `CMakeLists.txt`、`CMakePresets.json`、`.github/workflows/windows-release.yml` | モジュール分離とテスト登録、SDK と CI | ターゲットの利用側、Windows ビルドと両テストへの影響 |
 
 同じファイルを編集する前に、関数単位で担当と合わせる順序を Issue・PR に書きます。共通担当の変更は双方でレビューします。 [開発ガイド](../CONTRIBUTING.md)
