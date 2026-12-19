@@ -61,6 +61,7 @@ void App::timer(UINT_PTR id) {
     case toolTimer:animateTool();break;
     case toolFadeTimer:animateToolFade();break;
     case dockTimer:animateDock();break;
+    case trayPeekTimer:updateTrayPeek();break;
     case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
     case spectrumTimer:refreshSpectrum();break;
     case trayHoverTimer:KillTimer(bar,trayHoverTimer);showTrayTip();break;
@@ -559,6 +560,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     case WM_QUERYENDSESSION:
         if(hwnd==bar){
             const bool wasHidden=shellHidden;
+            trayPeek.cancel(); // Nothing is hidden again while a session end is pending.
             querySessionEnd(shellHidden,sessionRehide,[]{return restoreTaskbar();});
             if(wasHidden)layoutDock();
         }

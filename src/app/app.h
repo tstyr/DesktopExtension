@@ -10,6 +10,7 @@
 #include "core/data_profile.h"
 #include "services/services.h"
 #include "app/panels/notice_view.h"
+#include "app/bar/taskbar_peek.h"
 #include "services/config_effects.h"
 #include "services/weather.h"
 #include "desktop/widget.h"
@@ -259,6 +260,8 @@ private:
     HWND trayHoverTarget{};
     bool trayStarted{};
     int trayPage{},trayPageRows{};
+    TaskbarPeek trayPeek; // The hidden taskbar shown for the notification area, hidden again afterwards.
+    void updateTrayPeek();
     HWND moduleButton(int module) const;
     void syncTrayApps();
     void updateTrayApps();
