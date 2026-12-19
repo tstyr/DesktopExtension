@@ -39,7 +39,9 @@ void checkConfig(const dx::fs::path& directory) {
     require(legacy.uiScale == 130 && legacy.surfaceOpacity == 75, "settings limits changed");
     require(legacy.modules == std::vector<int>{3, 1}, "module order, filtering or deduplication changed");
     require(legacy.showTrayApps, "previous settings should get the notification area indicator");
+    require(!legacy.dockWorkArea, "previous settings must keep the Dock overlaid");
     legacy.showTrayApps = false;
+    legacy.dockWorkArea = true;
     legacy.city = L"テスト";
     require(legacy.exportTo(exported), "could not export settings");
 
@@ -47,7 +49,8 @@ void checkConfig(const dx::fs::path& directory) {
     require(dx::Config::importFrom(exported, roundTrip), "could not reimport exported settings");
     require(roundTrip.light && roundTrip.uiScale == legacy.uiScale &&
         roundTrip.surfaceOpacity == legacy.surfaceOpacity && roundTrip.modules == legacy.modules &&
-        roundTrip.city == legacy.city && !roundTrip.showTrayApps, "settings changed during export and import");
+        roundTrip.city == legacy.city && !roundTrip.showTrayApps && roundTrip.dockWorkArea,
+        "settings changed during export and import");
 
     writeFixture(fixture, R"({"schemaVersion":99,"light":false})");
     require(!dx::Config::importFrom(fixture, roundTrip), "unsupported schema was accepted");
@@ -169,7 +172,14 @@ void checkEffects() {
 
     const auto none = dx::configEffects(defaults, defaults);
     require(!none.history && !none.eraseHistory && !none.notifications && !none.display && !none.reserve &&
-        !none.hideTaskbar && !none.clocks, "unchanged settings must not re-apply anything");
+        !none.hideTaskbar && !none.clocks && !none.dockSpace, "unchanged settings must not re-apply anything");
+
+    dx::Config overlaid;
+    require(!overlaid.dockWorkArea, "the Dock must overlay windows unless asked to reserve");
+    dx::Config reserving;
+    reserving.dockWorkArea = true;
+    require(dx::configEffects(overlaid, reserving).dockSpace && dx::configEffects(reserving, overlaid).dockSpace,
+        "a change of the Dock work area was not re-applied");
 
     dx::Config active;
     active.persistNotices = active.notificationAccess = true;

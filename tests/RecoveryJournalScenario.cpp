@@ -155,6 +155,66 @@ void checkFiles(const fs::path& root) {
     fs::remove_all(directory);
 }
 
+void checkBarState(const fs::path& root) {
+    const auto directory = root / L"bar-state";
+    fs::remove_all(directory);
+    fs::create_directories(directory);
+    const auto path = directory / L"taskbar-space-1.state";
+    // The taskbar is a plain number here: 1 is auto-hide, 2 always on top.
+    std::optional<UINT> state = 1;
+    bool accepts = true;
+    std::vector<UINT> sets;
+    const BarState bar{[&] { return state; }, [&](UINT value) { sets.push_back(value); if (accepts) state = value; }};
+
+    require(restoreBarState(path, bar) && sets.empty(), "nothing recorded must change nothing");
+    for (const UINT previous : {0u, 2u}) {
+        write(path, barStateRecord(previous));
+        state = 1;
+        sets.clear();
+        require(restoreBarState(path, bar) && state == previous && sets.size() == 1 && !fs::exists(path),
+            "the recorded state did not come back");
+    }
+
+    write(path, barStateRecord(0));
+    state = 0;
+    sets.clear();
+    require(restoreBarState(path, bar) && sets.empty() && !fs::exists(path), "an already restored state was set again");
+
+    write(path, barStateRecord(0));
+    state = 1;
+    accepts = false;
+    require(!restoreBarState(path, bar) && fs::exists(path), "a refused change must keep the record");
+    accepts = true;
+    state = std::nullopt;
+    require(!restoreBarState(path, bar) && fs::exists(path), "without a taskbar the record must be kept");
+
+    for (const std::string_view damaged : {"", "garbage", "DesktopExtension taskbar-space 1\n",
+             "DesktopExtension taskbar-space 1\n2", "DesktopExtension taskbar-space 1\n9\n"}) {
+        write(path, damaged);
+        state = 3;
+        require(restoreBarState(path, bar) && state == 2u && !fs::exists(path),
+            "a damaged record must still turn auto-hide off and keep the other bit");
+    }
+
+    write(path, barStateRecord(0));
+    HANDLE exclusive = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    state = 1;
+    sets.clear();
+    require(!restoreBarState(path, bar) && sets.empty(), "an unreadable record must change nothing");
+    CloseHandle(exclusive);
+    fs::remove_all(directory);
+}
+
+void checkTucked() {
+    const RECT monitor{0, 0, 2560, 1600};
+    require(taskbarTucked({0, 1598, 2560, 1670}, monitor, 6), "an auto-hidden taskbar at the edge is tucked away");
+    require(taskbarTucked({0, 1600, 2560, 1672}, monitor, 6), "a taskbar below the screen is tucked away");
+    require(!taskbarTucked({0, 1528, 2560, 1600}, monitor, 6), "a slid-out taskbar is in use");
+    require(!taskbarTucked({0, 1560, 2560, 1632}, monitor, 6), "a sliding taskbar is in use");
+    require(taskbarTucked({-70, 0, 2, 1600}, monitor, 6), "a tucked taskbar on a side edge");
+    require(!taskbarTucked({0, 0, 72, 1600}, monitor, 6), "a slid-out side taskbar is in use");
+}
+
 const Journal twoTrays{Status::complete, {{10, 1, 1}, {20, 1, 1}}};
 
 void checkComplete() {
@@ -253,6 +313,8 @@ int wmain(int argc, wchar_t** argv) {
     if (argc != 2) return 2;
     checkParsing();
     checkFiles(argv[1]);
+    checkBarState(argv[1]);
+    checkTucked();
     checkComplete();
     checkCorrupt();
     checkAbsentAndUnreadable();

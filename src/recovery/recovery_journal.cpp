@@ -1,10 +1,12 @@
 #include "recovery/recovery_journal.h"
 #include <charconv>
+#include <shellapi.h>
 
 namespace dx {
 namespace {
 constexpr size_t journalLimit = 64 * 1024; // Far beyond one line per tray.
 constexpr std::string_view journalHeader = "DesktopExtension taskbar 1";
+constexpr std::string_view barStateHeader = "DesktopExtension taskbar-space 1";
 constexpr std::string_view blanks = " \t";
 
 // The writer never records a zero.
@@ -90,6 +92,51 @@ JournalRestore restoreJournal(const Journal& journal, bool explicitlyRequested, 
     if (journal.status == JournalStatus::complete && recordsShown) result.action = JournalAction::remove;
     if (corrupt && result.restored) result.action = JournalAction::quarantine;
     return result;
+}
+bool taskbarTucked(RECT taskbar, RECT monitor, LONG sliver) {
+    const LONG shownWidth = std::min(taskbar.right, monitor.right) - std::max(taskbar.left, monitor.left);
+    const LONG shownHeight = std::min(taskbar.bottom, monitor.bottom) - std::max(taskbar.top, monitor.top);
+    return std::min(shownWidth, shownHeight) <= sliver;
+}
+std::string barStateRecord(UINT previous) {
+    return std::string(barStateHeader) + "\n" + std::to_string(previous) + "\n";
+}
+bool restoreBarState(const fs::path& path, const BarState& bar) {
+    char bytes[128]{};
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const auto error = GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    DWORD size = 0;
+    const BOOL ok = ReadFile(file, bytes, sizeof(bytes), &size, nullptr);
+    CloseHandle(file);
+    if (!ok) return false;
+    const auto current = bar.get();
+    if (!current) return false; // Without a taskbar nothing can be verified.
+    std::string_view text(bytes, size);
+    UINT previous{};
+    bool recorded = text.starts_with(barStateHeader);
+    if (recorded) {
+        text.remove_prefix(barStateHeader.size());
+        if (text.starts_with("\r")) text.remove_prefix(1);
+        recorded = text.starts_with("\n");
+        if (recorded) {
+            text.remove_prefix(1);
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), previous);
+            // ABM_GETSTATE knows two bits, auto-hide and always on top. The newline shows the value is whole.
+            recorded = error == std::errc{} && end != text.data() + text.size() && (*end == '\n' || *end == '\r') &&
+                previous <= 3;
+        }
+    }
+    // The file only exists after auto-hide was turned on by the app, so turning it off is the way back.
+    const UINT target = recorded ? previous : *current & ~static_cast<UINT>(ABS_AUTOHIDE);
+    if (*current != target) {
+        bar.set(target);
+        if (bar.get() != std::optional<UINT>(target)) return false;
+    }
+    return DeleteFileW(path.c_str()) != FALSE;
 }
 bool settleJournal(const fs::path& path, JournalAction action) {
     if (action == JournalAction::keep) return true;

@@ -163,6 +163,7 @@ bool App::handleBarSettings(int id,SettingsChange& change) {
 bool App::handleDockSettings(int id,SettingsChange& change) {
     switch(id){
     case 16:case 17:cfg.dockAlways=id==17;change.changed=true;break;
+    case 65:cfg.dockWorkArea=!cfg.dockWorkArea;applyDockSpace();change.changed=true;break;
     default:return false;
     }
     return true;
@@ -274,6 +275,8 @@ void App::finishSettingsChange(int id,const SettingsChange& change) {
         if(change.effects.reserve)reserve();
         if(change.rebuild)buildTool();
     }
+    // After display() as well: an import can change the scale and the Dock work area at once.
+    if(change.effects.dockSpace)applyDockSpace();
 }
 
 

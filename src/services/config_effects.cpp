@@ -10,6 +10,7 @@ ConfigEffects configEffects(const Config& before, const Config& after) {
     effects.reserve = before.reserveTop != after.reserveTop;
     effects.hideTaskbar = !before.hideTaskbar && after.hideTaskbar;
     effects.clocks = before.showAdditionalClocks != after.showAdditionalClocks;
+    effects.dockSpace = before.dockWorkArea != after.dockWorkArea;
     return effects;
 }
 void keepSavedHistory(const Config& stored, Config& next) {

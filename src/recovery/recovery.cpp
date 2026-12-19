@@ -21,6 +21,22 @@ fs::path journal() {
     const auto& folder = profileDataPath(DataProfile::product);
     return folder.empty() ? fs::path{} : folder / (L"taskbar-" + std::to_wstring(sessionId()) + L".state");
 }
+// Auto-hide is a setting of the user that outlives the session, so a later logon has to find this record.
+fs::path barStateFile() {
+    const auto& folder = profileDataPath(DataProfile::product);
+    return folder.empty() ? fs::path{} : folder / L"taskbar-space.state";
+}
+std::optional<UINT> barState() {
+    if (!FindWindowW(L"Shell_TrayWnd", nullptr)) return std::nullopt;
+    APPBARDATA data{sizeof(data)};
+    return static_cast<UINT>(SHAppBarMessage(ABM_GETSTATE, &data));
+}
+void setBarState(UINT state) {
+    APPBARDATA data{sizeof(data)};
+    data.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    data.lParam = static_cast<LPARAM>(state);
+    SHAppBarMessage(ABM_SETSTATE, &data);
+}
 struct JournalLock {
     HANDLE handle{CreateMutexW(nullptr, FALSE, L"Local\\DesktopExtension.TaskbarJournal")};
     bool locked{};
@@ -61,6 +77,13 @@ bool stillRecorded(const Tray& original) {
     const Tray current = stamp(window);
     return current.pid == original.pid && current.created && current.created == original.created;
 }
+bool tuckedAway(HWND window) {
+    RECT bounds{};
+    MONITORINFO monitor{sizeof(monitor)};
+    return IsWindowVisible(window) && GetWindowRect(window, &bounds) &&
+        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+        taskbarTucked(bounds, monitor.rcMonitor, 6);
+}
 // Every show is requested before one shared wait, so a stalled tray neither stops nor delays the others.
 std::vector<HWND> reveal(const std::vector<HWND>& windows) {
     std::vector<HWND> requested, hidden;
@@ -79,9 +102,8 @@ bool taskbarVisible() {
     auto windows = trays();
     return std::any_of(windows.begin(), windows.end(), [](HWND hwnd) { return IsWindowVisible(hwnd); });
 }
-bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
-    JournalLock lock(lockWait);
-    if (!lock.locked) return false;
+namespace {
+bool restoreTrays(bool explicitlyRequested) {
     const auto path = journal();
     // Without a journal location nothing can have been hidden through it.
     const auto contents = path.empty() ? Journal{JournalStatus::missing, {}} : readJournal(path);
@@ -98,6 +120,17 @@ bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
     // The trays are visible, so a failed rename must not go on blocking startup or recovery.
     log(settled ? L"Damaged taskbar journal quarantined" : L"Damaged taskbar journal could not be renamed");
     return result.restored;
+}
+}
+bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait, bool requireSpace) {
+    JournalLock lock(lockWait);
+    if (!lock.locked) return false;
+    // The trays first: showing them does not wait for Explorer, changing the bar state does.
+    const bool shown = restoreTrays(explicitlyRequested);
+    const auto path = barStateFile();
+    const bool space = path.empty() || restoreBarState(path, {barState, setBarState});
+    if (!space) log(L"Taskbar auto-hide state not restored; kept");
+    return shown && (space || !requireSpace);
 }
 std::wstring shellFingerprint() {
     std::wstring result;
@@ -131,6 +164,42 @@ bool Recovery::start() {
     if (ready) CloseHandle(ready);
     if (!ok) stop();
     return ok;
+}
+bool Recovery::releaseTaskbarSpace() {
+    if (!healthy()) return false;
+    const auto path = barStateFile();
+    if (path.empty()) return false;
+    JournalLock lock;
+    const auto current = barState();
+    if (!lock.locked || !current) return false;
+    if (*current & ABS_AUTOHIDE) return true; // Already auto-hidden, by the user or by an earlier call.
+    // Written before the change, so that an interrupted change is still undone.
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && !atomicWrite(path, barStateRecord(*current)))
+        return false;
+    setBarState(*current | ABS_AUTOHIDE);
+    const auto changed = barState();
+    const bool released = changed && (*changed & ABS_AUTOHIDE);
+    log(released ? L"Taskbar space released under guard" : L"Taskbar space unchanged");
+    return released;
+}
+void Recovery::hideTuckedTaskbar() {
+    // Window checks first, so that the usual call costs no lock and no file access.
+    bool tucked = false;
+    for (const auto name : {L"Shell_TrayWnd", L"Shell_SecondaryTrayWnd"})
+        for (HWND window = nullptr; (window = FindWindowExW(nullptr, window, name, nullptr)) != nullptr;)
+            tucked = tucked || tuckedAway(window);
+    if (!tucked || !healthy()) return;
+    // A restore holds this lock and removes the journal when it is done, so it cannot be undone here.
+    JournalLock lock(0);
+    const auto path = journal();
+    if (!lock.locked || path.empty()) return;
+    const auto contents = readJournal(path);
+    if (contents.status != JournalStatus::complete) return;
+    // Only recorded trays: a restore would not bring back any other one.
+    for (const Tray& tray : contents.trays) {
+        const HWND window = reinterpret_cast<HWND>(tray.window);
+        if (stillRecorded(tray) && tuckedAway(window)) ShowWindowAsync(window, SW_HIDE);
+    }
 }
 bool Recovery::hideTaskbar() {
     if (!healthy()) return false;
