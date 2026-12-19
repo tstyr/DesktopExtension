@@ -710,10 +710,11 @@ void Services::persistHistory(bool enabled) {
         if(state_->values.access==1)state_->values.recent=state_->history.entries;
     }else NoticeHistory::eraseFile();
 }
-void Services::removeFromHistory(unsigned id,long long time) {
+// One call per user action: saving encrypts and flushes the whole file on the caller's thread.
+void Services::removeFromHistory(const std::vector<NoticeKey>& keys) {
     std::lock_guard lock(state_->lock);
-    state_->history.remove(id,time); state_->values.recent=state_->history.entries;
-    if(state_->persist)state_->history.save();
+    state_->history.remove(keys); state_->values.recent=state_->history.entries;
+    if(state_->persist&&!state_->history.save())log(L"Notification history save failed");
     state_->changed(2);
 }
 void Services::markRead() {

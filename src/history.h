@@ -10,7 +10,7 @@ struct NoticeHistory {
     bool load(const fs::path& file=location());
     bool save(const fs::path& file=location());
     bool accept(const Notice& notice) const;
-    void remove(unsigned id,long long time);
+    void remove(const std::vector<NoticeKey>& keys);
     void prune();
     static void eraseFile(const fs::path& file=location());
 };
