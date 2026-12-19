@@ -1,6 +1,6 @@
 # DesktopExtension 共同開発の引き継ぎ
 
-Windows 11 x64 の標準デスクトップに、可変カプセル、Dock、壁紙、通知、検索、ウィジェットを加えるネイティブアプリです。`main` が共同開発の入口、`v0.1.0-alpha.4` が動作比較に使う配布版です。 [ソース](https://github.com/tstyr/DesktopExtension) · [配布版](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) · [開発ガイド](../CONTRIBUTING.md)
+Windows 11 x64 の標準デスクトップに、可変カプセル、Dock、壁紙、通知、検索、ウィジェットを加えるネイティブアプリです。`main` が共同開発の入口、`v0.1.0-alpha.5` が公開中の配布版（プレリリース）です。 [ソース](https://github.com/tstyr/Luardex) · [配布版](https://github.com/tstyr/Luardex/releases/tag/v0.1.0-alpha.5) · [開発ガイド](../CONTRIBUTING.md)
 
 ## 最初に確認すること
 
@@ -35,10 +35,10 @@ alpha.4 は Windows 11・150% DPI・120 Hz で、設定14ページ、リサイ�
 | 3 | 実機マトリクス | 100・125・200% DPIの実画面、混在DPI、実ゲームの停止・復帰、スリープ復帰を確認する。 |
 | 4 | 通知と復旧の境界条件 | 通知の許可・取消・実履歴、Explorer 再起動からの復旧を検証する。 |
 
-UI・テーマ・アニメーションと Windows 連携・性能検証を分担し、App Core、描画基盤、設定スキーマ、ビルド・配布は一緒にレビューします。優先順位や担当は [Issues](https://github.com/tstyr/DesktopExtension/issues) で更新します。
+UI・テーマ・アニメーションと Windows 連携・性能検証を分担し、App Core、描画基盤、設定スキーマ、ビルド・配布は一緒にレビューします。優先順位や担当は [Issues](https://github.com/tstyr/Luardex/issues) で更新します。
 
 ガラスは透過と色・縁・影の合成です。真の背景ぼかしは未実装です。ポータブル版で通知イベントが使えない環境では約15秒間隔の差分取得になります。署名済み MSIX でのインストールと削除は未検証です。 [既知の問題](known-issues.md) · [性能の条件と生データの見方](alpha4-performance.md)
 
 ## 友達に送る文面
 
-> DesktopExtension を一緒に開発するため、まず [引き継ぎガイド](https://github.com/tstyr/DesktopExtension/blob/main/docs/handoff.md) と [alpha.4の配布版](https://github.com/tstyr/DesktopExtension/releases/tag/v0.1.0-alpha.4) を見てください。Windows 11 で標準タスクバーを表示したまま試せます。最初にあなたのPCでビルド・起動できるか確認して、DPIや動画壁紙の挙動の違いを [Issues](https://github.com/tstyr/DesktopExtension/issues) に残せると助かります。作業は Issue ごとに分担し、PR でお互いにレビューしましょう。
+> Luardex（旧 DesktopExtension）を一緒に開発するため、まず [引き継ぎガイド](https://github.com/tstyr/Luardex/blob/main/docs/handoff.md) と [alpha.5の配布版](https://github.com/tstyr/Luardex/releases/tag/v0.1.0-alpha.5) を見てください。標準タスクバーを表示したまま試せます（alpha.5 は Windows 11 の実機では未確認です）。最初にあなたのPCでビルド・起動できるか確認して、DPIや動画壁紙の挙動の違いを [Issues](https://github.com/tstyr/Luardex/issues) に残せると助かります。作業は Issue ごとに分担し、PR でお互いにレビューしましょう。

@@ -7,4 +7,4 @@
 - タスクバーの操作に支障がある場合は、まず単独の `--restore-windows` などで復旧します。 [復旧手順](docs/recovery.md)
 - 認証情報を誤って共有した場合は、管理者に共有先と対象ファイルを伝え、該当する認証情報を失効・再発行します。報告文に値を貼り付けないでください。
 
-管理者は再現、影響範囲、暫定復旧、修正・開示時期を報告者と非公開で確認します。一般の不具合は [Issue フォーム](https://github.com/tstyr/DesktopExtension/issues/new/choose) を利用できます。
+管理者は再現、影響範囲、暫定復旧、修正・開示時期を報告者と非公開で確認します。一般の不具合は [Issue フォーム](https://github.com/tstyr/Luardex/issues/new/choose) を利用できます。

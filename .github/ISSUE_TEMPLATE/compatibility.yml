@@ -4,7 +4,7 @@ title: "[互換性・復旧] "
 body:
   - type: markdown
     attributes:
-      value: "タスクバーが戻らない重大障害や情報漏えいは、先に[非公開の報告手順](https://github.com/tstyr/DesktopExtension/blob/main/SECURITY.md)を確認してください。"
+      value: "タスクバーが戻らない重大障害や情報漏えいは、先に[非公開の報告手順](https://github.com/tstyr/Luardex/blob/main/SECURITY.md)を確認してください。"
   - type: textarea
     id: environment
     attributes:

@@ -1,6 +1,6 @@
 # 開発ガイド
 
-初回は [引き継ぎガイド](docs/handoff.md) と [要求・検証台帳](docs/requirements.md) を参照してください。基準の配布版は `v0.1.0-alpha.4` です。
+初回は [引き継ぎガイド](docs/handoff.md) と [要求・検証台帳](docs/requirements.md) を参照してください。基準の配布版は `v0.1.0-alpha.5` です。
 
 ## 環境と初回ビルド
 
@@ -11,8 +11,8 @@
 招待を受けて GitHub にサインインしたら、PowerShell で実行します。`Build.ps1` が MSVC x64 と Windows SDK の環境を読み込みます。
 
 ```powershell
-git clone https://github.com/tstyr/DesktopExtension.git
-Set-Location DesktopExtension
+git clone https://github.com/tstyr/Luardex.git
+Set-Location Luardex
 .\Build.ps1
 ctest --preset win-x64-release
 .\work\ninja\Release\DesktopExtension.exe --keep-taskbar --settings
