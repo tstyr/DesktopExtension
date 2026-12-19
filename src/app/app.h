@@ -1,6 +1,7 @@
 #pragma once
 // App and the shared implementation helpers.
 #include "app/app_ids.h"
+#include "core/storage.h"
 #include "app/app_types.h"
 #include "core/common.h"
 #include "desktop/desktop.h"

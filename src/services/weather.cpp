@@ -1,4 +1,5 @@
 #include "services/weather.h"
+#include "core/storage.h"
 #include <winhttp.h>
 #include <winrt/base.h>
 #include <winrt/Windows.Foundation.Collections.h>
