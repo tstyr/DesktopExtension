@@ -277,6 +277,7 @@ private:
     bool trayContextMenu(HWND parent,HWND child,LPARAM position);
     std::vector<HWND> panelChildren,toolChildren,dockChildren;
     SettingsPane settingsBody, settingsNav;
+    struct SettingsPageBuilder;
     std::vector<SettingsRow> settingsRows;
     std::vector<HWND> settingsLinks;
     SIZE settingsSize{};
