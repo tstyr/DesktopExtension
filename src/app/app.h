@@ -372,6 +372,11 @@ private:
     HWND window(const wchar_t* cls,const wchar_t* title,DWORD style,DWORD ex,int w=0,int h=0);
     HWND child(HWND parent,const wchar_t* cls,const wchar_t* value,int id,int x,int y,int w,int h,DWORD style,bool visible=true);
     HWND button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h=33);
+    bool handleInput(const MSG& msg);
+    bool handleGridWheel(const MSG& msg);
+    bool handleWeatherKey(const MSG& msg);
+    bool handleGridKey(const MSG& msg);
+    bool handleSearchKey(const MSG& msg);
     void init();
     void shutdown();
     void saveDirtyConfig();
