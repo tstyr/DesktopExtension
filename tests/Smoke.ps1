@@ -2,7 +2,7 @@ param([ValidateSet('Taskbar','Topbar','Dropdown','Video')][string]$Case, [string
     [switch]$DevelopmentProfile)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-if (!$BinaryDirectory) { $BinaryDirectory = Join-Path $root 'work\vs2022\Release' }
+if (!$BinaryDirectory) { $BinaryDirectory = Join-Path $root 'work\ninja\Release' }
 $app = Join-Path $BinaryDirectory 'DesktopExtension.exe'
 $fixture = Join-Path $BinaryDirectory 'WindowScenario.exe'
 $video = Join-Path $root 'work\m0-h264-1080p30.mp4'

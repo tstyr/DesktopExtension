@@ -1,6 +1,6 @@
 param(
     [string]$Publisher,
-    [string]$Binary = (Join-Path $PSScriptRoot '..\work\vs2022\Release\DesktopExtension.exe'),
+    [string]$Binary = (Join-Path $PSScriptRoot '..\work\ninja\Release\DesktopExtension.exe'),
     [string]$Output = (Join-Path $PSScriptRoot '..\work\DesktopExtension-0.1.0-alpha.5-test-x64.msix')
 )
 $ErrorActionPreference = 'Stop'
