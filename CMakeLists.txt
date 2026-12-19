@@ -5,7 +5,7 @@ add_executable(DesktopExtension WIN32
   src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp
   src/desktop.cpp src/services.cpp src/weather.cpp
   src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
-  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/config_effects.cpp src/tray_apps.cpp
+  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/thumbnails.cpp src/config_effects.cpp src/tray_apps.cpp src/tray_icon_render.cpp
   src/app.rc src/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
@@ -95,7 +95,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
   set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
 
-  add_executable(TrayAppScenario tests/TrayAppScenario.cpp src/tray_apps.cpp)
+  add_executable(TrayAppScenario tests/TrayAppScenario.cpp src/tray_apps.cpp src/tray_icon_render.cpp)
   target_compile_features(TrayAppScenario PRIVATE cxx_std_20)
   target_compile_definitions(TrayAppScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(TrayAppScenario PRIVATE /W4 /utf-8 /EHsc)

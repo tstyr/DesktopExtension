@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include "../src/tray_apps.h"
+#include "../src/tray_icon_render.h"
 
 #include <array>
 #include <cerrno>
@@ -331,6 +332,61 @@ bool checkRenderedIcon() {
     return ok;
 }
 
+bool checkTrayContrast() {
+    constexpr std::uint32_t bg=0xff222222, white=0xffffffff, badge=0xfffc9a03;
+    constexpr std::uint32_t light=0x00eaeef1, dark=0x0020242a, mask=0x00ffffff;
+    std::vector<std::uint32_t> source{
+        bg,0xff888888,bg,bg,bg,bg,bg,
+        bg,white,bg,badge,badge,badge,bg,
+        bg,white,bg,badge,white,badge,bg,
+        bg,0xff888888,bg,badge,badge,badge,bg,
+        bg,bg,bg,bg,bg,bg,bg,
+    };
+    dx::recoverTrayAlpha(source,bg);
+    const auto edge=source[1]>>24;
+    if(source[0]||edge<100||edge>140||source[8]!=white)return false;
+    const dx::TrayIcon icon(7,5,std::move(source));
+
+    BITMAPINFO info{};
+    info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth=14;
+    info.bmiHeader.biHeight=-10;
+    info.bmiHeader.biPlanes=1;
+    info.bmiHeader.biBitCount=32;
+    void* bits{};
+    const auto bitmap=CreateDIBSection(nullptr,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+    const auto dc=CreateCompatibleDC(nullptr);
+    bool ok=false;
+    if(bitmap&&dc&&bits){
+        auto* pixels=static_cast<std::uint32_t*>(bits);
+        const auto old=SelectObject(dc,bitmap);
+        if(old&&old!=HGDI_ERROR){
+            const auto render=[&](RECT area,dx::TrayIconColors colors){
+                std::fill_n(pixels,140,0x000e2318);
+                icon.draw(dc,area,colors);
+                GdiFlush();
+            };
+            render({0,0,7,5},{RGB(32,36,42),RGB(234,238,241),true});
+            const auto themedStroke=pixels[14+1]&mask;
+            const auto themedEdge=pixels[1]&mask;
+            const auto colored=pixels[14+3]&mask;
+            const auto inset=pixels[28+4]&mask;
+            ok=themedStroke==dark&&themedEdge>dark&&themedEdge<light&&
+                ((colored>>16)&255)>235&&(colored&255)<20&&inset==(white&mask)&&
+                (pixels[0]&mask)==0x000e2318;
+            render({0,0,7,5},{RGB(241,243,246),RGB(32,36,42),true});
+            ok=ok&&(pixels[14+1]&mask)==(white&mask);
+            render({0,0,14,10},{RGB(32,36,42),RGB(234,238,241),true});
+            const auto scaledEdge=pixels[4*14+1]&mask;
+            ok=ok&&scaledEdge>dark&&scaledEdge<light;
+            SelectObject(dc,old);
+        }
+    }
+    if(dc)DeleteDC(dc);
+    if(bitmap)DeleteObject(bitmap);
+    return ok;
+}
+
 int selfTest() {
     const auto modern = decodeEvent(true, 0, MAKELPARAM(WM_CONTEXTMENU, 5));
     const auto legacy = decodeEvent(false, 6, WM_LBUTTONUP);
@@ -349,7 +405,7 @@ int selfTest() {
     if (info.hbmMask) DeleteObject(info.hbmMask);
     if (info.hbmColor) DeleteObject(info.hbmColor);
     DestroyIcon(icon);
-    return ok && checkRenderedIcon() ? 0 : 1;
+    return ok && checkRenderedIcon() && checkTrayContrast() ? 0 : 1;
 }
 
 int observe(unsigned id) {

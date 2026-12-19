@@ -160,9 +160,9 @@ HRGN SurfaceShape::region() const {
     std::memcpy(region->Buffer, rows.data(), bytes);
     return ExtCreateRegion(nullptr, static_cast<DWORD>(sizeof(RGNDATAHEADER)) + bytes, region);
 }
-void clipSurface(HWND window, int w, int h, int radius) {
+void clipSurface(HWND window, int w, int h, int radius, bool redraw) {
     if (auto region = SurfaceShape{w, h, radius}.region()) {
-        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+        if (!SetWindowRgn(window, region, redraw)) DeleteObject(region);
     }
 }
 GlassSurface::~GlassSurface() { reset(); }
