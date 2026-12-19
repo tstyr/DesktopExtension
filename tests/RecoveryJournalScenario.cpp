@@ -1,4 +1,4 @@
-#include "../src/recovery_journal.h"
+#include "recovery/recovery_journal.h"
 
 #include <cstdio>
 #include <fstream>

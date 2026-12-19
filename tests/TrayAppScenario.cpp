@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <shellapi.h>
-#include "../src/tray_apps.h"
-#include "../src/tray_icon_render.h"
+#include "services/tray_apps.h"
+#include "services/tray_icon_render.h"
 
 #include <array>
 #include <cerrno>

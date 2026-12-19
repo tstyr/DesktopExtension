@@ -1,5 +1,5 @@
-#include "../src/common.h"
-#include "../src/search_logic.h"
+#include "core/common.h"
+#include "services/search_logic.h"
 
 #include <cstdio>
 #include <cstdlib>

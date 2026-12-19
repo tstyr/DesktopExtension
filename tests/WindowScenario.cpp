@@ -4,7 +4,7 @@
 #include <fstream>
 #include <array>
 #include <chrono>
-#include "../src/glass.h"
+#include "graphics/glass.h"
 
 namespace {
 std::wstring scene;

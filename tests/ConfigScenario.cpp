@@ -1,7 +1,7 @@
-#include "../src/services.h"
-#include "../src/config_effects.h"
-#include "../src/data_profile.h"
-#include "../src/history.h"
+#include "services/services.h"
+#include "services/config_effects.h"
+#include "core/data_profile.h"
+#include "services/history.h"
 
 #include <chrono>
 #include <cstdio>
