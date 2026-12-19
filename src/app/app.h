@@ -463,5 +463,10 @@ private:
     void updateWidgets();
     void timer(UINT_PTR id);
     LRESULT handle(HWND window,UINT msg,WPARAM w,LPARAM l);
+    LRESULT handlePaint(HWND hwnd);
+    std::optional<LRESULT> handleDrawItem(HWND hwnd, LPARAM l);
+    std::optional<LRESULT> handleCommand(HWND hwnd, WPARAM w, LPARAM l);
+    std::optional<LRESULT> handleHorizontalScroll(HWND hwnd, WPARAM w, LPARAM l);
+    std::optional<LRESULT> handleContextMenu(HWND hwnd, WPARAM w, LPARAM l);
 };
 }

@@ -159,6 +159,169 @@ LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     return self?self->handle(hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
 }
 
+LRESULT App::handlePaint(HWND hwnd) {
+    PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
+    if(hwnd==bar||hwnd==dropdown){
+        auto* trace=hwnd==bar?capsuleTrace.get():dropdownTrace.get();
+        auto* sample=trace?trace->currentFrame():nullptr;
+        const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+        if(hwnd==bar)drawBar(dc,rect);
+        else bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawDropdown(output,rect);});
+        if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+    }
+    if(hwnd==dock)drawDock(dc,rect);
+    if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
+    if(hwnd==dockTip.window||hwnd==trayTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
+        const auto& tip=hwnd==trayTip.window?trayTip:dockTip;
+        ui::fill(output,rect,tip.glass?paintKey:materialFor(true).tone);
+        const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
+        for(size_t i=0;i<tip.lines.size();++i){
+            if(tip.lines[i].empty())continue;
+            const int offset=i==0?0:p(19);
+            ui::label(output,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
+                DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
+        }
+    });
+    if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
+    if(hwnd==preview){
+        const auto material=materialFor(true);
+        ui::fill(dc,rect,material.tone);
+        ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
+    }
+    EndPaint(hwnd,&drawing);return 0;
+}
+
+std::optional<LRESULT> App::handleDrawItem(HWND hwnd, LPARAM l) {
+    if(l){
+        const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
+        if(item.CtlType==ODT_MENU){
+            if(hwnd!=dock||!item.itemData)return std::nullopt;
+            const auto& c=palette();
+            auto area=item.rcItem;
+            ui::fill(item.hDC,area,c.card);
+            InflateRect(&area,-p(3),-p(2));
+            if(item.itemState&ODS_SELECTED)ui::card(item.hDC,area,p(6),c.hover);
+            area.left+=p(11);area.right-=p(8);
+            surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
+        }else if(item.CtlType==ODT_LISTBOX){
+            drawList(item,hwnd);
+        }else{
+            auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
+            auto* sample=trace?trace->currentFrame():nullptr;
+            const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+            bufferedPaint(item.hDC,item.rcItem,[&](HDC output){
+                auto frame=item;
+                frame.hDC=output;
+                if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
+                    drawGridItem(frame);
+                else drawButton(frame,hwnd);
+            });
+            if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
+        }
+        return TRUE;
+    }
+    return std::nullopt;
+}
+
+std::optional<LRESULT> App::handleCommand(HWND hwnd, WPARAM w, LPARAM l) {
+    int id=LOWORD(w),event=HIWORD(w);
+    if(hwnd==tool&&toolType==Tool::settings&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)&&l){
+        const auto edit=reinterpret_cast<HWND>(l);
+        const auto frame=settingsEditFrame(edit);
+        InvalidateRect(GetParent(edit),&frame,FALSE);
+        if(edit==find)InvalidateRect(edit,nullptr,FALSE);
+    }
+    if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
+    if(hwnd==bar&&id>=trayButtonBase&&id<=trayButtonBase+trayIconSlots){
+        if(event==BN_CLICKED)trayBarCommand(id-trayButtonBase);
+        return 0;
+    }
+    if(hwnd==dropdown&&id>=detail&&id<detail+80){
+        if((id<detail+40&&buttonPressed(event))||id>=detail+40)panelCommand(id-detail,event);
+        return 0;
+    }
+    if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
+    if(hwnd==tool&&toolType==Tool::apps){
+        if(id>=gridItemId&&id<gridItemId+gridMaxItems){
+            if(event==BN_CLICKED)openGridItem(static_cast<size_t>(id-gridItemId));
+            return 0;
+        }
+        if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)){
+            RECT area{};GetClientRect(hwnd,&area);
+            const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
+            InvalidateRect(hwnd,&field,FALSE);
+        }
+    }
+    if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
+        // Rebuilding the controls also sends button focus notifications.
+        if(event==BN_CLICKED){
+            page=id-nav;
+            buildTool();
+        }
+        return 0;
+    }
+    if(hwnd==tool&&id>=setting){settingsCommand(id-setting,event);return 0;}
+    return std::nullopt;
+}
+
+std::optional<LRESULT> App::handleHorizontalScroll(HWND hwnd, WPARAM w, LPARAM l) {
+    if(hwnd==tool&&l){
+        auto control=reinterpret_cast<HWND>(l);
+        const int id=GetDlgCtrlID(control)-setting;
+        if(id>=60&&id<=62){
+            const int value=static_cast<int>(SendMessageW(control,TBM_GETPOS,0,0));
+            const auto text=std::to_wstring(value)+(id==62?L"%":L" DIP");
+            SetDlgItemTextW(settingsBody.window,setting+id+10,text.c_str());
+            if(LOWORD(w)!=TB_THUMBTRACK){
+                if(id==60)cfg.corner=value;
+                if(id==61)cfg.spacing=value;
+                if(id==62)cfg.surfaceOpacity=value;
+                dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
+                // layoutBar() and layoutDropdown() skip the backing when the geometry is unchanged,
+                // as for an opacity or corner change.
+                measureBar();layoutBar();syncSurface(bar);layoutDropdown();syncSurface(dropdown);layoutDock();
+            }
+            return 0;
+        }
+    }
+    if(hwnd==dropdown&&l){
+        auto ctrl=reinterpret_cast<HWND>(l);
+        const int id=GetDlgCtrlID(ctrl);
+        const auto code=LOWORD(w);
+        if(panel==Panel::media&&ctrl==slider){
+            if(GetCapture()!=slider&&seekRequested(code))commitMediaSeek();
+        }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
+            if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
+        }
+        if(code==TB_THUMBTRACK&&(id==detail+31||id==detail+33))InvalidateRect(dropdown,nullptr,FALSE);
+        return 0;
+    }
+    return std::nullopt;
+}
+
+std::optional<LRESULT> App::handleContextMenu(HWND hwnd, WPARAM w, LPARAM l) {
+    if(trayContextMenu(hwnd,reinterpret_cast<HWND>(w),l))return 0;
+    if(hwnd==bar||hwnd==dropdown||hwnd==dock){
+        if(hwnd!=dock){
+            const auto menu=CreatePopupMenu();
+            AppendMenuW(menu,MF_STRING,1,L"設定");
+            AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
+            AppendMenuW(menu,MF_STRING,3,L"終了");
+            // An open panel owns its menu and so keeps keyboard focus. The notification popup takes no focus
+            // and may time out under the menu, so the bar owns that one.
+            const auto owner=hwnd==dropdown&&panel!=Panel::fresh?dropdown:bar;
+            POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(owner);
+            UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,owner,nullptr);
+            DestroyMenu(menu);
+            if(choice==1)showTool(Tool::settings);
+            if(choice==2)taskbar(false,true);
+            if(choice==3)PostMessageW(bar,WM_CLOSE,0,0);
+        }else contextDock(std::max(0,GetDlgCtrlID(reinterpret_cast<HWND>(w))-dockId));
+        return 0;
+    }
+    return std::nullopt;
+}
+
 LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(hwnd==settingsBody.window)return settingsPaneMessage(settingsBody,msg,w,l);
     if(hwnd==settingsNav.window)return settingsPaneMessage(settingsNav,msg,w,l);
@@ -198,37 +361,8 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_ERASEBKGND:return 1;
-    case WM_PAINT:{
-        PAINTSTRUCT drawing{};HDC dc=BeginPaint(hwnd,&drawing);RECT rect{};GetClientRect(hwnd,&rect);
-        if(hwnd==bar||hwnd==dropdown){
-            auto* trace=hwnd==bar?capsuleTrace.get():dropdownTrace.get();
-            auto* sample=trace?trace->currentFrame():nullptr;
-            const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
-            if(hwnd==bar)drawBar(dc,rect);
-            else bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawDropdown(output,rect);});
-            if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
-        }
-        if(hwnd==dock)drawDock(dc,rect);
-        if(hwnd==tool)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){drawTool(output,rect);});
-        if(hwnd==dockTip.window||hwnd==trayTip.window)bufferedPaint(dc,drawing.rcPaint,[&](HDC output){
-            const auto& tip=hwnd==trayTip.window?trayTip:dockTip;
-            ui::fill(output,rect,tip.glass?paintKey:materialFor(true).tone);
-            const int bottom=tip.lines[1].empty()?rect.bottom:p(tooltipHeight);
-            for(size_t i=0;i<tip.lines.size();++i){
-                if(tip.lines[i].empty())continue;
-                const int offset=i==0?0:p(19);
-                ui::label(output,tip.lines[i],{p(12),offset,rect.right-p(12),bottom+offset},smallFont,palette().text,
-                    DT_VCENTER|DT_CENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);
-            }
-        });
-        if(hwnd==previewImage)ui::fill(dc,rect,materialFor(true).tone);
-        if(hwnd==preview){
-            const auto material=materialFor(true);
-            ui::fill(dc,rect,material.tone);
-            ui::card(dc,rect,p(11),CLR_INVALID,palette().line);
-        }
-        EndPaint(hwnd,&drawing);return 0;
-    }
+    case WM_PAINT:
+        return handlePaint(hwnd);
     case WM_MEASUREITEM:
         if(l) {
             auto item=reinterpret_cast<MEASUREITEMSTRUCT*>(l);
@@ -241,34 +375,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_DRAWITEM:
-        if(l){
-            const auto& item=*reinterpret_cast<DRAWITEMSTRUCT*>(l);
-            if(item.CtlType==ODT_MENU){
-                if(hwnd!=dock||!item.itemData)break;
-                const auto& c=palette();
-                auto area=item.rcItem;
-                ui::fill(item.hDC,area,c.card);
-                InflateRect(&area,-p(3),-p(2));
-                if(item.itemState&ODS_SELECTED)ui::card(item.hDC,area,p(6),c.hover);
-                area.left+=p(11);area.right-=p(8);
-                surfaceText(item.hDC,reinterpret_cast<const wchar_t*>(item.itemData),area,font,c.text);
-            }else if(item.CtlType==ODT_LISTBOX){
-                drawList(item,hwnd);
-            }else{
-                auto* trace=hwnd==bar?capsuleTrace.get():hwnd==dropdown?dropdownTrace.get():nullptr;
-                auto* sample=trace?trace->currentFrame():nullptr;
-                const auto before=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
-                bufferedPaint(item.hDC,item.rcItem,[&](HDC output){
-                    auto frame=item;
-                    frame.hDC=output;
-                    if(hwnd==tool&&toolType==Tool::apps&&item.CtlID>=gridItemId&&item.CtlID<gridItemId+gridMaxItems)
-                        drawGridItem(frame);
-                    else drawButton(frame,hwnd);
-                });
-                if(sample)sample->paintMs+=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-before);
-            }
-            return TRUE;
-        }
+        if(const auto result=handleDrawItem(hwnd,l))return *result;
         break;
     case WM_CTLCOLORBTN:case WM_CTLCOLORSTATIC:case WM_CTLCOLOREDIT:case WM_CTLCOLORLISTBOX:{
         auto dc=reinterpret_cast<HDC>(w);
@@ -326,69 +433,14 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         }
         break;
     case WM_CONTEXTMENU:
-        if(trayContextMenu(hwnd,reinterpret_cast<HWND>(w),l))return 0;
-        if(hwnd==bar||hwnd==dropdown||hwnd==dock){
-            if(hwnd!=dock){
-                const auto menu=CreatePopupMenu();
-                AppendMenuW(menu,MF_STRING,1,L"設定");
-                AppendMenuW(menu,MF_STRING,2,L"標準タスクバーを一時表示");
-                AppendMenuW(menu,MF_STRING,3,L"終了");
-                // An open panel owns its menu and so keeps keyboard focus. The notification popup takes no focus
-                // and may time out under the menu, so the bar owns that one.
-                const auto owner=hwnd==dropdown&&panel!=Panel::fresh?dropdown:bar;
-                POINT cursor{};GetCursorPos(&cursor);SetForegroundWindow(owner);
-                UINT choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,owner,nullptr);
-                DestroyMenu(menu);
-                if(choice==1)showTool(Tool::settings);
-                if(choice==2)taskbar(false,true);
-                if(choice==3)PostMessageW(bar,WM_CLOSE,0,0);
-            }else contextDock(std::max(0,GetDlgCtrlID(reinterpret_cast<HWND>(w))-dockId));
-            return 0;
-        }
+        if(const auto result=handleContextMenu(hwnd,w,l))return *result;
         break;
     case WM_MOUSEWHEEL:case WM_MOUSEHWHEEL:
         if(hwnd==dropdown&&weatherWheel(msg,w,l))return 0;
         break;
-    case WM_COMMAND:{
-        int id=LOWORD(w),event=HIWORD(w);
-        if(hwnd==tool&&toolType==Tool::settings&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)&&l){
-            const auto edit=reinterpret_cast<HWND>(l);
-            const auto frame=settingsEditFrame(edit);
-            InvalidateRect(GetParent(edit),&frame,FALSE);
-            if(edit==find)InvalidateRect(edit,nullptr,FALSE);
-        }
-        if(hwnd==bar&&id>0&&id<=9){if(event==BN_CLICKED)mainCommand(id);return 0;}
-        if(hwnd==bar&&id>=trayButtonBase&&id<=trayButtonBase+trayIconSlots){
-            if(event==BN_CLICKED)trayBarCommand(id-trayButtonBase);
-            return 0;
-        }
-        if(hwnd==dropdown&&id>=detail&&id<detail+80){
-            if((id<detail+40&&buttonPressed(event))||id>=detail+40)panelCommand(id-detail,event);
-            return 0;
-        }
-        if(hwnd==dock&&id>=dockId){if(event==BN_CLICKED)selectDock(id-dockId);return 0;}
-        if(hwnd==tool&&toolType==Tool::apps){
-            if(id>=gridItemId&&id<gridItemId+gridMaxItems){
-                if(event==BN_CLICKED)openGridItem(static_cast<size_t>(id-gridItemId));
-                return 0;
-            }
-            if(id==setting+90&&(event==EN_SETFOCUS||event==EN_KILLFOCUS)){
-                RECT area{};GetClientRect(hwnd,&area);
-                const RECT field{p(gridInset),p(gridSearchTop),area.right-p(gridInset),p(gridSearchTop)+p(46)};
-                InvalidateRect(hwnd,&field,FALSE);
-            }
-        }
-        if(hwnd==tool&&toolType==Tool::settings&&id>=nav&&id<nav+static_cast<int>(pages.size())){
-            // Rebuilding the controls also sends button focus notifications.
-            if(event==BN_CLICKED){
-                page=id-nav;
-                buildTool();
-            }
-            return 0;
-        }
-        if(hwnd==tool&&id>=setting){settingsCommand(id-setting,event);return 0;}
+    case WM_COMMAND:
+        if(const auto result=handleCommand(hwnd,w,l))return *result;
         break;
-    }
     case WM_NOTIFY:
         if(hwnd==tool&&toolType==Tool::settings&&page==4&&l&&reinterpret_cast<NMHDR*>(l)->hwndFrom==toolList&&
             (reinterpret_cast<NMHDR*>(l)->code==NM_DBLCLK||reinterpret_cast<NMHDR*>(l)->code==NM_RETURN)){
@@ -436,37 +488,7 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         if(tool&&toolType==Tool::search)fillResults();
         return 0;
     case WM_HSCROLL:
-        if(hwnd==tool&&l){
-            auto control=reinterpret_cast<HWND>(l);
-            const int id=GetDlgCtrlID(control)-setting;
-            if(id>=60&&id<=62){
-                const int value=static_cast<int>(SendMessageW(control,TBM_GETPOS,0,0));
-                const auto text=std::to_wstring(value)+(id==62?L"%":L" DIP");
-                SetDlgItemTextW(settingsBody.window,setting+id+10,text.c_str());
-                if(LOWORD(w)!=TB_THUMBTRACK){
-                    if(id==60)cfg.corner=value;
-                    if(id==61)cfg.spacing=value;
-                    if(id==62)cfg.surfaceOpacity=value;
-                    dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-                    // layoutBar() and layoutDropdown() skip the backing when the geometry is unchanged,
-                    // as for an opacity or corner change.
-                    measureBar();layoutBar();syncSurface(bar);layoutDropdown();syncSurface(dropdown);layoutDock();
-                }
-                return 0;
-            }
-        }
-        if(hwnd==dropdown&&l){
-            auto ctrl=reinterpret_cast<HWND>(l);
-            const int id=GetDlgCtrlID(ctrl);
-            const auto code=LOWORD(w);
-            if(panel==Panel::media&&ctrl==slider){
-                if(GetCapture()!=slider&&seekRequested(code))commitMediaSeek();
-            }else if(code==TB_ENDTRACK||code==TB_THUMBPOSITION){
-                if(id==detail+31||id==detail+32||id==detail+33)audioChanged(ctrl);
-            }
-            if(code==TB_THUMBTRACK&&(id==detail+31||id==detail+33))InvalidateRect(dropdown,nullptr,FALSE);
-            return 0;
-        }
+        if(const auto result=handleHorizontalScroll(hwnd,w,l))return *result;
         break;
     case WM_TIMER:if(hwnd==bar)timer(w);return 0;
     case WM_WINDOWPOSCHANGED:
