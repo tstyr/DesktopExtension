@@ -468,6 +468,21 @@ private:
     void buildTool();
     void buildSettings();
     void settingsCommand(int id,int event);
+    struct SettingsChange {
+        bool changed{},rebuild{true};
+        ConfigEffects effects;
+    };
+    bool handleGeneralSettings(int id,SettingsChange& change);
+    bool handleAppearanceSettings(int id,SettingsChange& change);
+    bool handleBarSettings(int id,SettingsChange& change);
+    bool handleDockSettings(int id,SettingsChange& change);
+    bool handleWallpaperSettings(int id,SettingsChange& change);
+    bool handleWidgetsSettings(int id,SettingsChange& change);
+    bool handleNotificationsSettings(int id,SettingsChange& change);
+    bool handleWeatherSettings(int id,SettingsChange& change);
+    bool handleRecoverySettings(int id,SettingsChange& change);
+    bool updateSettingsSelection(std::initializer_list<std::pair<int,bool>> choices);
+    void finishSettingsChange(int id,const SettingsChange& change);
     void drawTool(HDC dc,RECT rect);
     void fillResults();
     void flushSearch();

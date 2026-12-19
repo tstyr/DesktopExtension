@@ -36,35 +36,37 @@ void App::settingsCommand(int id,int event) {
         return;
     }
     if(event!=BN_CLICKED)return;
-    bool changed=false,rebuild=true;
-    ConfigEffects effects;
-    // A theme or material choice only recolors the page: move the selection instead of rebuilding it.
-    const auto select=[&](std::initializer_list<std::pair<int,bool>> choices){
-        for(const auto& [choice,on]:choices){
-            const auto control=settingsBody.window?GetDlgItem(settingsBody.window,setting+choice):nullptr;
-            if(!control)return true;
-            if(on)SetPropW(control,L"DesktopExtension.SettingSelected",reinterpret_cast<HANDLE>(1));
-            else RemovePropW(control,L"DesktopExtension.SettingSelected");
-        }
-        return false;
-    };
+    SettingsChange change;
+    const bool handled=handleGeneralSettings(id,change)||
+        handleAppearanceSettings(id,change)||
+        handleBarSettings(id,change)||
+        handleDockSettings(id,change)||
+        handleWallpaperSettings(id,change)||
+        handleWidgetsSettings(id,change)||
+        handleNotificationsSettings(id,change)||
+        handleWeatherSettings(id,change)||
+        handleRecoverySettings(id,change);
+    if(handled&&change.changed)finishSettingsChange(id,change);
+}
+
+bool App::handleGeneralSettings(int id,SettingsChange& change) {
     switch(id){
-    case 1:showTool(Tool::search);return;
-    case 2:showTool(Tool::apps);return;
+    case 1:showTool(Tool::search);return true;
+    case 2:showTool(Tool::apps);return true;
     case 3:{
         auto path=selectFile(tool,L"DesktopExtension 設定\0*.json\0",true);
         if(!path.empty()&&!cfg.exportTo(path))MessageBoxW(tool,L"設定を書き出せませんでした。",L"設定",MB_OK|MB_ICONWARNING);
-        return;
+        return true;
     }
     case 4:case 5:{
         Config next;
         if(id==4){
             auto path=selectFile(tool,L"DesktopExtension 設定\0*.json\0");
-            if(path.empty())return;
+            if(path.empty())return true;
             if(!Config::importFrom(path,next,true)){
-                MessageBoxW(tool,L"設定ファイルを読み込めませんでした。",L"設定",MB_OK|MB_ICONWARNING);return;
+                MessageBoxW(tool,L"設定ファイルを読み込めませんでした。",L"設定",MB_OK|MB_ICONWARNING);return true;
             }
-        }else if(MessageBoxW(tool,L"機能設定と外観を初期化します。壁紙の原本は保持されます。",L"初期化",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
+        }else if(MessageBoxW(tool,L"機能設定と外観を初期化します。壁紙の原本は保持されます。",L"初期化",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return true;
         // Stopping persistence deletes the saved history: confirm as toggle 46 does, otherwise keep saving.
         if(services&&configEffects(cfg,next).eraseHistory&&
             MessageBoxW(tool,L"保存した通知履歴を削除しますか？\n「キャンセル」の場合は永続履歴の保存を続けます。",L"永続履歴",
@@ -73,14 +75,14 @@ void App::settingsCommand(int id,int event) {
         const bool write=safe&&!exercise&&reviewAssets.empty();
         const auto file=dataPath()/L"settings.json";
         if(write)keepSavedHistory(Config::stored(file),next);
-        if(exiting)return;
-        effects=configEffects(cfg,next);cfg=std::move(next);changed=true;
+        if(exiting)return true;
+        change.effects=configEffects(cfg,next);cfg=std::move(next);change.changed=true;
         syncTrayApps();
         if(write&&!cfg.replaceFile(file))
             MessageBoxW(tool,L"設定を保存できませんでした。",L"設定",MB_OK|MB_ICONWARNING);
         if(services){
-            if(effects.history)services->persistHistory(cfg.persistNotices);
-            if(effects.notifications){
+            if(change.effects.history)services->persistHistory(cfg.persistNotices);
+            if(change.effects.notifications){
                 if(cfg.notificationAccess)services->requestNotifications();
                 else services->stopNotifications();
             }
@@ -90,26 +92,55 @@ void App::settingsCommand(int id,int event) {
         if(!safe||cfg.video.empty())startVideo(cfg.video);
         // Reset leaves the standard taskbar visible; only an imported file newly hides it.
         if(id==5||!cfg.hideTaskbar)taskbar(false);
-        else if(effects.hideTaskbar)taskbar(true);
+        else if(change.effects.hideTaskbar)taskbar(true);
         break;
     }
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleAppearanceSettings(int id,SettingsChange& change) {
+    switch(id){
     case 6:case 7:
-        beginToolFade(recolorFade);cfg.glass=id==6;material();changed=true;
-        rebuild=select({{6,cfg.glass},{7,!cfg.glass}});
+        beginToolFade(recolorFade);cfg.glass=id==6;material();change.changed=true;
+        change.rebuild=updateSettingsSelection({{6,cfg.glass},{7,!cfg.glass}});
         break;
     case 8:case 9:case 57:
-        beginToolFade(recolorFade);cfg.systemTheme=id==57;if(id!=57)cfg.light=id==8;material();changed=true;
-        rebuild=select({{8,!cfg.systemTheme&&cfg.light},{9,!cfg.systemTheme&&!cfg.light},{57,cfg.systemTheme}});
+        beginToolFade(recolorFade);cfg.systemTheme=id==57;if(id!=57)cfg.light=id==8;material();change.changed=true;
+        change.rebuild=updateSettingsSelection({{8,!cfg.systemTheme&&cfg.light},{9,!cfg.systemTheme&&!cfg.light},{57,cfg.systemTheme}});
         break;
-    case 10:cfg.reduceMotion=!cfg.reduceMotion;changed=true;break;
-    case 11:cfg.reserveTop=!cfg.reserveTop;reserve();changed=true;break;
+    case 10:cfg.reduceMotion=!cfg.reduceMotion;change.changed=true;break;
+    case 47:cfg.uiScale=cfg.uiScale>=120?90:cfg.uiScale+10;change.changed=true;break;
+    case 48:cfg.corner=cfg.corner>=28?16:cfg.corner+3;change.changed=true;break;
+    case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;change.changed=true;break;
+    case 50:beginToolFade(recolorFade);cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();change.changed=true;break;
+    case 51:cfg.tint=(cfg.tint+1)%4;change.changed=true;break;
+    case 52:
+        if(cfg.face==L"Segoe UI")cfg.face=L"Yu Gothic UI";
+        else if(cfg.face==L"Yu Gothic UI")cfg.face=L"Meiryo UI";
+        else cfg.face=L"Segoe UI";
+        change.changed=true;break;
+    case 58:
+        beginToolFade(recolorFade);
+        cfg.wallAccent=!cfg.wallAccent;
+        if(cfg.wallAccent)refreshWallpaperTint();
+        material();change.changed=true;break;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleBarSettings(int id,SettingsChange& change) {
+    switch(id){
+    case 11:cfg.reserveTop=!cfg.reserveTop;reserve();change.changed=true;break;
     case 12:case 13:case 14:{
         auto at=toolList?SendMessageW(toolList,LB_GETCURSEL,0,0):LB_ERR;
-        if(at<0||static_cast<size_t>(at)>=cfg.modules.size())return;
-        if(id==12&&at>0){std::swap(cfg.modules[at],cfg.modules[at-1]);--at;changed=true;}
-        if(id==13&&static_cast<size_t>(at+1)<cfg.modules.size()){std::swap(cfg.modules[at],cfg.modules[at+1]);++at;changed=true;}
-        if(id==14&&cfg.modules[at]!=5&&cfg.modules[at]!=7){cfg.modules.erase(cfg.modules.begin()+at);changed=true;}
-        if(changed){buildTool();if(toolList)SendMessageW(toolList,LB_SETCURSEL,at,0);rebuild=false;}
+        if(at<0||static_cast<size_t>(at)>=cfg.modules.size())return true;
+        if(id==12&&at>0){std::swap(cfg.modules[at],cfg.modules[at-1]);--at;change.changed=true;}
+        if(id==13&&static_cast<size_t>(at+1)<cfg.modules.size()){std::swap(cfg.modules[at],cfg.modules[at+1]);++at;change.changed=true;}
+        if(id==14&&cfg.modules[at]!=5&&cfg.modules[at]!=7){cfg.modules.erase(cfg.modules.begin()+at);change.changed=true;}
+        if(change.changed){buildTool();if(toolList)SendMessageW(toolList,LB_SETCURSEL,at,0);change.rebuild=false;}
         break;
     }
     case 15:{
@@ -118,92 +149,133 @@ void App::settingsCommand(int id,int event) {
         POINT cursor{};GetCursorPos(&cursor);
         int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,tool,nullptr);
         DestroyMenu(menu);
-        if(choice){cfg.modules.push_back(choice);changed=true;}break;
+        if(choice){cfg.modules.push_back(choice);change.changed=true;}break;
     }
-    case 16:case 17:cfg.dockAlways=id==17;changed=true;break;
-    case 18:addWallpaper(tool);return;
-    case 19:cfg.video.clear();startVideo({});changed=true;break;
-    case 20:cfg.saver=!cfg.saver;changed=true;break;
-    case 21:cfg.game=filename(windowText(gameEdit));cfg.keepPlaying=filename(windowText(ruleEdit));changed=true;break;
-    case 22:cfg.showMedia=!cfg.showMedia;changed=true;break;
+    case 22:cfg.showMedia=!cfg.showMedia;change.changed=true;break;
+    case 25:cfg.showMetrics=!cfg.showMetrics;change.changed=true;break;
+    case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;change.changed=true;break;
+    case 64:cfg.showTrayApps=!cfg.showTrayApps;syncTrayApps();change.changed=true;break;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleDockSettings(int id,SettingsChange& change) {
+    switch(id){
+    case 16:case 17:cfg.dockAlways=id==17;change.changed=true;break;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleWallpaperSettings(int id,SettingsChange& change) {
+    switch(id){
+    case 18:addWallpaper(tool);return true;
+    case 19:cfg.video.clear();startVideo({});change.changed=true;break;
+    case 20:cfg.saver=!cfg.saver;change.changed=true;break;
+    case 21:cfg.game=filename(windowText(gameEdit));cfg.keepPlaying=filename(windowText(ruleEdit));change.changed=true;break;
+    case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return true;
+    case 55:{
+        auto at=galleryChoice;
+        if(at<0||static_cast<size_t>(at)>=galleryDisplayed.size())return true;
+        auto path=galleryDisplayed[at];
+        if(!std::erase(cfg.favorites,path))cfg.favorites.push_back(std::move(path));
+        change.changed=true;break;
+    }
+    case 56:
+        if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
+            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]),tool);
+        return true;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleWidgetsSettings(int id,SettingsChange& change) {
+    switch(id){
+    case 32:cfg.clockWidget=!cfg.clockWidget;change.changed=true;break;
+    case 33:cfg.statsWidget=!cfg.statsWidget;change.changed=true;break;
+    case 34:cfg.weatherWidget=!cfg.weatherWidget;change.changed=true;break;
+    case 35:cfg.widgetTransparent=!cfg.widgetTransparent;change.changed=true;break;
+    case 36:case 37:case 38:case 39:cfg.widgetCorner=id-36;change.changed=true;break;
+    case 40:case 41:cfg.widgetOpacity=std::clamp(cfg.widgetOpacity+(id==40?-10:10),35,100);change.changed=true;break;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleNotificationsSettings(int id,SettingsChange& change) {
+    switch(id){
     case 23:
         cfg.notificationAccess=!cfg.notificationAccess;
         if(services) {
             if(cfg.notificationAccess)services->requestNotifications();
             else services->stopNotifications();
         }
-        changed=true;break;
-    case 24:launchTarget(L"ms-settings:notifications");return;
-    case 25:cfg.showMetrics=!cfg.showMetrics;changed=true;break;
-    case 26:taskbar(false,true);return;
-    case 27:taskbar(true);return;
-    case 28:cfg.hideTaskbar=!cfg.hideTaskbar;changed=true;taskbar(cfg.hideTaskbar);break;
-    case 29:launchTarget(dataPath().wstring());return;
-    case 30:PostMessageW(bar,WM_CLOSE,0,0);return;
-    case 31:cfg.showNotifications=!cfg.showNotifications;changed=true;break;
-    case 32:cfg.clockWidget=!cfg.clockWidget;changed=true;break;
-    case 33:cfg.statsWidget=!cfg.statsWidget;changed=true;break;
-    case 34:cfg.weatherWidget=!cfg.weatherWidget;changed=true;break;
-    case 35:cfg.widgetTransparent=!cfg.widgetTransparent;changed=true;break;
-    case 36:case 37:case 38:case 39:cfg.widgetCorner=id-36;changed=true;break;
-    case 40:case 41:cfg.widgetOpacity=std::clamp(cfg.widgetOpacity+(id==40?-10:10),35,100);changed=true;break;
+        change.changed=true;break;
+    case 24:launchTarget(L"ms-settings:notifications");return true;
+    case 31:cfg.showNotifications=!cfg.showNotifications;change.changed=true;break;
+    case 46:
+        if(cfg.persistNotices&&MessageBoxW(tool,L"保存した通知履歴を削除しますか？",L"永続履歴",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return true;
+        cfg.persistNotices=!cfg.persistNotices;
+        if(services)services->persistHistory(cfg.persistNotices);
+        change.changed=true;break;
+    default:return false;
+    }
+    return true;
+}
+
+bool App::handleWeatherSettings(int id,SettingsChange& change) {
+    switch(id){
     case 42:
         cfg.city=windowText(cityEdit).substr(0,80);
         if(!cfg.city.empty()&&!cfg.weatherBar&&!cfg.weatherWidget)cfg.weatherBar=true;
         if(weather)weather->update(cfg.city,true);
-        changed=true;break;
-    case 43:cfg.weatherBar=!cfg.weatherBar;changed=true;break;
-    case 44:launchTarget(L"https://open-meteo.com/");return;
-    case 45:launchTarget(L"https://open-meteo.com/en/licence");return;
-    case 46:
-        if(cfg.persistNotices&&MessageBoxW(tool,L"保存した通知履歴を削除しますか？",L"永続履歴",MB_OKCANCEL|MB_ICONQUESTION)!=IDOK)return;
-        cfg.persistNotices=!cfg.persistNotices;
-        if(services)services->persistHistory(cfg.persistNotices);
-        changed=true;break;
-    case 47:cfg.uiScale=cfg.uiScale>=120?90:cfg.uiScale+10;changed=true;break;
-    case 48:cfg.corner=cfg.corner>=28?16:cfg.corner+3;changed=true;break;
-    case 49:cfg.spacing=cfg.spacing>=16?6:cfg.spacing+2;changed=true;break;
-    case 50:beginToolFade(recolorFade);cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
-    case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
-    case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
-    case 64:cfg.showTrayApps=!cfg.showTrayApps;syncTrayApps();changed=true;break;
-    case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
-    case 55:{
-        auto at=galleryChoice;
-        if(at<0||static_cast<size_t>(at)>=galleryDisplayed.size())return;
-        auto path=galleryDisplayed[at];
-        if(!std::erase(cfg.favorites,path))cfg.favorites.push_back(std::move(path));
-        changed=true;break;
+        change.changed=true;break;
+    case 43:cfg.weatherBar=!cfg.weatherBar;change.changed=true;break;
+    case 44:launchTarget(L"https://open-meteo.com/");return true;
+    case 45:launchTarget(L"https://open-meteo.com/en/licence");return true;
+    default:return false;
     }
-    case 58:
-        beginToolFade(recolorFade);
-        cfg.wallAccent=!cfg.wallAccent;
-        if(cfg.wallAccent)refreshWallpaperTint();
-        material();changed=true;break;
-    case 56:
-        if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
-            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]),tool);
-        return;
-    case 52:
-        if(cfg.face==L"Segoe UI")cfg.face=L"Yu Gothic UI";
-        else if(cfg.face==L"Yu Gothic UI")cfg.face=L"Meiryo UI";
-        else cfg.face=L"Segoe UI";
-        changed=true;break;
-    default:return;
+    return true;
+}
+
+bool App::handleRecoverySettings(int id,SettingsChange& change) {
+    switch(id){
+    case 26:taskbar(false,true);return true;
+    case 27:taskbar(true);return true;
+    case 28:cfg.hideTaskbar=!cfg.hideTaskbar;change.changed=true;taskbar(cfg.hideTaskbar);break;
+    case 29:launchTarget(dataPath().wstring());return true;
+    case 30:PostMessageW(bar,WM_CLOSE,0,0);return true;
+    default:return false;
     }
-    if(changed){
-        if(id==63||effects.clocks)updateCalendarClocks();
-        dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
-        measureBar();refreshWindows();policy();updateWidgets();
-        if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
-        // display() also rebuilds the tool window and reserves the work area.
-        if(id==47||id==52||effects.display){display();layoutSettings();}
-        else{
-            if(effects.reserve)reserve();
-            if(rebuild)buildTool();
-        }
+    return true;
+}
+
+// A theme or material choice only recolors the page: move the selection instead of rebuilding it.
+bool App::updateSettingsSelection(std::initializer_list<std::pair<int,bool>> choices) {
+    for(const auto& [choice,on]:choices){
+        const auto control=settingsBody.window?GetDlgItem(settingsBody.window,setting+choice):nullptr;
+        if(!control)return true;
+        if(on)SetPropW(control,L"DesktopExtension.SettingSelected",reinterpret_cast<HANDLE>(1));
+        else RemovePropW(control,L"DesktopExtension.SettingSelected");
+    }
+    return false;
+}
+
+void App::finishSettingsChange(int id,const SettingsChange& change) {
+    if(id==63||change.effects.clocks)updateCalendarClocks();
+    dirtyConfig=true;SetTimer(bar,saveTimer,350,nullptr);
+    measureBar();refreshWindows();policy();updateWidgets();
+    if(weather&&(cfg.weatherBar||cfg.weatherWidget))weather->update(cfg.city);
+    // display() also rebuilds the tool window and reserves the work area.
+    if(id==47||id==52||change.effects.display){display();layoutSettings();}
+    else{
+        if(change.effects.reserve)reserve();
+        if(change.rebuild)buildTool();
     }
 }
+
 
 void App::galleryGrid() {
     if(!tool)return;
