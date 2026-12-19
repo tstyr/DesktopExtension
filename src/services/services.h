@@ -1,35 +1,12 @@
 #pragma once
-#include "core/common.h"
-#include <memory>
+#include "services/app_catalog.h"
+#include "services/config.h"
+#include "services/metrics.h"
 #include <deque>
+#include <memory>
 #include <optional>
 
 namespace dx {
-// Explorer and Notepad. Used for first run, reset and files without a pins key; a saved [] stays empty.
-std::vector<std::wstring> defaultPins();
-struct Config {
-    bool notificationAccess{}, persistNotices{}, glass{true}, light{}, wallAccent{}, dockAlways{}, hideTaskbar{true}, saver{}, reserveTop{true};
-    bool weatherBar{}, clockWidget{}, statsWidget{}, weatherWidget{}, widgetTransparent{};
-    bool systemTheme{};
-    int widgetCorner{1}, widgetOpacity{94}, uiScale{100}, corner{26}, spacing{10}, tint{}, surfaceOpacity{97};
-    std::wstring face{L"Segoe UI"};
-    bool showMetrics{true}, showMedia{true}, showNotifications{true}, reduceMotion{};
-    bool showAdditionalClocks{true}, showTrayApps{true};
-    std::wstring game, keepPlaying, video, image, city;
-    std::vector<std::wstring> pins{defaultPins()}, gallery, favorites;
-    std::vector<int> modules{1, 2, 3, 9, 4, 5, 6, 7, 8};
-    static Config load(bool safe);
-    // Reads settings.json or its backup from directory; load() logs the reported problem.
-    static Config loadFrom(const fs::path& directory, std::wstring_view* problem = nullptr);
-    bool save() const;
-    bool exportTo(const fs::path& path) const;
-    // userFile: a file picked by the user must contain at least one settings key.
-    static bool importFrom(const fs::path& path, Config& config, bool userFile=false);
-    // For safe mode, where load() does not read the file. stored() is the file, else its .bak.
-    static Config stored(const fs::path& path);
-    // exportTo(), but an unreadable file is first set aside as load() does, so that it does not become the .bak.
-    bool replaceFile(const fs::path& path) const;
-};
 struct Notice {
     unsigned id{};
     long long time{};
@@ -82,22 +59,5 @@ public:
     struct State;
 private:
     std::shared_ptr<State> state_;
-};
-enum class AppKind { application,settings,file,folder };
-struct AppItem {
-    std::wstring name, target;
-    AppKind kind{AppKind::application};
-    std::wstring group;
-};
-std::vector<AppItem> startMenuApps(std::vector<AppItem> apps);
-std::vector<AppItem> installedApps();
-void launchTarget(const std::wstring& target);
-HICON targetIcon(const std::wstring& target);
-struct Metrics {
-    int cpu{-1}, ram{-1};
-    std::deque<int> history;
-    void sample();
-private:
-    unsigned long long idle_{}, work_{};
 };
 }
