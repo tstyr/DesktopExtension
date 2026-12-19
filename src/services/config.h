@@ -8,6 +8,8 @@ struct Config {
     bool notificationAccess{}, persistNotices{}, glass{true}, light{}, wallAccent{}, dockAlways{}, hideTaskbar{true}, saver{}, reserveTop{true};
     bool weatherBar{}, clockWidget{}, statsWidget{}, weatherWidget{}, widgetTransparent{};
     bool systemTheme{};
+    // Reserve work area for the expanded Dock and release the hidden taskbar's. Off keeps the Dock overlaid.
+    bool dockWorkArea{};
     int widgetCorner{1}, widgetOpacity{94}, uiScale{100}, corner{26}, spacing{10}, tint{}, surfaceOpacity{97};
     std::wstring face{L"Segoe UI"};
     bool showMetrics{true}, showMedia{true}, showNotifications{true}, reduceMotion{};

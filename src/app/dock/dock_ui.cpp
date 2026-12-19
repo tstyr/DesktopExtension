@@ -105,7 +105,8 @@ void App::layoutDock() {
     if(!dock)return;
     MONITORINFO displayInfo{sizeof(displayInfo)};
     GetMonitorInfoW(monitor,&displayInfo);
-    const int bottom=(shellHidden?screen.rcMonitor.bottom:displayInfo.rcWork.bottom)-p(8);
+    const int bottom=dockBottomEdge(screen.rcMonitor,displayInfo.rcWork,shellHidden,
+        dockRegistered?std::optional<LONG>(dockReserved.bottom):std::nullopt)-p(8);
     const int count=std::max(1,static_cast<int>(dockChildren.size()));
     const int slot=std::clamp((width(screen.rcMonitor)-p(42))/count,p(25),p(58));
     const int w=2*p(11)+slot*count,h=p(67),x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2;
@@ -119,10 +120,12 @@ void App::layoutDock() {
 }
 void App::refreshDockVisibility() {
     if(!dock||!bar)return;
-    bool overlap=tracker.overlaps(dockRect);
+    // With room reserved, maximized windows end above the Dock, so they do not collapse it.
+    bool overlap=tracker.overlaps(dockRect,dynamicDockSpace());
     if(overlap!=dockOverlap)log(overlap?L"Dock overlap":L"Dock clear");
     dockOverlap=overlap;
-    const bool show=!full&&(cfg.dockAlways||!dockOverlap||dockForced||dockMenuOpen);
+    dockPresence=dockState({full,cfg.dockAlways,dockOverlap,dockForced,dockMenuOpen});
+    const bool show=dockVisible(dockPresence);
     if(show!=dockShown){
         dockShown=show;
         if(show){
@@ -140,6 +143,37 @@ void App::refreshDockVisibility() {
     if(!full&&((dockOverlap&&!cfg.dockAlways)||panel!=Panel::closed))
         SetTimer(bar,edgeTimer,60,nullptr);
     else {KillTimer(bar,edgeTimer);edgeSince=0;dockForced=false;}
+    updateDockSpace();
+}
+LONG App::dockEdge() const {
+    return dockBottomEdge(screen.rcMonitor,screen.rcWork,shellHidden,
+        dockRegistered?std::optional<LONG>(dockReserved.bottom):std::nullopt);
+}
+// Changes the reservation only once the Dock has settled: never per animation frame, during a window drag
+// or while a full-screen app is in front.
+void App::updateDockSpace() {
+    if(!bar||exiting)return;
+    if(!dynamicDockSpace()){
+        dockSpace.reset();KillTimer(bar,dockSpaceTimer);
+        if(dockRegistered){unreserveDock();layoutDock();}
+        return;
+    }
+    const auto wanted=dockSpaceWanted(dockPresence);
+    if(!wanted){dockSpace.reset();KillTimer(bar,dockSpaceTimer);return;}
+    // Either button, so that swapped mouse buttons count as a drag too.
+    const bool busy=dockStart!=0||((GetAsyncKeyState(VK_LBUTTON)|GetAsyncKeyState(VK_RBUTTON))&0x8000)!=0;
+    if(dockSpace.update(*wanted,dockRegistered,busy,ticks())){
+        if(*wanted)reserveDock();else unreserveDock();
+        layoutDock();
+    }
+    if(dockSpace.pending())SetTimer(bar,dockSpaceTimer,120,nullptr);
+    else KillTimer(bar,dockSpaceTimer);
+}
+void App::applyDockSpace() {
+    dockSpaceFailed=false;
+    // A hidden taskbar is hidden again, with its own space released or given back.
+    if(shellHidden){taskbar(false);taskbar(true);}
+    refreshDockVisibility();
 }
 namespace {
 class DockMenu {

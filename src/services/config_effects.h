@@ -11,6 +11,7 @@ struct ConfigEffects {
     bool reserve{};       // top work-area reservation
     bool hideTaskbar{};   // taskbar hiding newly turned on
     bool clocks{};        // additional Windows clocks
+    bool dockSpace{};     // work area held for the Dock and released from the hidden taskbar
 };
 ConfigEffects configEffects(const Config& before, const Config& after);
 // Safe mode has no Services to delete the saved history, so it keeps on what the stored settings have on.

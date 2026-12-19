@@ -64,7 +64,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         }
         startup.single=CreateMutexW(nullptr,TRUE,instanceMutex);
         if(!startup.single||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
-        if(!restoreTaskbar(false,10000)){log(L"Recovery journal unavailable; startup halted");return 3;}
+        if(!restoreTaskbar(false,10000,false)){log(L"Recovery journal unavailable; startup halted");return 3;}
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
         InitCommonControlsEx(&controls);
         Gdiplus::GdiplusStartupInput gdiplus{};

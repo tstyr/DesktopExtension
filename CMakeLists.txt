@@ -17,6 +17,7 @@ add_executable(DesktopExtension WIN32
   src/app/tool/tool_window.cpp
   src/app/bar/tray_ui.cpp
   src/app/dock/dock_ui.cpp
+  src/app/dock/dock_space.cpp
   src/app/panels/calendar_ui.cpp
   src/app/panels/dropdown.cpp
   src/app/panels/weather_ui.cpp
@@ -48,6 +49,14 @@ if(BUILD_TESTING)
   set_property(TARGET SettingsLayoutScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_test(NAME settings-layout COMMAND SettingsLayoutScenario)
   set_tests_properties(settings-layout PROPERTIES TIMEOUT 30)
+
+  add_executable(DockSpaceScenario tests/DockSpaceScenario.cpp src/app/dock/dock_space.cpp)
+  target_compile_features(DockSpaceScenario PRIVATE cxx_std_20)
+  target_compile_definitions(DockSpaceScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_options(DockSpaceScenario PRIVATE /W4 /utf-8 /EHsc)
+  set_property(TARGET DockSpaceScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  add_test(NAME dock-space COMMAND DockSpaceScenario)
+  set_tests_properties(dock-space PROPERTIES TIMEOUT 30)
 
   add_executable(SearchLogicScenario tests/SearchLogicScenario.cpp)
   target_compile_features(SearchLogicScenario PRIVATE cxx_std_20)

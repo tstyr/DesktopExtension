@@ -11,6 +11,7 @@
 #include "services/services.h"
 #include "app/panels/notice_view.h"
 #include "app/bar/taskbar_peek.h"
+#include "app/dock/dock_space.h"
 #include "services/config_effects.h"
 #include "services/weather.h"
 #include "desktop/widget.h"
@@ -160,7 +161,18 @@ public:
     static LRESULT CALLBACK callback(HWND window,UINT msg,WPARAM w,LPARAM l);
     ~App();
 private:
-    HWND bar{},dropdown{},dock{},reservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
+    HWND bar{},dropdown{},dock{},reservedWindow{},dockReservedWindow{},tool{},preview{},list{},find{},toolList{},slider{},gameEdit{},ruleEdit{},cityEdit{};
+    // Room in the work area for the expanded Dock (app/dock/dock_space.h).
+    DockState dockPresence{DockState::hidden};
+    SettledChange dockSpace;
+    RECT dockReserved{};
+    bool dockRegistered{},dockSpaceFailed{};
+    bool dynamicDockSpace() const { return cfg.dockWorkArea&&!safe&&!dockSpaceFailed; }
+    void updateDockSpace();
+    void applyDockSpace();
+    void reserveDock();
+    void unreserveDock();
+    LONG dockEdge() const;
     HPOWERNOTIFY displayNotice{};
     HWND dropdownHover{};
     Tooltip dockTip,trayTip;

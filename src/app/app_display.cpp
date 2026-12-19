@@ -107,6 +107,7 @@ void App::display() {
     log(L"Display "+std::to_wstring(width(screen.rcMonitor))+L"x"+std::to_wstring(height(screen.rcMonitor))+
         L" dpi="+std::to_wstring(dpi)+L" refresh="+std::to_wstring(mode.dmDisplayFrequency));
     reserve();
+    if(dockRegistered)reserveDock();
     measureBar(); layoutBar(); layoutDropdown(); layoutDock();
     RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
     if (wallpaper&&wallpaper->active()&&!EqualRect(&old,&screen.rcMonitor)&&!wallpaper->reconnect(screen.rcMonitor))
@@ -132,6 +133,31 @@ void App::unreserve() {
     SHAppBarMessage(ABM_REMOVE,&data); registered=false; reservedRect={};
 }
 
+// The bottom strip for the expanded Dock. Windows releases it by itself if the process dies.
+void App::reserveDock() {
+    if (!dockReservedWindow) return;
+    APPBARDATA data{sizeof(data),dockReservedWindow,appbarMessage,ABE_BOTTOM};
+    if (!dockRegistered) {
+        dockRegistered=SHAppBarMessage(ABM_NEW,&data)!=0;
+        if (!dockRegistered) { dockSpaceFailed=true; log(L"Dock work area unavailable"); return; }
+    }
+    data.rc=screen.rcMonitor; data.rc.top=data.rc.bottom-p(67+8+4);
+    SHAppBarMessage(ABM_QUERYPOS,&data);
+    const LONG edge=shellHidden?screen.rcMonitor.bottom:data.rc.bottom;
+    data.rc=dockReservation(data.rc,edge,p(67),p(8),p(4));
+    if (EqualRect(&data.rc,&dockReserved)) return;
+    SHAppBarMessage(ABM_SETPOS,&data); dockReserved=data.rc;
+    SetWindowPos(dockReservedWindow,HWND_BOTTOM,data.rc.left,data.rc.top,width(data.rc),height(data.rc),SWP_NOACTIVATE);
+    log(L"Dock work area reserved "+std::to_wstring(data.rc.top)+L".."+std::to_wstring(data.rc.bottom));
+}
+
+void App::unreserveDock() {
+    if (!dockRegistered) return;
+    APPBARDATA data{sizeof(data),dockReservedWindow};
+    SHAppBarMessage(ABM_REMOVE,&data); dockRegistered=false; dockReserved={};
+    log(L"Dock work area released");
+}
+
 void App::taskbar(bool hide,bool explicitlyRequested) {
     // Any other show or hide, recovery included, takes over from a temporary show.
     trayPeek.cancel(); KillTimer(bar,trayPeekTimer);
@@ -144,6 +170,8 @@ void App::taskbar(bool hide,bool explicitlyRequested) {
     guard=recovery.start(); // Keeps a running guard; replaces one that exited since the last tick.
     if (!guard) { log(L"Guard unavailable; taskbar unchanged"); return; }
     temporaryTray=false;
+    // Before hiding: turning auto-hide on shows the taskbar for a moment.
+    if (dynamicDockSpace()) recovery.releaseTaskbarSpace();
     shellHidden=recovery.hideTaskbar();
     if (!shellHidden) restoreTaskbar();
     layoutDock();
@@ -157,8 +185,11 @@ void App::reconnect() {
     if(trayStarted)trayApps.refresh();
     restoreTaskbar(); shellHidden=false;
     registered=false; reservedRect={}; reserve();
+    // A new Explorer knows neither app bar; updateDockSpace() registers the Dock's again.
+    dockRegistered=false; dockReserved={}; dockSpaceFailed=false; dockSpace.reset();
     // An exited guard is left to the periodic check, which shows the tray instead of replacing the guard.
     if (cfg.hideTaskbar&&!temporaryTray&&(!guard||recovery.healthy())) taskbar(true);
+    refreshDockVisibility();
     if (wallpaper&&!video.empty()&&(!wallpaper->active()||!wallpaper->reconnect(screen.rcMonitor))) {
         auto path=video; startVideo(path);
     }

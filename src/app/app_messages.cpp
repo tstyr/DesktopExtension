@@ -62,6 +62,7 @@ void App::timer(UINT_PTR id) {
     case toolFadeTimer:animateToolFade();break;
     case dockTimer:animateDock();break;
     case trayPeekTimer:updateTrayPeek();break;
+    case dockSpaceTimer:updateDockSpace();break;
     case mediaTimer:if(panel==Panel::media)updateMediaProgress();break;
     case spectrumTimer:refreshSpectrum();break;
     case trayHoverTimer:KillTimer(bar,trayHoverTimer);showTrayTip();break;
@@ -78,6 +79,7 @@ void App::timer(UINT_PTR id) {
                 log(L"Guard exited; safe taskbar restored");
             }
         }
+        if(shellHidden&&dynamicDockSpace())recovery.hideTuckedTaskbar();
         if(cfg.showMetrics||cfg.statsWidget||panel==Panel::monitor)metrics.sample();
         if(panel==Panel::monitor&&!dropdownMotion.started)telemetry.update(true);
         if(cfg.clockWidget||cfg.statsWidget||cfg.weatherWidget) updateWidgets();
@@ -110,7 +112,7 @@ void App::timer(UINT_PTR id) {
         const auto now=ticks();
         const bool inside=dockShown&&PtInRect(&dockRect,mouse);
         if(inside)insideAt=now;
-        const int edge=(shellHidden?screen.rcMonitor.bottom:screen.rcWork.bottom);
+        const int edge=dockEdge();
         const bool atEdge=mouse.y>=edge-p(3)&&mouse.y<edge&&mouse.x>=dockRect.left&&mouse.x<dockRect.right;
         if(atEdge&&dockOverlap&&!cfg.dockAlways&&!full){
             if(!edgeSince)edgeSince=now;
@@ -530,7 +532,13 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         return 0;
     case WM_SETTINGCHANGE:case WM_THEMECHANGED:
         if(hwnd==bar&&!exiting&&msg==WM_SETTINGCHANGE)updateCalendarClocks();
-        if(hwnd==bar&&!exiting){material();reserve();layoutDock();}
+        if(hwnd==bar&&!exiting){
+            // A work-area change, often our own reservation, needs no new material.
+            if(msg!=WM_SETTINGCHANGE||w!=SPI_SETWORKAREA)material();
+            reserve();
+            if(dockRegistered)reserveDock();
+            layoutDock();
+        }
         return 0;
     case WM_WTSSESSION_CHANGE:
         if(w==WTS_SESSION_LOCK)locked=true;
@@ -545,7 +553,10 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
                 screenOff=*reinterpret_cast<const DWORD*>(data->Data)==PowerMonitorOff;
         }
         policy();return TRUE;
-    case appbarMessage:if(hwnd==reservedWindow&&w==ABN_POSCHANGED)reserve();return 0;
+    case appbarMessage:
+        if(w==ABN_POSCHANGED&&hwnd==reservedWindow)reserve();
+        if(w==ABN_POSCHANGED&&hwnd==dockReservedWindow&&dockRegistered&&!exiting){reserveDock();layoutDock();}
+        return 0;
     case appsReady:if(tool&&toolType!=Tool::settings)fillResults();return 0;
     case gridImagesReady:
         {
