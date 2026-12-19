@@ -1,5 +1,5 @@
 #include "desktop/widget.h"
-#include "desktop/desktop.h"
+#include "desktop/wallpaper.h"
 #include "graphics/design.h"
 
 namespace dx {

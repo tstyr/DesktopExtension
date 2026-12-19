@@ -32,6 +32,9 @@ inline std::wstring errorHex(HRESULT value) {
     wchar_t text[16]; swprintf_s(text, L"0x%08lX", static_cast<unsigned long>(value)); return text;
 }
 inline bool rectOverlap(RECT a, RECT b) { RECT r{}; return IntersectRect(&r, &a, &b) != FALSE; }
+inline std::wstring windowClassName(HWND window) {
+    wchar_t name[96]{}; GetClassNameW(window, name, static_cast<int>(std::size(name))); return name;
+}
 inline std::wstring windowText(HWND window) {
     wchar_t text[1024]{}; GetWindowTextW(window, text, static_cast<int>(std::size(text))); return text;
 }

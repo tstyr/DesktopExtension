@@ -1,4 +1,5 @@
 #include "app/app.h"
+#include "services/audio_endpoint.h"
 
 namespace dx {
 namespace {
