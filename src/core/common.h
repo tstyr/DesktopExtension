@@ -50,7 +50,4 @@ inline bool equal(std::wstring_view a, std::wstring_view b) {
     return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
 }
 inline HINSTANCE instance() { return GetModuleHandleW(nullptr); }
-fs::path dataPath();
-bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup = false);
-void log(std::wstring_view message);
 }

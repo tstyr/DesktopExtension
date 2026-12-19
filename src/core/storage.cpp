@@ -1,0 +1,86 @@
+#include "core/storage.h"
+#include "core/common.h"
+#include <knownfolders.h>
+
+namespace dx {
+namespace {
+const fs::path& localAppData() {
+    static const fs::path root = [] {
+        PWSTR folder{};
+        if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &folder))) return fs::path{};
+        fs::path path(folder);
+        CoTaskMemFree(folder);
+        return path;
+    }();
+    return root;
+}
+fs::path ensureProfileDirectory(DataProfile profile) {
+    const auto folder = profileDirectory(localAppData(), profile);
+    if (folder.empty()) return {};
+    std::error_code error;
+    fs::create_directories(folder, error);
+    return error ? fs::path{} : folder;
+}
+}
+const fs::path& profileDataPath(DataProfile profile) {
+    if (profile == DataProfile::product) {
+        static const auto product = ensureProfileDirectory(DataProfile::product);
+        return product;
+    }
+    static const auto development = ensureProfileDirectory(DataProfile::development);
+    return development;
+}
+fs::path dataPath() {
+    return profileDataPath(dataProfile());
+}
+bool atomicWrite(const fs::path& path, const std::string& bytes, bool backup) {
+    if (path.empty() || path.parent_path().empty()) return false;
+    fs::path temp = path; temp += L".tmp-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(ticks());
+    HANDLE file = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written{};
+    bool ok = WriteFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr)
+        && written == bytes.size() && FlushFileBuffers(file);
+    CloseHandle(file);
+    fs::path old = path; old += L".bak";
+    if (ok && backup && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        ok = ReplaceFileW(path.c_str(), temp.c_str(), old.c_str(), 0, nullptr, nullptr) != FALSE;
+        // A partial failure can leave the original under the backup name and nothing at path.
+        if (!ok && GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+            if (!ok) {
+                CopyFileW(old.c_str(), path.c_str(), TRUE);
+                return false; // Kept for manual recovery (docs/recovery.md): nothing reads or deletes it.
+            }
+        }
+    } else if (ok) {
+        ok = MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+    }
+    if (!ok) DeleteFileW(temp.c_str());
+    return ok;
+}
+void log(std::wstring_view message) {
+    if (dataPath().empty()) return;
+    auto file = dataPath() / L"diagnostics.log";
+    WIN32_FILE_ATTRIBUTE_DATA info{};
+    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &info) &&
+        (info.nFileSizeHigh || info.nFileSizeLow > 512 * 1024)) {
+        MoveFileExW(file.c_str(), (dataPath() / L"diagnostics.previous.log").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+    SYSTEMTIME time{}; GetLocalTime(&time);
+    wchar_t prefix[96]{};
+    swprintf_s(prefix, L"%04d-%02d-%02d %02d:%02d:%02d.%03d [%lu] ", time.wYear,
+        time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond, time.wMilliseconds, GetCurrentProcessId());
+    std::wstring line = prefix; line += message; line += L"\r\n";
+    int size = WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()), nullptr, 0, nullptr, nullptr);
+    std::string utf8(size, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, line.data(), static_cast<int>(line.size()), utf8.data(), size, nullptr, nullptr);
+    HANDLE stream = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (stream != INVALID_HANDLE_VALUE) {
+        DWORD written{};
+        WriteFile(stream, utf8.data(), static_cast<DWORD>(utf8.size()), &written, nullptr);
+        CloseHandle(stream);
+    }
+}
+}

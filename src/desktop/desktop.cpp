@@ -1,4 +1,5 @@
 #include "desktop/desktop.h"
+#include "core/storage.h"
 #include <mmdeviceapi.h>
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>

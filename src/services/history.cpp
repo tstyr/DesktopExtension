@@ -1,4 +1,5 @@
 #include "services/history.h"
+#include "core/storage.h"
 #include <wincrypt.h>
 #include <fstream>
 #include <winrt/Windows.Foundation.Collections.h>

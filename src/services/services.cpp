@@ -1,4 +1,5 @@
 #include "services/services.h"
+#include "core/storage.h"
 #include "services/history.h"
 #include <appmodel.h>
 #include <fstream>
