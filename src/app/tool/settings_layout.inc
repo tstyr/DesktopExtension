@@ -1,5 +1,4 @@
 namespace {
-constexpr int settingsSidebar = 206;
 constexpr int settingsHeader = 97;
 constexpr int settingsScrollRail = 14;
 constexpr int settingsFieldHeight = 35;
