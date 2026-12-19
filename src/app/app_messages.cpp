@@ -1,18 +1,6 @@
 #include "app/app.h"
-#include <oleacc.h>
 
 namespace dx {
-void App::updateWidgets() {
-    const ULONGLONG now=ticks();
-    static ULONGLONG retry{};
-    if(now<retry)return;
-    WidgetState state{cfg.clockWidget,cfg.statsWidget,cfg.weatherWidget,cfg.widgetTransparent,cfg.widgetCorner,cfg.widgetOpacity,
-        forecast.current.empty()?L"未取得":forecast.current,L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram)};
-    if(!widgets.update(screen.rcMonitor,dpi,state)){
-        retry=now+10000;
-        log(L"Widget desktop attachment unavailable");
-    }
-}
 void App::serviceChanged(WPARAM reason) {
     if(reason==4&&weather){
         forecast=weather->values();measureBar();updateWidgets();InvalidateRect(bar,nullptr,FALSE);
@@ -58,6 +46,7 @@ void App::serviceChanged(WPARAM reason) {
     }
     if(reason!=1||titleChanged)measureBar();
 }
+
 void App::timer(UINT_PTR id) {
     switch(id) {
     case animationTimer:animate();break;
@@ -160,120 +149,7 @@ void App::timer(UINT_PTR id) {
         break;
     }
 }
-void App::init() {
-    auto popup=(inspection?WS_EX_APPWINDOW:WS_EX_TOOLWINDOW)|WS_EX_TOPMOST|WS_EX_NOACTIVATE;
-    bar=window(barClass,L"DesktopExtension トップバー",WS_POPUP|WS_CLIPCHILDREN,popup);
-    dropdown=window(dropdownClass,L"DesktopExtension 詳細",WS_POPUP|WS_CLIPCHILDREN,popup);
-    dock=window(dockClass,L"DesktopExtension Dock",WS_POPUP|WS_CLIPCHILDREN,popup);
-    reservedWindow=window(reserveClass,L"DesktopExtension 作業領域",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE);
-    if(!bar||!dropdown||!dock||!reservedWindow){log(L"Required window creation failed");PostQuitMessage(2);return;}
-    async=std::make_shared<AsyncSurface>();async->owner=bar;
-    thumbs=std::make_unique<Thumbnails>(bar);
-    refreshAdditionalClocks();
-    display();
-    clock=clockText();
-    for(size_t i=0;i<modules.size();++i)barItems[i].button=button(bar,modules[i],static_cast<int>(i)+1,0,0,0);
-    createTrayButtons();
-    syncTrayApps();
-    material();
-    measureBar();
-    ShowWindow(bar,SW_SHOWNOACTIVATE);
-    // display() measured the bar before its child buttons were created.
-    layoutBar();
-    // layoutBar() skips the backing when the hidden measure already set this geometry.
-    syncSurface(bar);
-    UpdateWindow(bar);
-    tracker.start(bar);
-    refreshWindows();
-    if(dockShown)UpdateWindow(dock);
-    log(L"Bar and Dock input ready after "+std::to_wstring(ticks()-started)+L" ms");
-    taskbarCreated=RegisterWindowMessageW(L"TaskbarCreated");
-    explorer=shellFingerprint();
-    if(!RegisterHotKey(bar,1,MOD_CONTROL|MOD_ALT|MOD_SHIFT|MOD_NOREPEAT,VK_F12))log(L"Recovery hotkey unavailable; use command or settings");
-    if(!RegisterHotKey(bar,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))log(L"Launcher hotkey unavailable; use bar");
-    WTSRegisterSessionNotification(bar,NOTIFY_FOR_THIS_SESSION);
-    displayNotice=RegisterPowerSettingNotification(bar,&GUID_SESSION_DISPLAY_STATUS,DEVICE_NOTIFY_WINDOW_HANDLE);
-    if(cfg.hideTaskbar)taskbar(true);
-    wallpaper=std::make_unique<Wallpaper>(bar);
-    if(!safe){
-        if(cfg.wallAccent)refreshWallpaperTint();
-        if(!testVideo.empty())startVideo(testVideo);
-        else if(!cfg.video.empty())startVideo(cfg.video);
-        services=std::make_unique<Services>(bar);
-        services->persistHistory(cfg.persistNotices);
-        services->start(cfg.notificationAccess||notificationProbe);
-        snapshot=services->snapshot();
-        weather=std::make_unique<Weather>(bar);
-        if(cfg.weatherBar||cfg.weatherWidget)weather->update(cfg.city);
-    }
-    SetTimer(bar,tickTimer,1000,nullptr);
-    if(exercise)SetTimer(bar,exerciseTimer,150,nullptr);
-    indexApps();
-    if(showSettings)showTool(Tool::settings);
-    if(!initialRoute.empty())openRoute(routeNumber(initialRoute));
-    initialized=true;
-    if(closeRequested)PostMessageW(bar,WM_CLOSE,0,0);
-}
-void App::saveDirtyConfig() {
-    if(safe||exercise||!reviewAssets.empty()||!dirtyConfig)return;
-    if(cfg.save())dirtyConfig=false; else log(L"Settings save failed");
-}
-void App::shutdown() {
-    if(exiting)return;
-    exiting=true;
-    logCapsuleTrace(capsuleTrace.get(),L"bar",L"shutdown");
-    logCapsuleTrace(dropdownTrace.get(),L"dropdown",L"shutdown");
-    trayApps.stop();
-    hoverTray(nullptr);
-    trayTip.surface.reset();
-    if(trayTip.window){DestroyWindow(trayTip.window);trayTip.window=nullptr;}
-    indexWorker.request_stop();
-    if(async){std::lock_guard lock(async->mutex);async->owner=nullptr;}
-    KillTimer(bar,frameTimer);
-    if(displayNotice)UnregisterPowerSettingNotification(displayNotice);
-    WTSUnRegisterSessionNotification(bar);
-    UnregisterHotKey(bar,1);UnregisterHotKey(bar,2);
-    services.reset();weather.reset();thumbs.reset();widgets.clear();wallpaper.reset();
-    weatherArt.reset();weatherChart.reset();
-    if(weatherTemperatureFont){DeleteObject(weatherTemperatureFont);weatherTemperatureFont=nullptr;}
-    spectrum.setEnabled(false);
-    art.reset();artStream.Reset();
-    // These COM references must not outlive the apartment. describeWeather() first clears the annotation.
-    audio.clear();
-    if(weatherAccessibility){panel=Panel::closed;describeWeather();weatherAccessibility.Reset();}
-    tracker.stop();closePreview();
-    unreserve();restoreTaskbar();
-    recovery.stop();
-    dockTip.surface.reset();
-    if(dockTip.window){DestroyWindow(dockTip.window);dockTip.window=nullptr;}
-    barSurface.reset();dropdownSurface.reset();dockSurface.reset();toolSurface.reset();
-    KillTimer(bar,saveTimer);
-    saveDirtyConfig();
-    if(tool)DestroyWindow(tool);
-    if(dropdown)DestroyWindow(dropdown);
-    if(preview)DestroyWindow(preview); // Also destroys the owned thumbnail window.
-    if(dock)DestroyWindow(dock);
-    if(reservedWindow)DestroyWindow(reservedWindow);
-    if(indexWorker.joinable())indexWorker.join();
-    index.images.clear();
-    if(baseBrush)DeleteObject(baseBrush);
-    if(cardBrush)DeleteObject(cardBrush);
-    if(clearBrush)DeleteObject(clearBrush);
-    for(auto handle:{font,bold,heading,smallFont,hero,mono}) if(handle)DeleteObject(handle);
-    for(auto& [name,handle]:icons)if(handle)DestroyIcon(handle);
-    dockImages.clear();
-    ui::releaseResources();
-}
-App::~App() {
-    // A normal exit has already shut down. After an error this releases what init() acquired while App is
-    // still whole, so that no window can reach a destroyed App when the apartment is torn down.
-    if(bar){
-        try{shutdown();}catch(...){log(L"Shutdown after an error failed");}
-        if(IsWindow(bar))DestroyWindow(bar);
-    }
-    if(paintReady)BufferedPaintUnInit();
-    if(frameClock)CloseHandle(frameClock);
-}
+
 LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(msg==WM_NCCREATE){
         auto ptr=reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams;
@@ -282,6 +158,7 @@ LRESULT CALLBACK App::callback(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     auto self=reinterpret_cast<App*>(GetWindowLongPtrW(hwnd,GWLP_USERDATA));
     return self?self->handle(hwnd,msg,w,l):DefWindowProcW(hwnd,msg,w,l);
 }
+
 LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     if(hwnd==settingsBody.window)return settingsPaneMessage(settingsBody,msg,w,l);
     if(hwnd==settingsNav.window)return settingsPaneMessage(settingsNav,msg,w,l);
@@ -697,229 +574,34 @@ LRESULT App::handle(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
     }
     return DefWindowProcW(hwnd,msg,w,l);
 }
-int App::run() {
-    for(const auto cls:{barClass,dropdownClass,dockClass,panelClass,reserveClass,previewClass,tipClass,settingsPaneClass}){
-        WNDCLASSW c{};c.hInstance=instance();c.lpszClassName=cls;c.lpfnWndProc=callback;
-        c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.hIcon=LoadIconW(instance(),MAKEINTRESOURCEW(101));
-        if(!RegisterClassW(&c))return 2;
+
+void App::openRoute(unsigned route) {
+    if(route>=13&&route<13+pages.size()){
+        page=static_cast<int>(route-13);
+        if(tool&&toolType==Tool::settings)buildTool();
+        else showTool(Tool::settings);
+        return;
     }
-    frameClock=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE|SYNCHRONIZE);
-    if(!frameClock)frameClock=CreateWaitableTimerW(nullptr,FALSE,nullptr);
-    paintReady=SUCCEEDED(BufferedPaintInit());
-    LARGE_INTEGER frequency{};
-    if(QueryPerformanceFrequency(&frequency))motionFrequency=frequency.QuadPart;
-    if(traceCapsule){
-        capsuleTrace=std::make_unique<ui::CapsuleTrace>();
-        dropdownTrace=std::make_unique<ui::CapsuleTrace>();
+    if(route==1){showTool(Tool::settings);return;}
+    if(route==2){showTool(Tool::search);return;}
+    if(route==3){showTool(Tool::apps);return;}
+    if(route==11){page=4;showTool(Tool::settings);return;}
+    if(route==12){
+        dockForced=true;insideAt=ticks();dockVisibleUntil=insideAt+4200;refreshDockVisibility();
+        return;
     }
-    init();
-    MSG msg{};
-    for(;;){
-        if(frameClock&&WaitForSingleObject(frameClock,0)==WAIT_OBJECT_0)animate();
-        if(!PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
-            const DWORD count=frameClock?1u:0u;
-            const auto state=MsgWaitForMultipleObjectsEx(count,frameClock?&frameClock:nullptr,INFINITE,QS_ALLINPUT,MWMO_INPUTAVAILABLE);
-            if(state==WAIT_FAILED)break;
-            if(count&&state==WAIT_OBJECT_0)animate();
-            continue;
-        }
-        if(msg.message==WM_QUIT)break;
-        if(msg.message==WM_LBUTTONDOWN&&toolType==Tool::search&&toolList&&msg.hwnd==toolList){
-            const auto item=SendMessageW(toolList,LB_ITEMFROMPOINT,0,msg.lParam);
-            RECT bounds{};
-            if(!HIWORD(item)&&LOWORD(item)<results.size()&&
-                SendMessageW(toolList,LB_GETITEMRECT,LOWORD(item),reinterpret_cast<LPARAM>(&bounds))!=LB_ERR&&
-                PtInRect(&bounds,POINT{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)}))
-                searchSelectionExplicit=true;
-        }
-        if((msg.message==WM_MOUSEWHEEL||msg.message==WM_MOUSEHWHEEL)&&msg.hwnd!=dropdown&&
-            weatherWheel(msg.message,msg.wParam,msg.lParam))continue;
-        if(msg.message==WM_MOUSEWHEEL&&tool&&toolType==Tool::apps&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
-            POINT cursor{GET_X_LPARAM(msg.lParam),GET_Y_LPARAM(msg.lParam)};
-            RECT area{};
-            if(ScreenToClient(tool,&cursor)&&GetClientRect(tool,&area)&&PtInRect(&area,cursor)){
-                gridWheelRemainder+=GET_WHEEL_DELTA_WPARAM(msg.wParam);
-                const int steps=gridWheelRemainder/WHEEL_DELTA;
-                gridWheelRemainder%=WHEEL_DELTA;
-                if(steps)showGridPage(-steps);
-                continue;
-            }
-        }
-        if(msg.message==WM_KEYDOWN&&(msg.hwnd==bar||IsChild(bar,msg.hwnd)||msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd)||
-            tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd)))){
-            const bool inTool=tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd));
-            if(panel==Panel::weather&&(msg.hwnd==dropdown||IsChild(dropdown,msg.hwnd))&&
-                (msg.wParam==VK_LEFT||msg.wParam==VK_RIGHT)){
-                scrollWeatherHours(msg.wParam==VK_LEFT?-1:1);
-                continue;
-            }
-            if(msg.wParam==VK_ESCAPE){
-                if(inTool&&toolType==Tool::apps&&!gridFolders.empty())leaveGridFolder();
-                else if(inTool)closeTool();
-                else if(panel!=Panel::closed)setPanel(Panel::closed);
-                continue;
-            }
-            if(inTool&&toolType==Tool::apps){
-                const auto tile=std::find(gridButtons.begin(),gridButtons.end(),msg.hwnd);
-                if(tile!=gridButtons.end()){
-                    const auto at=static_cast<int>(tile-gridButtons.begin());
-                    const auto step=msg.wParam==VK_UP?-gridColumns:msg.wParam==VK_DOWN?gridColumns:
-                        msg.wParam==VK_LEFT?-1:msg.wParam==VK_RIGHT?1:0;
-                    if(step){
-                        const auto next=at+step;
-                        if(next>=0&&static_cast<size_t>(next)<results.size())SetFocus(gridButtons[next]);
-                        else if(msg.wParam==VK_UP)SetFocus(find);
-                        continue;
-                    }
-                    if(msg.wParam==VK_RETURN){openGridItem(at);continue;}
-                }else if(msg.hwnd==find&&(msg.wParam==VK_RETURN||msg.wParam==VK_DOWN)){
-                    const auto ime=ImmGetContext(find);
-                    const bool composing=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
-                    if(ime)ImmReleaseContext(find,ime);
-                    if(!composing&&!results.empty()){
-                        if(msg.wParam==VK_RETURN)openGridItem(0);
-                        else SetFocus(gridButtons.front());
-                        continue;
-                    }
-                }
-            }
-            if(inTool&&toolType==Tool::search&&msg.hwnd==find&&toolList&&
-                (msg.wParam==VK_DOWN||msg.wParam==VK_UP)){
-                HIMC ime=ImmGetContext(find);
-                const bool composition=ime&&ImmGetCompositionStringW(ime,GCS_COMPSTR,nullptr,0)>0;
-                if(ime)ImmReleaseContext(find,ime);
-                if(!composition){
-                    flushSearch();
-                    if(!results.empty()){
-                        const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
-                        const auto next=std::clamp(at+(msg.wParam==VK_DOWN?1:-1),0LL,static_cast<long long>(results.size())-1);
-                        searchSelectionExplicit=true;
-                        SendMessageW(toolList,LB_SETCURSEL,next,0);
-                    }
-                    continue;
-                }
-            }
-            if(inTool&&toolType==Tool::search&&(msg.hwnd==find||msg.hwnd==toolList)&&msg.wParam==VK_RETURN) {
-                HIMC context=ImmGetContext(find);
-                const bool composing=context&&ImmGetCompositionStringW(context,GCS_COMPSTR,nullptr,0)>0;
-                if(context)ImmReleaseContext(find,context);
-                if(!composing){flushSearch();openResult();continue;}
-            }
-        }
-        if(tool&&(msg.hwnd==tool||IsChild(tool,msg.hwnd))){
-            const auto previousFocus=toolType==Tool::settings?GetFocus():nullptr;
-            if(IsDialogMessageW(tool,&msg)){
-                // Dialog processing also dispatches mouse messages. Only reveal newly focused controls.
-                if(toolType==Tool::settings){
-                    const auto focused=GetFocus();
-                    if(focused!=previousFocus)ensureSettingVisible(focused);
-                }
-                continue;
-            }
-        }
-        if(msg.hwnd!=bar&&IsChild(bar,msg.hwnd)&&IsDialogMessageW(bar,&msg))continue;
-        if(msg.hwnd!=dropdown&&IsChild(dropdown,msg.hwnd)&&IsDialogMessageW(dropdown,&msg))continue;
-        TranslateMessage(&msg);DispatchMessageW(&msg);
+    if(tool)DestroyWindow(tool);
+    Panel next=Panel::closed;
+    switch(route){
+    case 4:case 10:next=Panel::control;break;
+    case 5:next=Panel::media;break;
+    case 6:next=Panel::notice;break;
+    case 7:next=Panel::wallpaper;break;
+    case 8:next=Panel::weather;break;
+    case 9:next=Panel::monitor;break;
+    case 27:next=Panel::calendar;break;
+    default:return;
     }
-    shutdown();
-    return static_cast<int>(msg.wParam);
+    setPanel(next,next==Panel::monitor?4:0,route==10?ControlPage::mixer:ControlPage::overview);
 }
-namespace {
-struct StartupPlatform {
-    static void stopGraphics(ULONG_PTR token){Gdiplus::GdiplusShutdown(token);}
-    static void closeHandle(HANDLE handle){CloseHandle(handle);}
-    static void leaveApartment(){winrt::uninit_apartment();}
-};
-}
-}
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
-    using namespace dx;
-    int argc{};
-    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    std::vector<std::wstring> args;
-    for(int i=1;i<argc;++i)args.emplace_back(argv[i]);
-    if(argv)LocalFree(argv);
-    const auto profile=takeDataProfile(args);
-    if(!profile)return 2;
-    setDataProfile(*profile);
-    const auto matchesProfile=[&](HWND window){
-        return (GetPropW(window,developmentBarProperty)!=nullptr)==(*profile==DataProfile::development);
-    };
-    if(args.size()==3&&args[0]==L"--guard"){
-        try{return runGuard(std::stoul(args[1]),std::stoull(args[2]));}catch(...){return 2;}
-    }
-    if(args.size()==1&&args[0]==L"--restore-windows"){
-        auto existing=FindWindowW(barClass,nullptr);
-        if(existing)PostMessageW(existing,restoreMessage,0,0);
-        return restoreTaskbar(true,10000)?0:3;
-    }
-    if(args.size()==2&&args[0]==L"--open"){
-        auto existing=FindWindowW(barClass,nullptr);
-        const auto route=routeNumber(args[1]);
-        if(!route)return 2;
-        if(existing&&!matchesProfile(existing))return 4;
-        if(existing)return PostMessageW(existing,openSurface,route,0)?0:3;
-    }
-    if(args.size()==1&&args[0]==L"--exit"){
-        const int result=requestExit(barClass,instanceMutex,matchesProfile,10000);
-        if(result==3)log(L"Exit request was not confirmed");
-        return result;
-    }
-    // Outside the try block: App is destroyed first, then GDI+, the single-instance mutex and the apartment,
-    // and a caught WinRT error is released while its apartment still exists.
-    StartupResources<StartupPlatform> startup;
-    try{
-        winrt::init_apartment(winrt::apartment_type::single_threaded);startup.apartment=true;
-        if(args.size()==1&&args[0]==L"--diagnose-notifications"){
-            winrt::uninit_apartment();startup.apartment=false;
-            winrt::init_apartment();startup.apartment=true;
-            return Services::probeNotifications();
-        }
-        if(args.size()==1&&args[0]==L"--diagnose"){
-            DesktopHost::inspect();log(taskbarVisible()?L"Taskbar visible":L"Taskbar hidden");
-            float volume{};bool mute{};
-            log(L"Core Audio read "+errorHex(defaultVolume(volume,mute)));
-            return 0;
-        }
-        startup.single=CreateMutexW(nullptr,TRUE,instanceMutex);
-        if(!startup.single||GetLastError()==ERROR_ALREADY_EXISTS)return 4;
-        if(!restoreTaskbar(false,10000)){log(L"Recovery journal unavailable; startup halted");return 3;}
-        INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_STANDARD_CLASSES|ICC_BAR_CLASSES|ICC_LISTVIEW_CLASSES};
-        InitCommonControlsEx(&controls);
-        Gdiplus::GdiplusStartupInput gdiplus{};
-        Gdiplus::GdiplusStartup(&startup.graphics,&gdiplus,nullptr);
-        App app;
-        for(size_t i=0;i<args.size();++i){
-            if(args[i]==L"--safe-mode")app.safe=true;
-            else if(args[i]==L"--keep-taskbar")app.noTaskbar=true;
-            else if(args[i]==L"--settings")app.showSettings=true;
-            else if(args[i]==L"--open"&&i+1<args.size())app.initialRoute=args[++i];
-            else if(args[i]==L"--review-assets"&&i+1<args.size())app.reviewAssets=args[++i];
-            else if(args[i]==L"--inspect-surfaces")app.inspection=true;
-            else if(args[i]==L"--soft-material")app.softMaterial=true;
-            else if(args[i]==L"--test-notification-connection")app.notificationProbe=true;
-            else if(args[i]==L"--weather"&&i+1<args.size())app.testCity=args[++i];
-            else if(args[i]==L"--exercise-capsule")app.exercise=true;
-            else if(args[i]==L"--trace-capsule")app.traceCapsule=true;
-            else if(args[i]==L"--video"&&i+1<args.size())app.testVideo=args[++i];
-            else if(args[i]==L"--game-executable"&&i+1<args.size())app.gameRule=args[++i];
-        }
-        app.cfg=Config::load(app.safe);
-        if(!app.reviewAssets.empty()){
-            app.cfg.gallery.clear();app.cfg.video.clear();app.cfg.image.clear();
-            app.cfg.notificationAccess=false;app.cfg.persistNotices=false;app.noTaskbar=true;
-            std::error_code error;
-            for(const auto& file:fs::directory_iterator(app.reviewAssets,error)){
-                if(file.is_regular_file(error)&&!error&&(isVideo(file.path().wstring())||equal(file.path().extension().wstring(),L".png")))
-                    app.cfg.gallery.push_back(file.path().wstring());
-                if(app.cfg.gallery.size()==12)break;
-            }
-        }
-        if(app.softMaterial)app.cfg.glass=false;
-        if(!app.testCity.empty()){app.cfg.city=app.testCity;app.cfg.weatherBar=true;}
-        return app.run();
-    }catch(const winrt::hresult_error& error){log(L"Fatal startup error "+errorHex(error.code()));}
-    catch(...){log(L"Fatal startup error");}
-    restoreTaskbar();
-    return 1;
-}
+} // namespace dx

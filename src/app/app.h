@@ -1,5 +1,7 @@
 #pragma once
-// App and the constants, types and helpers that its implementation files share.
+// App and the shared implementation helpers.
+#include "app/app_ids.h"
+#include "app/app_types.h"
 #include "core/common.h"
 #include "desktop/desktop.h"
 #include "recovery/recovery.h"
@@ -10,7 +12,6 @@
 #include "services/weather.h"
 #include "desktop/widget.h"
 #include "graphics/design.h"
-#include "app/tool/settings_layout.h"
 #include "graphics/capsule_trace.h"
 #include "services/tray_apps.h"
 #include "graphics/glass.h"
@@ -20,7 +21,6 @@
 #include "services/audio_spectrum.h"
 #include "graphics/thumbnails.h"
 #include "services/search_logic.h"
-#include "app/lifetime.h"
 #include "graphics/control_input.h"
 #include <windowsx.h>
 #include <commctrl.h>
@@ -33,7 +33,6 @@
 #include <wtsapi32.h>
 #include <winrt/base.h>
 #include <chrono>
-#include <condition_variable>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -46,42 +45,13 @@
 struct IAccPropServices;
 
 namespace dx {
-inline constexpr wchar_t dockClass[] = L"DesktopExtension.Dock";
-inline constexpr wchar_t dropdownClass[] = L"DesktopExtension.Dropdown";
-inline constexpr wchar_t reserveClass[] = L"DesktopExtension.Reserve";
-inline constexpr wchar_t tipClass[]=L"DesktopExtension.Tooltip";
-inline constexpr wchar_t previewClass[] = L"DesktopExtension.Preview";
-inline constexpr wchar_t settingsPaneClass[] = L"DesktopExtension.SettingsViewport";
-inline constexpr wchar_t developmentBarProperty[] = L"DesktopExtension.DevelopmentProfile";
-inline constexpr wchar_t instanceMutex[] = L"Local\\DesktopExtension.ShellHost";
-inline constexpr std::array<std::wstring_view,27> routes{L"settings",L"search",L"apps",L"control",L"media",
-    L"notifications",L"wallpaper",L"weather",L"monitor",L"mixer",L"gallery",L"dock",
-    L"settings-general",L"settings-appearance",L"settings-bar",L"settings-dock",L"settings-wallpaper",
-    L"settings-widgets",L"settings-media",L"settings-notifications",L"settings-weather",L"settings-monitor",
-    L"settings-shortcuts",L"settings-performance",L"settings-recovery",L"settings-about",L"calendar"};
-inline unsigned routeNumber(const std::wstring& name) {
-    auto found=std::find(routes.begin(),routes.end(),name);
-    return found==routes.end()?0u:static_cast<unsigned>(found-routes.begin())+1;
-}
-inline constexpr UINT slideFinished=WM_APP+23, radiosReady=WM_APP+24, filesReady=WM_APP+25, openSurface=WM_APP+27;
-inline constexpr UINT appbarMessage = WM_APP + 20, appsReady = WM_APP + 21, restoreMessage = WM_APP + 22;
-inline constexpr UINT gridImagesReady=WM_APP+28, dismissApps=WM_APP+29, trayAppsReady=WM_APP+30, toolFadeReady=WM_APP+32;
-inline constexpr UINT_PTR animationTimer=1, tickTimer=2, refreshTimer=3, edgeTimer=4, saveTimer=5, frameTimer=6, searchTimer=7, exerciseTimer=8, toolTimer=9, dockTimer=10, mediaTimer=11;
-inline constexpr UINT_PTR toolFadeTimer=12,dockPreviewTimer=14,spectrumTimer=15,trayHoverTimer=16;
 inline constexpr int tooltipHeight=29;
 inline constexpr int mediaTitleLeftInset=34,mediaTitleRightInset=32;
-inline constexpr int detail=100, nav=200, setting=300, gridItemId=500, dockId=1000;
 inline constexpr int galleryPageSize=6;
 inline constexpr int gridMaxItems=24, gridInset=20, gridTop=118, gridSearchTop=60;
-enum class Panel { closed, media, notice, control, monitor, calendar, wallpaper, weather, fresh, tray };
 inline constexpr std::array modulePanels{Panel::closed,Panel::closed,Panel::media,Panel::closed,Panel::calendar,
     Panel::notice,Panel::control,Panel::wallpaper,Panel::weather};
-inline constexpr int trayModule=10, trayButtonBase=1400, trayIconSlots=3;
-inline constexpr int trayRowFirst=60, trayRows=6, trayNative=66, trayPrev=67, trayNext=68;
-inline constexpr int calendarPrevious=34,calendarNext=35,calendarToday=36;
 inline constexpr int weatherPanelInset=18,weatherPanelHeight=463,weatherFooterOffset=36;
-inline constexpr int weatherEarlier=28,weatherLater=29;
-enum class Tool { settings, search, apps };
 inline const std::array<const wchar_t*,14> pages{L"一般", L"外観", L"トップバー", L"Dock", L"壁紙", L"ウィジェット", L"メディア",L"通知",L"天気",L"監視",L"ショートカット",L"パフォーマンス",L"互換性・復旧",L"情報"};
 inline const std::array<const wchar_t*,9> modules{L"検索",L"タスクビュー",L"メディア",L"CPU / RAM",L"時計",L"通知",L"操作",L"壁紙",L"天気"};
 using ui::Glyph;
@@ -90,20 +60,6 @@ inline constexpr std::array<Glyph,9> moduleGlyphs{Glyph::search,Glyph::workspace
     Glyph::bell,Glyph::controls,Glyph::wallpaper,Glyph::cloud};
 inline constexpr std::array<Glyph,14> pageGlyphs{Glyph::settings,Glyph::palette,Glyph::controls,Glyph::apps,Glyph::wallpaper,
     Glyph::grid,Glyph::music,Glyph::bell,Glyph::cloud,Glyph::chart,Glyph::keyboard,Glyph::brightness,Glyph::shield,Glyph::info};
-enum class ControlPage {overview,output,mixer,network,radio};
-struct AsyncFileSearch {
-    FileQueryResult result;
-    std::wstring pendingQuery;
-    unsigned long long completed{};
-    bool running{};
-};
-struct AsyncSurface {
-    std::mutex mutex;
-    HWND owner{};
-    RadioStatus radio;
-    AsyncFileSearch exactFiles,substringFiles;
-    unsigned long long generation{};
-};
 inline void fill(HDC dc, RECT rect, COLORREF color) {
     auto brush=CreateSolidBrush(color);
     FillRect(dc,&rect,brush);
@@ -159,47 +115,6 @@ inline void activate(HWND window) {
     if (IsIconic(window)) ShowWindowAsync(window,SW_RESTORE);
     SetForegroundWindow(window);
 }
-struct Index {
-    std::mutex mutex;
-    std::condition_variable_any work;
-    std::vector<AppItem> apps, menu;
-    std::deque<std::wstring> pending, cachedOrder;
-    std::unordered_map<std::wstring,std::shared_ptr<const DockImages::Image>> images;
-    bool ready{}, imagesPosted{};
-};
-struct DockItem { std::wstring exe,name; std::vector<HWND> windows; };
-struct Tooltip {
-    HWND window{};
-    ui::GlassSurface surface;
-    std::array<std::wstring,2> lines;
-    bool glass{};
-};
-struct AdditionalClock {
-    std::wstring zoneId,name,time;
-    DYNAMIC_TIME_ZONE_INFORMATION zone{};
-    bool valid{};
-};
-struct BarItem { HWND button{}; int pos{},size{}; };
-using ui::SettingsColumns;
-struct SettingsRow {
-    std::vector<HWND> controls;
-    int height{};
-    SettingsColumns columns{};
-    bool grouped{};
-};
-struct SettingsPane {
-    HWND window{};
-    int scroll{}, extent{}, dragOffset{-1};
-    bool scrollHover{};
-    std::vector<RECT> sections, rules;
-};
-struct DropdownPose {double opacity{},offset{};};
-struct DropdownMotion {
-    DropdownPose from,to;
-    int duration{},updates{};
-    long long started{},last{};
-    double maxInterval{};
-};
 inline void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,std::wstring_view reason) {
     if(trace){
         const auto report=trace->finish(ticks(),reason,surface);
@@ -207,7 +122,6 @@ inline void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,st
     }
 }
 // Helpers shared by App implementation files.
-inline constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
 template<class Paint>
 void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {
     if(IsRectEmpty(&dirty))return;

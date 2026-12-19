@@ -3,18 +3,26 @@ project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 include_directories(src)
 add_executable(DesktopExtension WIN32
+  src/app/app_controls.cpp
+  src/app/app_display.cpp
+  src/app/app_lifecycle.cpp
+  src/app/app_messages.cpp
+  src/app/app_wallpaper.cpp
+  src/app/bar/bar.cpp
+  src/app/main.cpp
+  src/app/panels/media.cpp
+  src/app/panels/panel_content.cpp
+  src/app/tool/search.cpp
+  src/app/tool/settings_commands.cpp
+  src/app/tool/tool_window.cpp
   src/app/bar/tray_ui.cpp
   src/app/dock/dock_ui.cpp
-  src/app/lifecycle.cpp
   src/app/panels/calendar_ui.cpp
   src/app/panels/dropdown.cpp
-  src/app/panels/panels_ui.cpp
   src/app/panels/weather_ui.cpp
-  src/app/surface_ui.cpp
   src/app/tool/app_grid.cpp
   src/app/tool/settings_pane.cpp
-  src/app/tool/settings_ui.cpp
-  src/app/main.cpp src/app/tool/settings_layout.cpp src/core/data_profile.cpp src/recovery/recovery.cpp src/recovery/recovery_journal.cpp
+  src/app/tool/settings_layout.cpp src/core/data_profile.cpp src/recovery/recovery.cpp src/recovery/recovery_journal.cpp
   src/desktop/desktop.cpp src/services/services.cpp src/services/weather.cpp
   src/desktop/widget.cpp src/graphics/design.cpp src/graphics/capsule_motion.cpp src/graphics/capsule_trace.cpp src/graphics/glass.cpp src/graphics/icon_images.cpp
   src/services/system_data.cpp src/services/audio_spectrum.cpp src/services/history.cpp src/app/panels/notice_view.cpp src/graphics/thumbnails.cpp src/services/config_effects.cpp src/services/tray_apps.cpp src/services/tray_icon_render.cpp

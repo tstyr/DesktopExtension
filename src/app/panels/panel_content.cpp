@@ -1,6 +1,202 @@
 #include "app/app.h"
 
 namespace dx {
+namespace {
+std::wstring mediaLength(long long position) {
+    const auto seconds=std::max(0LL,position/10000000);
+    return std::to_wstring(seconds/60)+L":"+(seconds%60<10?L"0":L"")+std::to_wstring(seconds%60);
+}
+}
+
+void App::requestRadios() {
+    if(!async)return;
+    std::thread([state=async,display=monitor]{
+        try {
+            winrt::init_apartment();
+            auto read=readRadioStatus();
+            read.brightness=monitorBrightness(display);
+            {std::lock_guard lock(state->mutex);state->radio=std::move(read);if(state->owner)PostMessageW(state->owner,radiosReady,0,0);}
+            winrt::uninit_apartment();
+        } catch (...) {}
+    }).detach();
+}
+
+int App::listItemHeight(int id) const {
+    if(id==detail+40)return 76;
+    if(id==detail+41||id==setting+93)return 56;
+    if(id==setting+91)return 52;
+    if(id==detail+42||id==detail+43)return 43;
+    return 34;
+}
+
+void App::drawList(const DRAWITEMSTRUCT& item,HWND parent) {
+    const auto& c=palette();
+    RECT r=item.rcItem;
+    const bool selected=(item.itemState&ODS_SELECTED)!=0;
+    const auto id=static_cast<int>(item.CtlID);
+    const bool search=id==setting+91,notification=id==detail+40,wall=id==detail+41||id==setting+93;
+    ui::fill(item.hDC,r,parent==dropdown?(dropdownGlass?paintKey:c.base):
+        parent==tool&&toolType==Tool::settings?c.card:c.base);
+    if(item.itemID==static_cast<UINT>(-1))return;
+    std::wstring name,secondary;
+    ui::Glyph glyph=ui::Glyph::folder;
+    HICON iconValue=nullptr;
+    auto at=static_cast<size_t>(item.itemID);
+    if(search&&at<results.size()){
+        const auto& row=results[at];name=row.name;
+        switch(row.kind){
+        case AppKind::application: secondary=L"アプリケーション";glyph=Glyph::apps;break;
+        case AppKind::settings: secondary=L"Windows 設定";glyph=Glyph::settings;break;
+        case AppKind::file: secondary=L"ファイル";glyph=Glyph::folder;break;
+        }
+        if(row.kind!=AppKind::settings)iconValue=icon(row.target);
+    } else if(notification&&at<visibleNotices.size()){
+        const auto& notice=visibleNotices[at];name=notice.app;
+        secondary=notice.title;
+        glyph=Glyph::bell;
+        if(!notice.source.empty())iconValue=icon(L"shell:AppsFolder\\"+notice.source);
+        FILETIME utc{static_cast<DWORD>(notice.time),static_cast<DWORD>(static_cast<unsigned long long>(notice.time)>>32)},local{};
+        SYSTEMTIME value{};
+        if(FileTimeToLocalFileTime(&utc,&local)&&FileTimeToSystemTime(&local,&value)){
+            wchar_t time[24]{};swprintf_s(time,L"%02u:%02u",value.wHour,value.wMinute);
+            name+=L"   ·   ";name+=time;
+        }
+    } else if(wall&&at<cfg.gallery.size()){
+        const auto& path=cfg.gallery[at];name=filename(path);
+        secondary=isVideo(path)?L"動画":L"静止画";glyph=isVideo(path)?Glyph::play:Glyph::wallpaper;
+        if(thumbs)thumbs->request(path);
+        if(path==cfg.video||path==cfg.image)secondary+=L"  ·  使用中";
+    } else {
+        const auto length=SendMessageW(item.hwndItem,LB_GETTEXTLEN,item.itemID,0);
+        if(length>=0&&length<=32768){
+            name.resize(static_cast<size_t>(length)+1);
+            SendMessageW(item.hwndItem,LB_GETTEXT,item.itemID,reinterpret_cast<LPARAM>(name.data()));
+            name.resize(static_cast<size_t>(length));
+        }
+        glyph=id==detail+42?Glyph::sound:id==detail+43?Glyph::apps:Glyph::controls;
+        if(id==detail+43&&at<audio.size())iconValue=icon(audio[at].path);
+    }
+    InflateRect(&r,-p(3),-p(3));
+    const bool cardRow=selected||notification||wall||search;
+    if(cardRow)ui::card(item.hDC,r,p(11),selected?c.hover:c.card,
+       selected?c.focus:notification?c.line:CLR_INVALID);
+    const int ix=r.left+p(12),iy=r.top+(height(r)-p(22))/2;
+    bool thumb=false;
+    if(wall&&thumbs&&at<cfg.gallery.size()){
+        thumb=thumbs->draw(item.hDC,{r.left+p(6),r.top+p(5),r.left+p(81),r.bottom-p(5)},cfg.gallery[at]);
+    }
+    if(thumb){}
+    else if(iconValue)DrawIconEx(item.hDC,ix,iy,iconValue,p(22),p(22),0,nullptr,DI_NORMAL);
+    else ui::icon(item.hDC,glyph,symbolAt(ix,iy,p(22)),c.accent);
+    RECT headingBox{r.left+p(thumb?93:45),r.top,r.right-p(15),r.bottom};
+    if(secondary.empty())surfaceText(item.hDC,name,headingBox,font,c.text);
+    else {
+        headingBox.top+=p(notification?3:4);headingBox.bottom=headingBox.top+p(23);
+        surfaceText(item.hDC,name,headingBox,bold,c.text);
+        RECT meta{headingBox.left,headingBox.bottom,r.right-p(26),headingBox.bottom+p(17)};
+        surfaceText(item.hDC,secondary,meta,smallFont,c.quiet);
+        if(notification){
+            const auto& notice=visibleNotices[at];
+            RECT body{meta.left,meta.bottom,r.right-p(12),r.bottom};
+            surfaceText(item.hDC,notice.body,body,smallFont,c.quiet);
+        }
+    }
+    if(search&&selected)ui::icon(item.hDC,Glyph::chevron,symbolAt(r.right-p(26),iy+p(2),p(17)),c.accent);
+}
+
+void App::audioChanged(HWND ctrl) {
+    if(!ctrl||!IsWindow(ctrl))return;
+    const auto value=SendMessageW(ctrl,TBM_GETPOS,0,0);
+    if(GetDlgCtrlID(ctrl)==detail+31){
+        const float level=static_cast<float>(value)/100;float actual{};bool muted{};
+        if(FAILED(defaultVolume(actual,muted,&level)))return;
+    }
+    if(GetDlgCtrlID(ctrl)==detail+32&&list){
+        const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
+        if(at>=0&&static_cast<size_t>(at)<audio.size()){
+            const float level=static_cast<float>(value)/100;
+            if(SUCCEEDED(audio[at].control->SetMasterVolume(level,nullptr)))audio[at].volume=level;
+        }
+    }
+    if(GetDlgCtrlID(ctrl)==detail+33&&async){
+        std::thread([state=async,display=monitor,target=static_cast<int>(value)]{
+            const auto verified=monitorBrightness(display,target);
+            std::lock_guard lock(state->mutex);
+            if(verified>=0)state->radio.brightness=verified;
+            if(state->owner)PostMessageW(state->owner,radiosReady,1,0);
+        }).detach();
+    }
+    InvalidateRect(dropdown,nullptr,FALSE);
+}
+
+void App::drawPanelContent(HDC dc,RECT area) {
+    const auto& c=palette();
+    auto text=[&](std::wstring_view value,int x,int y,int w,int h,HFONT f,COLORREF tint) {
+        surfaceText(dc,value,dropdownContent({p(x),p(y),std::min(area.right-p(12),static_cast<LONG>(p(x+w))),p(y+h)}),f,tint);
+    };
+    auto section=[&](Glyph mark,std::wstring_view headingText,std::wstring_view description={}) {
+        ui::icon(dc,mark,dropdownContent(symbolAt(p(22),p(53),p(20))),c.accent);
+        text(headingText,50,47,340,31,heading,c.text);
+        if(!description.empty())text(description,22,79,390,25,smallFont,c.quiet);
+    };
+    if(panel==Panel::control){
+        if(controlPage==ControlPage::overview){
+            const auto brightness=GetDlgItem(dropdown,detail+33);
+            const int outputTop=controlVolumeTop+controlRowStep*(brightness?2:1);
+            text(L"コントロール",20,45,290,30,heading,c.text);
+            const auto levelRow=[&](int top,Glyph glyph,const wchar_t* label,HWND level){
+                ui::card(dc,dropdownContent({p(controlRowLeft),p(top),p(controlRowRight),p(top+controlRowHeight)}),p(12),c.card);
+                ui::icon(dc,glyph,dropdownContent(symbolAt(p(36),p(top+14),p(17))),c.quiet);
+                text(label,62,top,48,controlRowHeight,font,c.text);
+                const auto value=level&&IsWindowEnabled(level)?std::to_wstring(SendMessageW(level,TBM_GETPOS,0,0))+L"%":L"—";
+                text(value,113,top,36,controlRowHeight,smallFont,c.quiet);
+            };
+            levelRow(controlVolumeTop,Glyph::sound,L"音量",slider);
+            if(brightness)levelRow(controlVolumeTop+controlRowStep,Glyph::brightness,L"明るさ",brightness);
+            ui::card(dc,dropdownContent({p(controlRowLeft),p(outputTop),p(controlRowRight),p(outputTop+81)}),p(12),c.card);
+            ui::fill(dc,dropdownContent({p(37),p(outputTop+40),p(392),p(outputTop+40)+1}),c.line);
+            if(!radio.battery.empty()){
+                ui::icon(dc,Glyph::battery,dropdownContent(symbolAt(p(23),p(outputTop+89),p(16))),c.quiet);
+                text(radio.battery,48,outputTop+84,190,28,smallFont,c.quiet);
+            }
+        }else{
+            const auto caption=controlPage==ControlPage::mixer?L"アプリ別の音量":controlPage==ControlPage::output?L"オーディオ出力":
+                controlPage==ControlPage::network?radio.networkName():L"Bluetooth";
+            text(caption,69,51,322,31,heading,c.text);
+            if(controlPage==ControlPage::mixer&&audio.empty())text(L"現在の出力にアプリ セッションはありません。",24,113,380,32,font,c.quiet);
+            if(controlPage==ControlPage::network||controlPage==ControlPage::radio){
+                const bool network=controlPage==ControlPage::network;
+                ui::card(dc,dropdownContent({p(21),p(105),p(403),p(186)}),p(14),c.card,c.line);
+                const auto glyph=network?networkGlyph(radio):Glyph::bluetooth;
+                ui::icon(dc,glyph,dropdownContent(symbolAt(p(42),p(128),p(28))),c.accent);
+                text(network?radio.networkStatus():radio.bluetooth,86,123,280,39,heading,c.text);
+            }
+        }
+    }
+    if(panel==Panel::media){
+        const auto& m=snapshot.media;
+        text(m.length>0?mediaLength(mediaPosition()):L"—",19,185,46,24,mono,c.quiet);
+        text(m.length>0?mediaLength(m.length):L"—",345,185,49,24,mono,c.quiet);
+        if(!slider)
+            ui::progress(dc,dropdownContent({p(69),p(194),p(332),p(199)}),mediaSliderValue(mediaPosition(),m.length)/10,c,false);
+    }
+    if(panel==Panel::notice){
+        section(Glyph::bell,L"通知センター",snapshot.notificationEnabled&&snapshot.access==1?
+            std::to_wstring(history?snapshot.recent.size():snapshot.notices.size())+L" 件":L"通知の表示はオンにしたときに始まります。");
+        if(!snapshot.notificationEnabled)text(L"許可した Windows 通知をこのデバイスで表示します。",22,112,410,28,font,c.text);
+        else if(snapshot.access!=1)text(L"Windows の通知アクセスを確認してください。",22,112,410,28,font,c.text);
+        else if(visibleNotices.empty())text(L"ここに表示する通知はありません。",22,129,420,30,font,c.quiet);
+    }
+    if(panel==Panel::wallpaper)section(Glyph::wallpaper,L"壁紙",status.empty()?L"最近使った壁紙":status);
+    if(panel==Panel::fresh){
+        ui::card(dc,{p(12),p(12),p(45),p(45)},p(10),c.card,c.line);
+        ui::icon(dc,Glyph::bell,symbolAt(p(20),p(20),p(17)),c.accent);
+        text(newest.app,55,9,255,20,smallFont,c.accent);
+        text(newest.title,55,29,255,24,bold,c.text);
+        text(newest.body,55,54,255,25,font,c.quiet);
+    }
+}
+
 void App::panelWidgets(bool refresh) {
     const auto rowShown=[&](LRESULT at) {
         RECT item{},view{};
@@ -142,59 +338,7 @@ void App::panelWidgets(bool refresh) {
     // A disabled button cannot take the focus back; the list keeps the keyboard inside the panel.
     if(focusId)if(const auto control=GetDlgItem(dropdown,focusId))SetFocus(list&&!IsWindowEnabled(control)?list:control);
 }
-void App::updateMediaControls() {
-    const auto& media=snapshot.media;
-    const auto enable=[&](int id,bool enabled){
-        if(const auto control=GetDlgItem(dropdown,detail+id);control&&(IsWindowEnabled(control)!=FALSE)!=enabled)
-            EnableWindow(control,enabled);
-    };
-    enable(1,media.previous);
-    enable(2,media.toggle);
-    enable(3,media.next);
-    const auto play=GetDlgItem(dropdown,detail+2);
-    const auto caption=media.playing?L"一時停止":L"再生";
-    if(play&&windowText(play)!=caption)SetWindowTextW(play,caption);
-    if(const auto sessions=GetDlgItem(dropdown,detail+22);sessions){
-        const bool visible=(GetWindowLongPtrW(sessions,GWL_STYLE)&WS_VISIBLE)!=0;
-        const bool available=snapshot.mediaSources.size()>1;
-        if(visible!=available)ShowWindow(sessions,available?SW_SHOWNA:SW_HIDE);
-    }
-}
-long long App::mediaPosition() const {
-    const auto& media=snapshot.media;
-    if(media.canSeek()&&slider&&GetCapture()==slider)
-        return mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0)));
-    if(media.canSeek()&&media.pendingPosition)return std::clamp(*media.pendingPosition,media.minSeek,media.maxSeek);
-    return media.positionNow(ticks());
-}
-long long App::mediaSeekTarget(int sliderValue) const {
-    const auto& media=snapshot.media;
-    const auto target=media.length/mediaSliderMax*sliderValue+(media.length%mediaSliderMax)*sliderValue/mediaSliderMax;
-    return std::clamp(target,media.minSeek,media.maxSeek);
-}
-void App::commitMediaSeek() {
-    const auto& media=snapshot.media;
-    if(panel==Panel::media&&requestedPanel==Panel::media&&slider&&services&&media.canSeek())
-        services->seekMedia(media.item,mediaSeekTarget(static_cast<int>(SendMessageW(slider,TBM_GETPOS,0,0))));
-}
-void App::updateMediaProgress(bool timelineChanged) {
-    const auto& media=snapshot.media;
-    const auto position=mediaPosition();
-    if(slider){
-        const bool seekable=media.canSeek();
-        if((IsWindowEnabled(slider)!=FALSE)!=seekable)EnableWindow(slider,seekable);
-        if(GetCapture()!=slider){
-            const auto value=mediaSliderValue(position,media.length);
-            if(SendMessageW(slider,TBM_GETPOS,0,0)!=value)SendMessageW(slider,TBM_SETPOS,TRUE,value);
-        }
-    }
-    const auto seconds=media.length>0?position/10000000:-1;
-    if(timelineChanged||seconds!=mediaSecond){
-        mediaSecond=seconds;
-        const auto timeline=dropdownContent({p(18),p(180),p(395),p(211)});
-        InvalidateRect(dropdown,&timeline,FALSE);
-    }
-}
+
 void App::panelCommand(int id,int event) {
     if(panel==Panel::tray){trayPanelCommand(id,event);return;}
     if(panel==Panel::weather&&(id==weatherEarlier||id==weatherLater)){
@@ -286,11 +430,7 @@ void App::panelCommand(int id,int event) {
     if(id==40&&event==LBN_SELCHANGE&&list)
         EnableWindow(GetDlgItem(dropdown,detail+7),SendMessageW(list,LB_GETCURSEL,0,0)>=0);
 }
-void App::drawBar(HDC dc,RECT area) {
-    const auto& c=palette();
-    ui::fill(dc,area,barGlass?paintKey:c.base);
-    if(!barGlass)ui::card(dc,area,currentBarRadius(),CLR_INVALID,c.line);
-}
+
 void App::drawDropdown(HDC dc,RECT area) {
     const auto& c=palette();
     ui::fill(dc,area,dropdownGlass?paintKey:c.base);
