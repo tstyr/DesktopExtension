@@ -24,7 +24,7 @@ Luardex は Explorer を置き換えません。Snap、Alt+Tab、DWM など Wind
 
 ## 主な機能
 
-| 機能 | できること |
+| 機能&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; | できること |
 | --- | --- |
 | トップバー | 内容に合わせて幅が変わるカプセル。再生中の曲名とアートを表示し、再生の操作とシークができます。時計から月間カレンダー、CPU/RAM の表示からタスク マネージャーを開けます。 |
 | Dock | アプリの切り替え。ウィンドウとの重なりに応じて隠れます。 |
@@ -52,11 +52,11 @@ Luardex は Explorer を置き換えません。Snap、Alt+Tab、DWM など Wind
 
 alpha.5 の統合候補 `3dac270`（alpha.5 の不具合修正より前）。Windows 11 Pro Build 26300、Ryzen 5 PRO 6650H（12 論理 CPU）、Radeon Graphics、2560×1600・150% DPI・120 Hz・1 画面、x64 Release、開発プロファイル、各条件 1 回。CPU は全論理 CPU に対する割合です。
 
-| 条件 | 集計対象 | 計測時間 | PWS 平均 | CPU 平均 | GPU 3D 最大 |
+| 条件 | 集計対象 | 時間 | PWS&nbsp;平均 | CPU&nbsp;平均 | GPU&nbsp;3D&nbsp;最大 |
 | --- | --- | ---: | ---: | ---: | ---: |
-| 待機（動画・メディア表示・通知・天気はオフ） | 本体と復旧ガード | 90 秒 | 22.98 MiB | 0.0203% | 0% |
-| 設定画面を表示したまま（詳細トレース有効） | 本体 | 28 秒 | 32.72 MiB | 0.1122% | 0% |
-| H.264 1080p30 の壁紙を再生 | 本体 | 32 秒 | 78.74 MiB | 0.1181% | 19% |
+| 待機（動画・メディア表示・通知・天気はオフ） | 本体と復旧ガード | 90&nbsp;秒 | 22.98&nbsp;MiB | 0.0203% | 0% |
+| 設定画面を表示したまま（詳細トレース有効） | 本体 | 28&nbsp;秒 | 32.72&nbsp;MiB | 0.1122% | 0% |
+| H.264 1080p30 の壁紙を再生 | 本体 | 32&nbsp;秒 | 78.74&nbsp;MiB | 0.1181% | 19% |
 
 復旧ガードありの待機条件では、起動から 563 ms で入力を受け付けました。設定画面の表示中と動画の再生中は、待機時の目標を超えます。
 
@@ -85,10 +85,10 @@ alpha.5 の統合候補 `3dac270`（alpha.5 の不具合修正より前）。Win
 インストーラーはなく、ZIP を展開して使います。追加のランタイムは不要です。
 
 1. [v0.1.0-alpha.5 のリリースページ](https://github.com/tstyr/Luardex/releases/tag/v0.1.0-alpha.5)から `DesktopExtension-0.1.0-alpha.5-win-x64.zip` を取得します。
-2. ファイルのハッシュを確認します。
+2. ファイルの SHA-256 を確認します。
 
    ```powershell
-   (Get-FileHash .\DesktopExtension-0.1.0-alpha.5-win-x64.zip -Algorithm SHA256).Hash
+   (Get-FileHash .\DesktopExtension-0.1.0-alpha.5-win-x64.zip).Hash
    ```
 
    `4B90C9E01363265752C20062FAB6782772A4F6F5FF42CE066C822013268086F4` と一致すれば、配布したファイルと同じです。
