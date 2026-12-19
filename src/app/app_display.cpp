@@ -1,0 +1,164 @@
+#include "app/app.h"
+
+namespace dx {
+ui::Material App::materialFor(bool soft,bool media,float density) const {
+    const auto c=palette();
+    const bool light=lightTheme();
+    auto tint=cfg.wallAccent&&wallpaperTint!=CLR_INVALID?wallpaperTint:ui::mix(c.base,c.accent,.25);
+    if(media&&albumTint!=CLR_INVALID)tint=albumTint;
+    const auto base=ui::mix(c.base,tint,media?.12:cfg.wallAccent?.045:.015);
+    return {ui::mix(c.raised,tint,media?.21:.055),base,
+            light?RGB(255,255,255):RGB(222,227,238),tint,light,soft||!cfg.glass,opaque,cfg.surfaceOpacity,density};
+}
+
+void App::syncSurface(HWND target) {
+    if(target==bar&&barGlass&&IsWindowVisible(bar)){
+        if(!barSurface.sync(bar,currentBarRadius(),p(11),materialFor(),ui::SurfaceInput::aboveContent)){
+            barGlass=false;
+            barSurface.hide();
+            SetLayeredWindowAttributes(bar,0,255,LWA_ALPHA);
+            RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+            log(L"Capsule backing unavailable; clipped opaque fallback");
+        }
+    }else if(target==dropdown&&dropdownGlass&&IsWindowVisible(dropdown)){
+        if(!dropdownSurface.sync(dropdown,p(cfg.corner),p(9),materialFor(false,panel==Panel::media,panel==Panel::weather?.90f:1.f),ui::SurfaceInput::behindContent,dropdownAlpha())){
+            dropdownGlass=false;dropdownSurface.hide();SetLayeredWindowAttributes(dropdown,0,dropdownAlpha(),LWA_ALPHA);
+            RedrawWindow(dropdown,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+        }
+    }else if(target==dock&&dockGlass&&IsWindowVisible(dock)){
+        if(!dockSurface.sync(dock,p(24),p(11),materialFor(false,false,.16f),ui::SurfaceInput::behindContent)){
+            dockGlass=false;InvalidateRect(dock,nullptr,FALSE);log(L"Dock backing unavailable; clipped opaque fallback");
+        }
+    }
+    else if(target==tool && tool && !toolClosing)toolSurface.sync(tool,p(25),p(13),materialFor(true));
+}
+
+void App::material() {
+    DWORD transparency=1,size=sizeof(transparency);
+    HIGHCONTRASTW high{sizeof(high)};
+    SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(high),&high,0);
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"EnableTransparency",RRF_RT_REG_DWORD,nullptr,&transparency,&size);
+    DWORD appTheme=1;
+    size=sizeof(appTheme);
+    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        L"AppsUseLightTheme",RRF_RT_REG_DWORD,nullptr,&appTheme,&size);
+    systemLight=appTheme!=0;
+    contrast=(high.dwFlags&HCF_HIGHCONTRASTON)!=0;opaque=!transparency||contrast;
+    paintKey=lightTheme()?RGB(242,244,247):RGB(36,39,45);
+    auto set=[&](HWND surface) {
+        if(!surface)return false;
+        auto styles=GetWindowLongPtrW(surface,GWL_EXSTYLE);
+        SetWindowLongPtrW(surface,GWL_EXSTYLE,styles|WS_EX_LAYERED);
+        DWM_WINDOW_CORNER_PREFERENCE corners=DWMWCP_DONOTROUND;
+        DwmSetWindowAttribute(surface,DWMWA_WINDOW_CORNER_PREFERENCE,&corners,sizeof(corners));
+        const auto backdrop=DWMSBT_NONE;
+        DwmSetWindowAttribute(surface,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop));
+        const MARGINS margins{};
+        DwmExtendFrameIntoClientArea(surface,&margins);
+        const bool keyed=SetLayeredWindowAttributes(surface,paintKey,0,LWA_COLORKEY)!=FALSE;
+        SetWindowPos(surface,nullptr,0,0,0,0,SWP_NOZORDER|SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_FRAMECHANGED);
+        RedrawWindow(surface,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+        return keyed;
+    };
+    barGlass=set(bar);dropdownGlass=set(dropdown);dockGlass=set(dock);
+    if(dropdownGlass)SetLayeredWindowAttributes(dropdown,paintKey,dropdownAlpha(),LWA_COLORKEY|LWA_ALPHA);
+    syncSurface(bar); syncSurface(dropdown); syncSurface(dock); syncSurface(tool);
+    log(barGlass?L"Glass PBGRA surface; keyed Win32 content":L"Glass surface unavailable; opaque content fallback");
+    if(baseBrush)DeleteObject(baseBrush);
+    if(cardBrush)DeleteObject(cardBrush);
+    baseBrush=CreateSolidBrush(palette().base);cardBrush=CreateSolidBrush(palette().card);
+    if(clearBrush)DeleteObject(clearBrush);
+    clearBrush=CreateSolidBrush(paintKey);
+    syncTip(dockTip);syncTip(trayTip);
+    if(preview)InvalidateRect(preview,nullptr,FALSE);
+    if(tool)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_ERASE);
+}
+
+void App::display() {
+    auto old=screen.rcMonitor;
+    monitor=MonitorFromPoint({0,0},MONITOR_DEFAULTTOPRIMARY);
+    GetMonitorInfoW(monitor,&screen);
+    MONITORINFOEXW output{};output.cbSize=sizeof(output);
+    if(GetMonitorInfoW(monitor,&output)){
+        DEVMODEW mode{};mode.dmSize=sizeof(mode);
+        if(EnumDisplaySettingsW(output.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>=30)
+            displayHz=mode.dmDisplayFrequency;
+    }
+    auto found=GetDpiForWindow(bar); dpi=found?found:96;
+    auto make=[&](int size,int weight) {return CreateFontW(-p(size),0,0,0,weight,FALSE,FALSE,FALSE,
+        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,cfg.face.empty()?L"Segoe UI":cfg.face.c_str());};
+    auto oldFonts=std::array{font,bold,smallFont,heading,hero,mono,weatherTemperatureFont};
+    font=make(14,FW_NORMAL);bold=make(14,FW_SEMIBOLD);smallFont=make(12,FW_NORMAL);
+    heading=make(20,FW_SEMIBOLD);hero=make(29,FW_SEMIBOLD);
+    weatherTemperatureFont=make(40,FW_SEMIBOLD);
+    mono=CreateFontW(-p(13),0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Cascadia Mono");
+    measuredMediaWidth=0;
+    for (auto& item:barItems) if(item.button) SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+    for(const auto& item:trayButtons)if(item.button)SendMessageW(item.button,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+    hoverTray(nullptr);
+    for (HWND ctrl:dockChildren) SendMessageW(ctrl,WM_SETFONT,reinterpret_cast<WPARAM>(font),FALSE);
+    if (tool) buildTool();
+    if (panel!=Panel::closed) panelWidgets(true);
+    for (auto handle:oldFonts) if(handle) DeleteObject(handle);
+    MONITORINFOEXW mi{}; mi.cbSize=sizeof(mi); GetMonitorInfoW(monitor,&mi);
+    DEVMODEW mode{}; mode.dmSize=sizeof(mode); EnumDisplaySettingsW(mi.szDevice,ENUM_CURRENT_SETTINGS,&mode);
+    log(L"Display "+std::to_wstring(width(screen.rcMonitor))+L"x"+std::to_wstring(height(screen.rcMonitor))+
+        L" dpi="+std::to_wstring(dpi)+L" refresh="+std::to_wstring(mode.dmDisplayFrequency));
+    reserve();
+    measureBar(); layoutBar(); layoutDropdown(); layoutDock();
+    RedrawWindow(bar,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_NOERASE);
+    if (wallpaper&&wallpaper->active()&&!EqualRect(&old,&screen.rcMonitor)&&!wallpaper->reconnect(screen.rcMonitor))
+        startVideo(video);
+}
+
+void App::reserve() {
+    if (!reservedWindow||!cfg.reserveTop||safe) { unreserve(); return; }
+    APPBARDATA data{sizeof(data),reservedWindow,appbarMessage,ABE_TOP};
+    if (!registered) registered=SHAppBarMessage(ABM_NEW,&data)!=0;
+    if (!registered) return;
+    data.rc=screen.rcMonitor; data.rc.bottom=data.rc.top+p(54);
+    SHAppBarMessage(ABM_QUERYPOS,&data);
+    data.rc.bottom=data.rc.top+p(54);
+    if (EqualRect(&data.rc,&reservedRect)) return;
+    SHAppBarMessage(ABM_SETPOS,&data); reservedRect=data.rc;
+    SetWindowPos(reservedWindow,HWND_BOTTOM,data.rc.left,data.rc.top,width(data.rc),height(data.rc),SWP_NOACTIVATE);
+}
+
+void App::unreserve() {
+    if (!registered) return;
+    APPBARDATA data{sizeof(data),reservedWindow};
+    SHAppBarMessage(ABM_REMOVE,&data); registered=false; reservedRect={};
+}
+
+void App::taskbar(bool hide,bool explicitlyRequested) {
+    if (!hide) {
+        restoreTaskbar(explicitlyRequested); shellHidden=false; temporaryTray=true; layoutDock();
+        if(trayStarted)trayApps.refresh();
+        return;
+    }
+    if (safe||noTaskbar||shellHidden) return;
+    guard=recovery.start(); // Keeps a running guard; replaces one that exited since the last tick.
+    if (!guard) { log(L"Guard unavailable; taskbar unchanged"); return; }
+    temporaryTray=false;
+    shellHidden=recovery.hideTaskbar();
+    if (!shellHidden) restoreTaskbar();
+    layoutDock();
+}
+
+void App::reconnect() {
+    auto current=shellFingerprint();
+    if (current.empty()||current==explorer) return;
+    explorer=current;
+    log(L"Explorer handles changed");
+    if(trayStarted)trayApps.refresh();
+    restoreTaskbar(); shellHidden=false;
+    registered=false; reservedRect={}; reserve();
+    // An exited guard is left to the periodic check, which shows the tray instead of replacing the guard.
+    if (cfg.hideTaskbar&&!temporaryTray&&(!guard||recovery.healthy())) taskbar(true);
+    if (wallpaper&&!video.empty()&&(!wallpaper->active()||!wallpaper->reconnect(screen.rcMonitor))) {
+        auto path=video; startVideo(path);
+    }
+}
+} // namespace dx

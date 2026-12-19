@@ -1,0 +1,219 @@
+#include "app/app.h"
+
+namespace dx {
+namespace {
+RECT sliderTrack(RECT area,int pad,int line) {
+    const int middle=height(area)/2;
+    return {pad,middle-line/2,area.right-pad,middle+line/2+1};
+}
+}
+
+HWND App::window(const wchar_t* cls,const wchar_t* title,DWORD style,DWORD ex,int w,int h) {
+    return CreateWindowExW(ex,cls,title,style,CW_USEDEFAULT,CW_USEDEFAULT,w,h,nullptr,nullptr,instance(),this);
+}
+
+HWND App::child(HWND parent,const wchar_t* cls,const wchar_t* value,int id,int x,int y,int w,int h,DWORD style,bool visible) {
+    auto control=CreateWindowExW(0,cls,value,WS_CHILD|(visible?WS_VISIBLE:0)|style,p(x),p(y),p(w),p(h),parent,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),instance(),nullptr);
+    if (control) SendMessageW(control,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);
+    return control;
+}
+
+HWND App::button(HWND parent,const wchar_t* text,int id,int x,int y,int w,int h) {
+    const DWORD style=BS_OWNERDRAW|WS_TABSTOP|BS_NOTIFY|(parent==bar?WS_CLIPSIBLINGS:0);
+    auto handle=child(parent,L"BUTTON",text,id,x,y,w,h,style,true);
+    if(handle) {
+        SetWindowSubclass(handle,buttonSkin,1,reinterpret_cast<DWORD_PTR>(this));
+    }
+    return handle;
+}
+
+HICON App::icon(const std::wstring& path) {
+    if (auto found=icons.find(path);found!=icons.end()) return found->second;
+    if (icons.size()>=160 || path.empty()) return nullptr;
+    return icons.emplace(path,targetIcon(path)).first->second;
+}
+
+bool App::tracksButtonHover(HWND target) const {
+    const auto parent=GetParent(target);
+    if(parent==bar)return false;
+    if(parent==dropdown)return panel!=Panel::media&&panel!=Panel::control;
+    return toolType!=Tool::settings||
+        (parent!=tool&&parent!=settingsBody.window&&parent!=settingsNav.window);
+}
+
+LRESULT CALLBACK App::buttonSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
+    auto& app=*reinterpret_cast<App*>(context);
+    if(msg==WM_ERASEBKGND)return 1;
+    if(GetParent(hwnd)==app.dock) {
+        if(msg==WM_MOUSEMOVE){
+            TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+            app.updateDockHover();
+        }
+        if(msg==WM_MOUSELEAVE)app.updateDockHover();
+        if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN)app.closePreview();
+        if(msg==WM_LBUTTONDOWN){app.dragDock=GetDlgCtrlID(hwnd)-dockId;GetCursorPos(&app.dragOrigin);app.dragActive=false;}
+        if(msg==WM_MOUSEMOVE&&app.dragDock>0&&(w&MK_LBUTTON)){
+            POINT cursor{};GetCursorPos(&cursor);
+            if(!app.dragActive&&(std::abs(cursor.x-app.dragOrigin.x)>app.p(8)||std::abs(cursor.y-app.dragOrigin.y)>app.p(8))){
+                app.dragActive=true;app.dockMenuOpen=true;app.closePreview();
+            }
+        }
+        if(msg==WM_LBUTTONUP){
+            const int source=std::exchange(app.dragDock,-1);
+            if(std::exchange(app.dragActive,false)){
+                POINT cursor{};GetCursorPos(&cursor);
+                const auto hit=childAt(app.dock,cursor);
+                const int insertion=hit?GetDlgCtrlID(hit)-dockId:-1;
+                app.dockMenuOpen=false;
+                SendMessageW(hwnd,WM_CANCELMODE,0,0);
+                if(insertion>0)app.reorderDock(source,insertion);
+                return 0;
+            }
+        }
+        if(msg==WM_CAPTURECHANGED&&app.dragActive){app.dragActive=false;app.dockMenuOpen=false;app.dragDock=-1;}
+        if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,buttonSkin,key);
+        return DefSubclassProc(hwnd,msg,w,l);
+    }
+    if(GetPropW(hwnd,ui::surfaceHoverControl)){
+        if(msg==WM_MOUSEMOVE&&app.trayHoverTarget!=hwnd){
+            TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+            TrackMouseEvent(&tracking);
+            app.hoverTray(hwnd);
+        }
+        if(msg==WM_MOUSELEAVE&&app.trayHoverTarget==hwnd)app.hoverTray(nullptr);
+    }
+    if(msg==WM_MOUSEMOVE&&app.tracksButtonHover(hwnd)&&!GetPropW(hwnd,buttonHover)){
+        SetPropW(hwnd,buttonHover,reinterpret_cast<HANDLE>(1));
+        TRACKMOUSEEVENT event{sizeof(event),TME_LEAVE,hwnd,0};
+        TrackMouseEvent(&event);InvalidateRect(hwnd,nullptr,FALSE);
+    }
+    if(msg==WM_MOUSELEAVE&&RemovePropW(hwnd,buttonHover)){
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }
+    if(msg==WM_LBUTTONDOWN||msg==WM_RBUTTONDOWN){
+        SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    }
+    if(msg==WM_NCDESTROY){
+        RemovePropW(hwnd,ui::immediateSurfaceClick);
+        RemovePropW(hwnd,ui::surfaceHoverControl);
+        if(app.dropdownHover==hwnd)app.dropdownHover=nullptr;
+        RemovePropW(hwnd,buttonHover); RemoveWindowSubclass(hwnd,buttonSkin,key);
+    }
+    return DefSubclassProc(hwnd,msg,w,l);
+}
+
+LRESULT CALLBACK App::sliderSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context) {
+    auto& app=*reinterpret_cast<App*>(context);
+    const bool mediaTrack=app.panel==Panel::media&&hwnd==app.slider;
+    if(msg==WM_ERASEBKGND)return 1;
+    if(msg==WM_PAINT){
+        PAINTSTRUCT ps{};auto dc=BeginPaint(hwnd,&ps);RECT area{};GetClientRect(hwnd,&area);
+        const auto& c=app.palette();
+        const auto parent=GetParent(hwnd);
+        const bool controlRow=parent==app.dropdown&&app.panel==Panel::control&&app.controlPage==ControlPage::overview;
+        bufferedPaint(dc,ps.rcPaint,[&](HDC output){
+            ui::fill(output,area,controlRow||parent==app.settingsBody.window?c.card:
+                parent==app.dropdown&&app.dropdownGlass?app.paintKey:c.base);
+            const auto min=SendMessageW(hwnd,TBM_GETRANGEMIN,0,0),max=SendMessageW(hwnd,TBM_GETRANGEMAX,0,0);
+            const int value=static_cast<int>(100*(SendMessageW(hwnd,TBM_GETPOS,0,0)-min)/std::max<LRESULT>(1,max-min));
+            const auto track=sliderTrack(area,app.p(10),app.p(mediaTrack?5:7));
+            ui::progress(output,track,value,c,IsWindowEnabled(hwnd));
+            if(GetFocus()==hwnd&&!(SendMessageW(hwnd,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS))
+                ui::card(output,{2,2,area.right-2,area.bottom-2},app.p(8),CLR_INVALID,c.focus);
+        });
+        EndPaint(hwnd,&ps);return 0;
+    }
+    if(msg==WM_NCDESTROY){RemoveWindowSubclass(hwnd,sliderSkin,key);return DefSubclassProc(hwnd,msg,w,l);}
+    if(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK)
+        SendMessageW(GetAncestor(hwnd,GA_ROOT),WM_CHANGEUISTATE,MAKEWPARAM(UIS_SET,UISF_HIDEFOCUS),0);
+    if(mediaTrack){
+        const auto moveThumb=[&]{
+            RECT area{};
+            GetClientRect(hwnd,&area);
+            const auto track=sliderTrack(area,app.p(10),app.p(5));
+            if(width(track)<=0)return;
+            const int x=std::clamp<LONG>(GET_X_LPARAM(l),track.left,track.right);
+            const int value=MulDiv(x-track.left,mediaSliderMax,width(track));
+            const auto target=app.mediaSeekTarget(value);
+            SendMessageW(hwnd,TBM_SETPOS,TRUE,mediaSliderValue(target,app.snapshot.media.length));
+            app.updateMediaProgress();
+        };
+        if(msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK){
+            if(IsWindowEnabled(hwnd)){
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+                if(GetCapture()==hwnd)moveThumb();
+            }
+            return 0;
+        }
+        if((msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP)&&GetCapture()==hwnd){
+            moveThumb();
+            if(msg==WM_LBUTTONUP){
+                app.commitMediaSeek();
+                ReleaseCapture();
+            }
+            return 0;
+        }
+        if(msg==WM_CANCELMODE&&GetCapture()==hwnd)ReleaseCapture();
+    }
+    const auto result=DefSubclassProc(hwnd,msg,w,l);
+    if(msg==TBM_SETPOS||msg==WM_LBUTTONDOWN||(msg==WM_MOUSEMOVE&&(w&MK_LBUTTON))||msg==WM_LBUTTONUP||
+       msg==WM_KEYDOWN||msg==WM_SETFOCUS||msg==WM_KILLFOCUS||msg==WM_UPDATEUISTATE||msg==WM_ENABLE)
+        InvalidateRect(hwnd,nullptr,FALSE);
+    return result;
+}
+
+LRESULT CALLBACK App::scrollSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR) {
+    if(msg==WM_MOUSEWHEEL){
+        const auto current=SendMessageW(hwnd,LB_GETTOPINDEX,0,0);
+        const auto count=SendMessageW(hwnd,LB_GETCOUNT,0,0);
+        if(count>0){
+            const auto next=std::clamp(current-GET_WHEEL_DELTA_WPARAM(w)/WHEEL_DELTA*2,0LL,count-1);
+            SendMessageW(hwnd,LB_SETTOPINDEX,next,0);
+        }
+        return 0;
+    }
+    if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,scrollSkin,key);
+    const auto result=DefSubclassProc(hwnd,msg,w,l);
+    if(msg==LB_ADDSTRING||msg==LB_RESETCONTENT||msg==WM_SIZE)ShowScrollBar(hwnd,SB_VERT,FALSE);
+    return result;
+}
+
+void App::hideTip(Tooltip& tip) {
+    if(tip.window&&IsWindowVisible(tip.window))ShowWindow(tip.window,SW_HIDE);
+    tip.surface.hide();
+}
+
+void App::syncTip(Tooltip& tip) {
+    if(!tip.window||!IsWindowVisible(tip.window))return;
+    tip.glass=SetLayeredWindowAttributes(tip.window,paintKey,0,LWA_COLORKEY)&&
+        tip.surface.sync(tip.window,p(11),p(7),materialFor(true));
+    if(!tip.glass)tip.surface.hide();
+    InvalidateRect(tip.window,nullptr,FALSE);
+}
+
+void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
+    const int margin=p(9);
+    const int textWidth=std::max(ui::textWidth(tip.lines[0],smallFont),ui::textWidth(tip.lines[1],smallFont));
+    const int w=std::min({maxWidth,width(screen.rcMonitor)-2*margin,
+        std::clamp(textWidth+p(24),p(56),p(290))});
+    if(tip.lines[0].empty()||w<=0)return;
+    if(!tip.window){
+        tip.window=window(tipClass,L"",WS_POPUP,WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST|WS_EX_TRANSPARENT|WS_EX_LAYERED);
+        if(!tip.window)return;
+    }
+    const int h=p(tooltipHeight+(tip.lines[1].empty()?0:19));
+    const int x=std::clamp(centerX-w/2,static_cast<int>(screen.rcMonitor.left)+margin,
+        static_cast<int>(screen.rcMonitor.right)-w-margin);
+    RECT old{},next{x,y,x+w,y+h};
+    if(IsWindowVisible(tip.window)&&GetWindowRect(tip.window,&old)&&EqualRect(&old,&next)){
+        InvalidateRect(tip.window,nullptr,FALSE);
+        return;
+    }
+    crop(tip.window,w,h,p(11));
+    SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+    syncTip(tip);
+}
+} // namespace dx

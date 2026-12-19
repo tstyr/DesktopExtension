@@ -1,0 +1,230 @@
+#include "app/app.h"
+
+namespace dx {
+void App::showTool(Tool type) {
+    if(requestedPanel!=Panel::closed)setPanel(Panel::closed);
+    bool fresh=tool==nullptr;
+    endToolFade(); // Its image belongs to what the window showed until now.
+    toolType=type;
+    if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,
+        WS_EX_APPWINDOW|WS_EX_LAYERED,p(780),p(649));
+    if(!tool)return;
+    toolClosing=false;latestSearch.clear();searchSelectionExplicit=false;gridPage=0;gridFolders.clear();
+    KillTimer(bar,searchTimer);
+    SetWindowTextW(tool,type==Tool::settings?L"DesktopExtension 設定":type==Tool::search?
+        L"DesktopExtension 検索":L"DesktopExtension アプリ一覧");
+    const auto style=GetWindowLongPtrW(tool,GWL_STYLE);
+    SetWindowLongPtrW(tool,GWL_STYLE,type==Tool::settings?style|WS_THICKFRAME:style&~WS_THICKFRAME);
+    const COLORREF border=DWMWA_COLOR_NONE;
+    DwmSetWindowAttribute(tool,DWMWA_BORDER_COLOR,&border,sizeof(border));
+    const auto corners=DWMWCP_DONOTROUND;
+    DwmSetWindowAttribute(tool,DWMWA_WINDOW_CORNER_PREFERENCE,&corners,sizeof(corners));
+    const int w=std::min(p(type==Tool::search?668:type==Tool::settings?(settingsSize.cx?settingsSize.cx:805):780),width(screen.rcWork)-p(24));
+    const int h=std::min(p(type==Tool::search?488:type==Tool::settings?(settingsSize.cy?settingsSize.cy:687):650),height(screen.rcWork)-p(24));
+    const int x=screen.rcWork.left+(width(screen.rcWork)-w)/2;
+    const int y=screen.rcWork.top+(height(screen.rcWork)-h)/(type==Tool::search?3:2);
+    toolFinal={x,y,x+w,y+h}; crop(tool,w,h,p(23));
+    BOOL animations=TRUE; SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(fresh&&type!=Tool::apps&&animations&&!cfg.reduceMotion){
+        toolStart=ticks();
+        SetLayeredWindowAttributes(tool,0,40,LWA_ALPHA);
+        SetWindowPos(tool,HWND_TOP,x,y+p(12),w,h,SWP_SHOWWINDOW|SWP_FRAMECHANGED);
+        SetTimer(bar,toolTimer,10,nullptr);
+    }else{
+        toolStart=0;
+        SetLayeredWindowAttributes(tool,0,255,LWA_ALPHA);
+        SetWindowPos(tool,HWND_TOP,x,y,w,h,SWP_SHOWWINDOW|SWP_FRAMECHANGED);
+    }
+    buildTool();SetForegroundWindow(tool);
+    if(find)SetFocus(find);
+}
+
+void App::closeTool() {
+    if(!tool||toolClosing)return;
+    endToolFade();
+    BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(toolType!=Tool::search||!animations||cfg.reduceMotion){DestroyWindow(tool);return;}
+    toolClosing=true;toolStart=ticks();
+    SetTimer(bar,toolTimer,10,nullptr);
+}
+
+void App::animateTool() {
+    if(!tool||!toolStart){KillTimer(bar,toolTimer);return;}
+    const auto age=ticks()-toolStart;
+    const auto amount=ui::ease(static_cast<double>(age)/ui::fadeDuration);
+    const auto opacity=toolClosing?1-amount:amount;
+    SetLayeredWindowAttributes(tool,0,static_cast<BYTE>(opacity*255),LWA_ALPHA);
+    SetWindowPos(tool,nullptr,toolFinal.left,toolFinal.top+static_cast<int>((1-opacity)*p(12)),0,0,
+        SWP_NOZORDER|SWP_NOSIZE|SWP_NOACTIVATE);
+    if(age>=ui::fadeDuration){
+        toolStart=0;KillTimer(bar,toolTimer);
+        if(toolClosing)DestroyWindow(tool);
+    }
+}
+
+// Keeps the current look of the settings window above it while it changes underneath. A duration of
+// 0 removes the image as soon as the new look is painted, so it appears in one frame, not in parts.
+void App::beginToolFade(int duration) {
+    if(!tool||toolType!=Tool::settings||!IsWindowVisible(tool)||toolStart||toolClosing||exiting)return;
+    BOOL animations=TRUE;SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    if(!animations||cfg.reduceMotion)duration=0;
+    if(toolFadePending){toolFadeLength=std::max(toolFadeLength,duration);return;}
+    if(!toolFade.capture(tool,p(23))||!toolFade.show(1)){
+        static bool reported;
+        if(!std::exchange(reported,true))log(L"Settings transition image unavailable; drawing directly");
+        endToolFade();
+        return;
+    }
+    KillTimer(bar,toolFadeTimer);toolFadeStart=0;toolFadeLength=duration;
+    // Posted messages come before WM_PAINT, so this runs once the change has been applied.
+    toolFadePending=PostMessageW(bar,toolFadeReady,0,0)!=FALSE;
+    if(!toolFadePending)endToolFade();
+}
+
+void App::startToolFade() {
+    toolFadePending=false;
+    if(!tool||!toolFade.active()){endToolFade();return;}
+    // Finish the new look under the image before it is removed.
+    RedrawWindow(tool,nullptr,nullptr,RDW_UPDATENOW|RDW_ALLCHILDREN);
+    GdiFlush();
+    if(toolFadeLength<=0){endToolFade();return;}
+    toolFadeStart=ticks();
+    if(!SetTimer(bar,toolFadeTimer,10,nullptr))endToolFade();
+}
+
+void App::animateToolFade() {
+    if(!tool||!toolFadeStart){endToolFade();return;}
+    const double progress=static_cast<double>(ticks()-toolFadeStart)/std::max(1,toolFadeLength);
+    if(progress>=1||!toolFade.show(1-ui::ease(progress)))endToolFade();
+}
+
+void App::endToolFade() {
+    KillTimer(bar,toolFadeTimer);
+    toolFadeStart=0;toolFadeLength=0;toolFadePending=false;
+    toolFade.reset();
+}
+
+void App::buildTool() {
+    if(!tool)return;
+    const auto focused=GetFocus();
+    const int focusId=IsChild(tool,focused)?GetDlgCtrlID(focused):0;
+    // WM_SETREDRAW would clear WS_VISIBLE, and DWM would then show no window for a frame. Nothing
+    // paints until the message loop runs, so the controls are replaced and then painted at once.
+    const bool settings=toolType==Tool::settings&&IsWindowVisible(tool);
+    if(settings)beginToolFade(0);
+    settingsBuilding=settings;
+    for(auto* pane:{&settingsBody,&settingsNav}){
+        if(pane->window)DestroyWindow(pane->window);
+        pane->window=nullptr;pane->sections.clear();pane->rules.clear();pane->dragOffset=-1;
+        pane->scrollHover=false;
+    }
+    settingsRows.clear();settingsLinks.clear();
+    for(auto ctrl:toolChildren)if(IsWindow(ctrl))DestroyWindow(ctrl);
+    gridButtons.clear();
+    toolChildren.clear();find=nullptr;toolList=nullptr;gameEdit=nullptr;ruleEdit=nullptr;cityEdit=nullptr;
+    galleryButtons.clear();
+    RECT area{};GetClientRect(tool,&area);
+    const int w=layoutUnits(width(area),dpi,cfg.uiScale),h=layoutUnits(height(area),dpi,cfg.uiScale);
+    toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
+    if(toolType==Tool::settings) {
+        buildSettings();
+        settingsBuilding=false;
+        // RDW_FRAME and RDW_ERASE: the controls were moved without redrawing, list frames included.
+        if(settings)RedrawWindow(tool,nullptr,nullptr,RDW_INVALIDATE|RDW_FRAME|RDW_ERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        if(focusId){
+            auto replacement=GetDlgItem(tool,focusId);
+            if(!replacement&&settingsNav.window)replacement=GetDlgItem(settingsNav.window,focusId);
+            if(!replacement&&settingsBody.window)replacement=GetDlgItem(settingsBody.window,focusId);
+            if(replacement){SetFocus(replacement);ensureSettingVisible(replacement);}
+        }
+    }
+    else {
+        const bool grid=toolType==Tool::apps;
+        const int rowY=grid?gridSearchTop:19;
+        find=child(tool,L"EDIT",L"",setting+90,grid?58:62,rowY+8,w-(grid?90:126),32,WS_TABSTOP|ES_AUTOHSCROLL);
+        SendMessageW(find,WM_SETFONT,reinterpret_cast<WPARAM>(grid?font:heading),FALSE);
+        if(grid){
+            auto dc=GetDC(find);
+            TEXTMETRICW textMetrics{};
+            if(dc){
+                const auto old=SelectObject(dc,font);
+                GetTextMetricsW(dc,&textMetrics);
+                SelectObject(dc,old);
+                ReleaseDC(find,dc);
+            }
+            const int textHeight=textMetrics.tmHeight>0?textMetrics.tmHeight:p(20);
+            SetWindowPos(find,nullptr,p(58),p(rowY)+(p(46)-textHeight)/2,area.right-p(90),textHeight,
+                SWP_NOZORDER|SWP_NOACTIVATE);
+            SendMessageW(find,EM_SETMARGINS,EC_LEFTMARGIN|EC_RIGHTMARGIN,0);
+            SetWindowTextW(find,latestSearch.c_str());
+        }
+        SendMessageW(find,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(grid?L"アプリを検索":L"アプリ・ファイル・設定を検索"));
+        toolChildren.push_back(find);
+        if(grid){
+            toolChildren.push_back(button(tool,L"上のフォルダーへ",setting+95,gridInset,17,30,30));
+            positionGrid();
+            toolChildren.push_back(button(tool,L"前へ",setting+96,w-220,h-36,55,28));
+            toolChildren.push_back(button(tool,L"1 / 1",setting+97,w-161,h-36,78,28));
+            toolChildren.push_back(button(tool,L"次へ",setting+99,w-79,h-36,58,28));
+            EnableWindow(GetDlgItem(tool,setting+97),FALSE);
+        }else{
+            toolList=child(tool,L"LISTBOX",L"検索結果",setting+91,18,92,w-36,h-144,
+                WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
+            SetWindowSubclass(toolList,scrollSkin,0,0);
+            SendMessageW(toolList,LB_SETITEMHEIGHT,0,p(52));
+            toolChildren.push_back(toolList);
+        }
+        indexApps();fillResults();
+    }
+    if(!gridButtons.empty()&&focusId)SetFocus(find);
+    InvalidateRect(tool,nullptr,FALSE);
+}
+
+void App::drawTool(HDC dc,RECT rect) {
+    const auto& c=palette();
+    ui::fill(dc,rect,c.base);
+    if(toolType!=Tool::settings){
+        const bool grid=toolType==Tool::apps;
+        const int fieldTop=p(grid?gridSearchTop:13);
+        if(grid){
+            const auto title=gridFolders.empty()?L"アプリ一覧":gridFolders.back().item.name.c_str();
+            surfaceText(dc,title,{p(gridFolders.empty()?gridInset:58),p(12),rect.right-p(64),p(52)},heading,c.text);
+        }
+        const auto fieldRight=rect.right-p(grid?gridInset:56);
+        const bool active=grid&&GetFocus()==find;
+        ui::card(dc,{p(grid?gridInset:18),fieldTop,fieldRight,fieldTop+p(grid?46:51)},p(ui::cardRadius),c.card,active?c.focus:c.line);
+        ui::icon(dc,Glyph::search,symbolAt(p(32),fieldTop+p(grid?13:15),p(21)),c.accent);
+        if(!grid){
+            auto headingText=latestSearch.empty()?(recentApps.empty()?L"アプリケーション":L"最近使ったアプリ"):L"検索結果";
+            surfaceText(dc,headingText,{p(23),p(69),rect.right-p(21),p(90)},smallFont,c.quiet);
+        }
+        if(results.empty()){
+            const int y=height(rect)/2-p(40);
+            ui::icon(dc,grid?Glyph::apps:Glyph::search,symbolAt((width(rect)-p(38))/2,y,p(38)),c.accent);
+            const auto empty=!indexReady||(!grid&&filePending)?L"検索しています…":L"一致する項目がありません";
+            ui::label(dc,empty,{p(24),y+p(49),rect.right-p(24),y+p(78)},bold,c.text,DT_VCENTER|DT_SINGLELINE|DT_CENTER);
+        }
+        ui::fill(dc,{p(20),rect.bottom-p(42),rect.right-p(20),rect.bottom-p(41)},c.line);
+        if(!grid)surfaceText(dc,fileUnavailable?L"Windows のファイル索引を利用できません":L"↑ ↓  選択     Enter  開く     Esc  閉じる",
+            {p(23),rect.bottom-p(36),rect.right-p(24),rect.bottom-p(10)},smallFont,c.quiet);
+        ui::card(dc,rect,p(23),CLR_INVALID,c.line);
+        return;
+    }
+    const int sidebar=p(settingsSidebar);
+    ui::fill(dc,{0,0,sidebar,rect.bottom},c.sidebar);
+    ui::fill(dc,{sidebar,p(1),sidebar+1,rect.bottom-p(1)},c.line);
+    ui::icon(dc,Glyph::settings,symbolAt(p(17),p(19),p(22)),c.accent);
+    surfaceText(dc,L"設定",{p(49),p(10),sidebar-p(13),p(48)},heading,c.text);
+    drawSettingsEdit(dc,find,c);
+    surfaceText(dc,pages[page],{sidebar+p(23),p(19),rect.right-p(51),p(59)},hero,c.text);
+    const std::array<const wchar_t*,14> descriptions{
+        L"設定を保存、復元、初期化します。",L"表面の素材と表示の密度を調整します。",L"カプセルに表示する情報を整理します。",
+        L"表示方法とピン留めを管理します。",L"静止画・動画と再生ルールを選びます。",L"時計、天気、監視をデスクトップに配置します。",
+        L"再生中の情報をカプセルで表示します。",L"アクセス許可と履歴を管理します。",L"予報を表示する場所を選びます。",
+        L"システムの使用状況を表示します。",L"キーボードでの操作を確認します。",L"描画と再生の設定を確認します。",
+        L"標準タスクバーの表示と復旧手順です。",L"このビルドの情報を表示します。"};
+    surfaceText(dc,descriptions[page],{sidebar+p(23),p(61),rect.right-p(28),p(83)},smallFont,c.quiet);
+    ui::fill(dc,{sidebar+p(23),p(91),rect.right-p(24),p(91)+1},c.line);
+    ui::card(dc,rect,p(23),CLR_INVALID,c.line);
+}
+} // namespace dx

@@ -1,0 +1,226 @@
+#include "app/app.h"
+
+namespace dx {
+int App::currentBarRadius() const {
+    return p(ui::capsuleHeight)/2;
+}
+
+void App::measureBar() {
+    constexpr int iconButtonWidth=44;
+    const auto previous=barItems;
+    const auto previousTray=trayButtons;
+    const auto& media=snapshot.media;
+    clock=clockText();
+    auto clockCaption=clock;
+    for(const auto& entry:additionalClocks)if(!entry.time.empty())clockCaption+=L"、"+entry.name+L" "+entry.time;
+    const std::array<std::wstring,9> captions{L"検索",L"タスクビュー",
+        media.title.empty()?L"メディア":media.title,
+        L"CPU "+pct(metrics.cpu)+L"   RAM "+pct(metrics.ram),clockCaption,
+        snapshot.notices.empty()?L"通知":L"通知 "+std::to_wstring(snapshot.notices.size()),L"操作",L"壁紙",forecast.current.empty()?L"天気":forecast.current};
+    if(!measuredMediaWidth||measuredMediaTitle!=media.title){
+        measuredMediaTitle=media.title;
+        const int titleWidth=MulDiv(ui::textWidth(media.title,font),96,std::max(1,p(96)));
+        measuredMediaWidth=media.title.empty()?iconButtonWidth:
+            std::clamp(titleWidth+mediaTitleLeftInset+mediaTitleRightInset+2,79,207);
+    }
+    const int clockWidth=additionalClockCount()>1?114:86;
+    const std::array<int,9> spans{iconButtonWidth,iconButtonWidth,measuredMediaWidth,99,clockWidth,48,iconButtonWidth,iconButtonWidth,108};
+    const int maximum=std::max(p(160),std::min(p(960),width(screen.rcMonitor)-p(32)));
+    const bool reserveTray=trayStarted&&maximum>=p(clockWidth+iconButtonWidth+cfg.spacing*2+38);
+    const int regularMaximum=maximum-(reserveTray?p(38):0);
+    int total=p(cfg.spacing*2);
+    for (size_t i=0;i<barItems.size();++i) {
+        auto& item=barItems[i]; item.size=0;
+        if (item.button&&windowText(item.button)!=captions[i]) SetWindowTextW(item.button,captions[i].c_str());
+    }
+    auto add=[&](int id) {
+        auto& item=barItems[id-1];
+        if (item.size||total+p(spans[id-1])>regularMaximum) return;
+        item.pos=total-p(cfg.spacing); item.size=p(spans[id-1]); total+=item.size;
+    };
+    const int expected=std::accumulate(cfg.modules.begin(),cfg.modules.end(),p(20),[&](int n,int id){return n+p(spans[id-1]);});
+    if (expected>regularMaximum) {add(5);add(7);}
+    for (int id:cfg.modules) {
+        if ((id==3&&!cfg.showMedia)||(id==4&&!cfg.showMetrics)||(id==6&&!cfg.showNotifications)||(id==9&&!cfg.weatherBar)) continue;
+        add(id);
+    }
+    add(5);add(7);
+    total=measureTrayButtons(total,maximum);
+    if(motion.targetWidth()==total&&(!motion.active()||animationsEnabled())){
+        const auto samePlacement=[](const auto& a,const auto& b){return a.pos==b.pos&&a.size==b.size;};
+        const bool moved=!std::equal(previous.begin(),previous.end(),barItems.begin(),samePlacement)||
+            !std::equal(previousTray.begin(),previousTray.end(),trayButtons.begin(),samePlacement);
+        if(moved)layoutBar();
+        return;
+    }
+
+    logCapsuleTrace(capsuleTrace.get(),L"bar",L"retargeted");
+    motion.retarget(total,ui::widthDuration,animationsEnabled());
+    if(!motion.active()){
+        layoutBar();
+        return;
+    }
+    LARGE_INTEGER stamp{};
+    motionStarted=motionFrequency&&QueryPerformanceCounter(&stamp)?stamp.QuadPart:0;
+    motionLast=motionStarted;
+    motionTickStarted=ticks();
+    motionFrames=0;largestFrame=0;
+    if(capsuleTrace)capsuleTrace->begin(motionTickStarted);
+    scheduleFrame();
+}
+
+void App::layoutBar(ui::CapsuleFrameSample* sample) {
+    const int w=motion.currentWidth(),h=p(ui::capsuleHeight);
+    if(!w)return;
+    const auto layoutStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+    const int x=screen.rcMonitor.left+(width(screen.rcMonitor)-w)/2,y=screen.rcMonitor.top+p(ui::topInset);
+    const RECT bounds{x,y,x+w,y+h};
+    RECT old{};GetWindowRect(bar,&old);
+    const bool resized=width(old)!=w||height(old)!=h;
+    const auto paintBefore=sample?sample->paintMs:0.;
+    if(!EqualRect(&old,&bounds)){
+        SetWindowPos(bar,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_NOOWNERZORDER|(resized?SWP_NOCOPYBITS:0));
+        if(resized)ui::clipSurface(bar,w,h,currentBarRadius(),false);
+        const auto surfaceStart=sample?ui::CapsuleTrace::Clock::now():ui::CapsuleTrace::Clock::time_point{};
+        syncSurface(bar);
+        if(sample)sample->surfaceMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-surfaceStart);
+    }
+    struct Placement { HWND window; RECT bounds; UINT flags; };
+    std::array<Placement,modules.size()+trayIconSlots+1> placements{};
+    size_t count{};
+    RECT dirty{};
+    constexpr UINT moveFlags=SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOCOPYBITS|SWP_NOREDRAW;
+    const auto place=[&](const BarItem& item){
+        if(!item.button)return;
+        const int left=item.pos+(w-motion.targetWidth())/2;
+        const bool visible=item.size&&left>=p(3)&&left+item.size<=w-p(3);
+        const bool wasVisible=(GetWindowLongPtrW(item.button,GWL_STYLE)&WS_VISIBLE)!=0;
+        if(!visible&&!wasVisible)return;
+        RECT previous{};GetWindowRect(item.button,&previous);
+        MapWindowPoints(HWND_DESKTOP,bar,reinterpret_cast<POINT*>(&previous),2);
+        if(!visible){
+            placements[count++]={item.button,previous,moveFlags|SWP_HIDEWINDOW|SWP_NOMOVE|SWP_NOSIZE};
+            UnionRect(&dirty,&dirty,&previous);
+            return;
+        }
+        const RECT next{left,0,left+item.size,h};
+        if(wasVisible&&EqualRect(&previous,&next))return;
+        placements[count++]={item.button,next,moveFlags|(wasVisible?0u:SWP_SHOWWINDOW)};
+        if(wasVisible)UnionRect(&dirty,&dirty,&previous);
+        UnionRect(&dirty,&dirty,&next);
+    };
+    for(const auto& item:barItems)place(item);
+    for(const auto& item:trayButtons)place(item);
+    if(count){
+        auto batch=BeginDeferWindowPos(static_cast<int>(count));
+        for(size_t i=0;batch&&i<count;++i){
+            const auto& [window,area,flags]=placements[i];
+            batch=DeferWindowPos(batch,window,nullptr,area.left,area.top,width(area),height(area),flags);
+        }
+        if(!batch||!EndDeferWindowPos(batch)){
+            for(size_t i=0;i<count;++i){
+                const auto& [window,area,flags]=placements[i];
+                SetWindowPos(window,nullptr,area.left,area.top,width(area),height(area),flags);
+            }
+        }
+    }
+    // Child pixels in the composited bar can survive a move. Repaint the vacated and new areas
+    // after the final geometry is in place, before presenting another animation frame.
+    if(resized||count)RedrawWindow(bar,resized?nullptr:&dirty,nullptr,
+        RDW_INVALIDATE|RDW_NOERASE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    alignDropdown();
+    updateSpectrumActivity();
+    if(sample)sample->layoutMs=ui::CapsuleTrace::milliseconds(ui::CapsuleTrace::Clock::now()-layoutStart)
+        -sample->surfaceMs-(sample->paintMs-paintBefore);
+}
+
+void App::scheduleFrame() {
+    if(frameArmed)return;
+    LARGE_INTEGER now{};
+    if(frameClock&&motionFrequency&&QueryPerformanceCounter(&now)){
+        const auto period=std::max(1LL,motionFrequency/std::max(30u,displayHz));
+        if(!frameDue)frameDue=now.QuadPart+period;
+        else if(frameDue<=now.QuadPart)frameDue+=((now.QuadPart-frameDue)/period+1)*period;
+        LARGE_INTEGER due{};
+        due.QuadPart=-std::max(1LL,(frameDue-now.QuadPart)*10'000'000/motionFrequency);
+        if(SetWaitableTimer(frameClock,&due,0,nullptr,nullptr,FALSE)){
+            frameArmed=true;
+            return;
+        }
+        CloseHandle(frameClock);frameClock=nullptr;
+    }
+    frameArmed=SetTimer(bar,animationTimer,8,nullptr)!=0;
+    if(!frameArmed)log(L"Capsule timer unavailable");
+}
+
+void App::animate() {
+    frameArmed=false;
+    KillTimer(bar,animationTimer);
+    LARGE_INTEGER frame{};
+    const bool hasCounter=motionFrequency&&QueryPerformanceCounter(&frame);
+    if(motion.active()){
+        const bool timed=hasCounter&&motionStarted;
+        const double age=timed?1000.0*(frame.QuadPart-motionStarted)/motionFrequency:static_cast<double>(ticks()-motionTickStarted);
+        if(timed&&motionLast&&motionFrames)largestFrame=std::max(largestFrame,1000.0*(frame.QuadPart-motionLast)/motionFrequency);
+        motionLast=frame.QuadPart;++motionFrames;
+        motion.advance(age);
+        layoutBar(capsuleTrace?capsuleTrace->beginFrame(age):nullptr);
+        if(!motion.active()){
+            logCapsuleTrace(capsuleTrace.get(),L"bar",L"settled");
+            log(L"Capsule settled "+std::to_wstring(motion.currentWidth())+L"x"+std::to_wstring(p(ui::capsuleHeight))+
+                L" in "+std::to_wstring(static_cast<int>(age))+L" ms; frames="+std::to_wstring(motionFrames)+
+                L"; largest interval="+std::to_wstring(static_cast<int>(std::round(largestFrame)))+L" ms");
+        }
+    }
+    if(hasCounter)animateDropdown(frame.QuadPart);
+    if(motion.active()||dropdownMotion.started)scheduleFrame();
+    else frameDue=0;
+}
+
+void App::mainCommand(int id) {
+    switch(id) {
+    case 1: showTool(Tool::search); break;
+    case 2:{
+        const auto now=ticks();
+        if(taskViewAt&&now-taskViewAt<GetDoubleClickTime())break;
+        setPanel(Panel::closed);
+        // Invoke Task View through the same shortcut as the Windows keyboard.
+        INPUT keys[4]{};
+        for(auto& key:keys)key.type=INPUT_KEYBOARD;
+        keys[0].ki={VK_LWIN,0,KEYEVENTF_EXTENDEDKEY,0,0};
+        keys[1].ki.wVk=VK_TAB;
+        keys[2].ki={VK_TAB,0,KEYEVENTF_KEYUP,0,0};
+        keys[3].ki={VK_LWIN,0,KEYEVENTF_EXTENDEDKEY|KEYEVENTF_KEYUP,0,0};
+        const UINT sent=SendInput(4,keys,sizeof(INPUT));
+        if(sent==4)taskViewAt=now;
+        else {
+            const DWORD error=GetLastError();
+            // If only part of the shortcut was accepted, release the keys it pressed.
+            if(sent==2)SendInput(2,keys+2,sizeof(INPUT));
+            else if(sent>0)SendInput(1,keys+3,sizeof(INPUT));
+            log(L"Task View keyboard shortcut failed: "+std::to_wstring(error));
+        }
+        break;
+    }
+    case 4:{
+        setPanel(Panel::closed);
+        wchar_t directory[MAX_PATH]{};
+        const auto size=GetSystemDirectoryW(directory,static_cast<UINT>(std::size(directory)));
+        if(size&&size<std::size(directory))launchTarget((fs::path(directory)/L"Taskmgr.exe").wstring());
+        else log(L"Task Manager launch failed: Windows system directory unavailable");
+        break;
+    }
+    default:{
+        const auto selected=modulePanels[id-1];
+        setPanel(id==selectedModule?Panel::closed:selected,id);
+        break;
+    }
+    }
+}
+
+void App::drawBar(HDC dc,RECT area) {
+    const auto& c=palette();
+    ui::fill(dc,area,barGlass?paintKey:c.base);
+    if(!barGlass)ui::card(dc,area,currentBarRadius(),CLR_INVALID,c.line);
+}
+} // namespace dx
