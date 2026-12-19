@@ -1,0 +1,193 @@
+#include "services/config.h"
+#include "core/storage.h"
+#include <fstream>
+#include <winrt/Windows.Data.Json.h>
+#include <winrt/Windows.Foundation.Collections.h>
+
+namespace dx {
+using namespace winrt;
+using namespace winrt::Windows::Data::Json;
+
+namespace {
+JsonArray strings(const std::vector<std::wstring>& input) {
+    JsonArray result;
+    for (auto& value : input) result.Append(JsonValue::CreateStringValue(value));
+    return result;
+}
+std::vector<std::wstring> readStrings(const JsonObject& json, const wchar_t* key, size_t max) {
+    std::vector<std::wstring> result;
+    if (!json.HasKey(key)) return result;
+    for (auto value : json.GetNamedArray(key)) {
+        auto text = value.GetString();
+        if (!text.empty() && text.size() < 32768) result.emplace_back(text);
+        if (result.size() == max) break;
+    }
+    return result;
+}
+Config interpret(const JsonObject& json) {
+    const auto version = json.GetNamedNumber(L"schemaVersion", 0);
+    if (version != 0 && version != 1) throw hresult_invalid_argument();
+    Config c;
+    c.persistNotices = json.GetNamedBoolean(L"persistNotices", c.persistNotices);
+    c.notificationAccess = json.GetNamedBoolean(L"notificationAccess", c.notificationAccess);
+    c.glass = json.GetNamedBoolean(L"glass", c.glass);
+    c.light = json.GetNamedBoolean(L"light", c.light);
+    c.systemTheme = json.GetNamedBoolean(L"systemTheme", c.systemTheme);
+    c.wallAccent=json.GetNamedBoolean(L"wallAccent",false);
+    c.dockAlways = json.GetNamedBoolean(L"dockAlways", c.dockAlways);
+    c.hideTaskbar = json.GetNamedBoolean(L"hideTaskbar", c.hideTaskbar);
+    c.saver = json.GetNamedBoolean(L"powerSaver", c.saver);
+    c.reserveTop = json.GetNamedBoolean(L"reserveTop", c.reserveTop);
+    c.reduceMotion = json.GetNamedBoolean(L"reduceMotion", c.reduceMotion);
+    c.weatherBar = json.GetNamedBoolean(L"weatherBar", c.weatherBar);
+    c.clockWidget = json.GetNamedBoolean(L"clockWidget", c.clockWidget);
+    c.statsWidget = json.GetNamedBoolean(L"statsWidget", c.statsWidget);
+    c.weatherWidget = json.GetNamedBoolean(L"weatherWidget", c.weatherWidget);
+    c.widgetTransparent = json.GetNamedBoolean(L"widgetTransparent", c.widgetTransparent);
+    c.uiScale=static_cast<int>(std::clamp(json.GetNamedNumber(L"uiScale",c.uiScale),80.0,130.0));
+    c.corner=static_cast<int>(std::clamp(json.GetNamedNumber(L"corner",c.corner),16.0,32.0));
+    c.spacing=static_cast<int>(std::clamp(json.GetNamedNumber(L"spacing",c.spacing),6.0,16.0));
+    c.tint=static_cast<int>(std::clamp(json.GetNamedNumber(L"tint",c.tint),0.0,3.0));
+    c.surfaceOpacity=static_cast<int>(std::clamp(json.GetNamedNumber(L"surfaceOpacity",c.surfaceOpacity),75.0,100.0));
+    c.face=std::wstring(json.GetNamedString(L"face",c.face)).substr(0,LF_FACESIZE-1);
+    c.widgetCorner = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetCorner", c.widgetCorner), 0.0, 3.0));
+    c.widgetOpacity = static_cast<int>(std::clamp(json.GetNamedNumber(L"widgetOpacity", c.widgetOpacity), 35.0, 100.0));
+    c.showMetrics = json.GetNamedBoolean(L"showMetrics", c.showMetrics);
+    c.showMedia = json.GetNamedBoolean(L"showMedia", c.showMedia);
+    c.showNotifications = json.GetNamedBoolean(L"showNotifications", c.showNotifications);
+    c.showAdditionalClocks = json.GetNamedBoolean(L"showAdditionalClocks", c.showAdditionalClocks);
+    c.showTrayApps = json.GetNamedBoolean(L"showTrayApps", c.showTrayApps);
+    c.game = json.GetNamedString(L"pauseExecutable", L"");
+    c.keepPlaying = json.GetNamedString(L"continueExecutable", L"");
+    c.video = json.GetNamedString(L"video", L"");
+    c.image = json.GetNamedString(L"image", L"");
+    c.city = json.GetNamedString(L"city", L"");
+    c.gallery = readStrings(json, L"gallery", 80);
+    c.favorites = readStrings(json,L"favorites",80);
+    if (json.HasKey(L"pins")) c.pins = readStrings(json, L"pins", 24);
+    if (json.HasKey(L"modules")) {
+        c.modules.clear();
+        for (auto value : json.GetNamedArray(L"modules")) {
+            double num = value.GetNumber();
+            if (num < 1 || num > 9 || std::floor(num) != num) continue;
+            int item = static_cast<int>(num);
+            if (std::find(c.modules.begin(), c.modules.end(), item) == c.modules.end()) c.modules.push_back(item);
+        }
+    }
+    return c;
+}
+std::string serialize(const Config& c) {
+    JsonObject json;
+    auto flag = [&](const wchar_t* key, bool setting) { json.SetNamedValue(key, JsonValue::CreateBooleanValue(setting)); };
+    auto text = [&](const wchar_t* key, const std::wstring& setting) { json.SetNamedValue(key, JsonValue::CreateStringValue(setting)); };
+    json.SetNamedValue(L"schemaVersion", JsonValue::CreateNumberValue(1));
+    flag(L"notificationAccess", c.notificationAccess);flag(L"persistNotices", c.persistNotices);
+    flag(L"glass", c.glass); flag(L"light", c.light);flag(L"wallAccent",c.wallAccent); flag(L"dockAlways", c.dockAlways);
+    flag(L"systemTheme", c.systemTheme);
+    flag(L"hideTaskbar", c.hideTaskbar); flag(L"powerSaver", c.saver); flag(L"reserveTop", c.reserveTop);
+    flag(L"weatherBar", c.weatherBar); flag(L"clockWidget", c.clockWidget);
+    flag(L"statsWidget", c.statsWidget); flag(L"weatherWidget", c.weatherWidget);
+    flag(L"widgetTransparent", c.widgetTransparent);
+    json.SetNamedValue(L"uiScale",JsonValue::CreateNumberValue(c.uiScale));
+    json.SetNamedValue(L"corner",JsonValue::CreateNumberValue(c.corner));
+    json.SetNamedValue(L"spacing",JsonValue::CreateNumberValue(c.spacing));
+    json.SetNamedValue(L"surfaceOpacity",JsonValue::CreateNumberValue(c.surfaceOpacity));
+    json.SetNamedValue(L"tint",JsonValue::CreateNumberValue(c.tint));
+    text(L"face",c.face);
+    json.SetNamedValue(L"widgetCorner", JsonValue::CreateNumberValue(c.widgetCorner));
+    json.SetNamedValue(L"widgetOpacity", JsonValue::CreateNumberValue(c.widgetOpacity));
+    flag(L"reduceMotion", c.reduceMotion); flag(L"showMetrics", c.showMetrics); flag(L"showMedia", c.showMedia);
+    flag(L"showNotifications", c.showNotifications);
+    flag(L"showAdditionalClocks", c.showAdditionalClocks); flag(L"showTrayApps", c.showTrayApps);
+    text(L"pauseExecutable", c.game); text(L"continueExecutable", c.keepPlaying);
+    text(L"video", c.video); text(L"image", c.image); text(L"city", c.city);
+    json.SetNamedValue(L"gallery", strings(c.gallery));
+    json.SetNamedValue(L"favorites",strings(c.favorites)); json.SetNamedValue(L"pins", strings(c.pins));
+    JsonArray modules;
+    for (auto item : c.modules) modules.Append(JsonValue::CreateNumberValue(item));
+    json.SetNamedValue(L"modules", modules);
+    return to_string(json.Stringify()) + "\n";
+}
+bool hasSettingsKey(const JsonObject& json) {
+    const auto known = JsonObject::Parse(to_hstring(serialize(Config{})));
+    for (const auto& member : json)
+        if (known.HasKey(member.Key())) return true;
+    return false;
+}
+// Preserve the unreadable file without replacing the valid backup.
+bool moveAside(const fs::path& path) {
+    auto damaged = path; damaged += L".invalid-" + std::to_wstring(ticks());
+    return MoveFileExW(path.c_str(), damaged.c_str(), MOVEFILE_WRITE_THROUGH) != FALSE;
+}
+}
+std::vector<std::wstring> defaultPins() {
+    wchar_t windows[MAX_PATH]{};
+    if (!GetWindowsDirectoryW(windows, MAX_PATH)) return {};
+    return {(fs::path(windows) / L"explorer.exe").wstring(), (fs::path(windows) / L"system32" / L"notepad.exe").wstring()};
+}
+bool Config::importFrom(const fs::path& path, Config& config, bool userFile) {
+    std::error_code error;
+    const auto size = fs::file_size(path, error);
+    if (error || size == 0 || size > 4 * 1024 * 1024) return false;
+    try {
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) return false;
+        std::string value(static_cast<size_t>(size), '\0');
+        if (!stream.read(value.data(), static_cast<std::streamsize>(size))) return false;
+        if (value.starts_with("\xEF\xBB\xBF")) value.erase(0, 3);
+        const auto json = JsonObject::Parse(to_hstring(value));
+        if (userFile && !hasSettingsKey(json)) return false;
+        config = interpret(json);
+        return true;
+    } catch (...) { return false; }
+}
+Config Config::load(bool safe) {
+    if (safe || dataPath().empty()) {
+        Config config;
+        config.hideTaskbar = false; config.reserveTop = false; config.glass = false;
+        return config;
+    }
+    std::wstring_view problem;
+    auto config = loadFrom(dataPath(), &problem);
+    if (!problem.empty()) log(problem);
+    return config;
+}
+Config Config::loadFrom(const fs::path& directory, std::wstring_view* problem) {
+    Config config;
+    auto path = directory / L"settings.json";
+    auto backup = path; backup += L".bak";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        // An interrupted replace can leave only the backup; the next save keeps it.
+        if (importFrom(backup, config)) {
+            if (problem) *problem = L"Configuration missing; loaded backup";
+        } else if (GetFileAttributesW(backup.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            if (problem) *problem = L"Configuration missing; backup unreadable";
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
+    } else if (!importFrom(path, config)) {
+        if (problem) *problem = L"Invalid configuration; attempting backup";
+        if (!importFrom(backup, config)) {
+            config.hideTaskbar = false; config.reserveTop = false;
+        }
+        if (moveAside(path)) config.exportTo(path);
+    }
+    return config;
+}
+Config Config::stored(const fs::path& path) {
+    Config config;
+    auto backup = path; backup += L".bak";
+    if (!importFrom(path, config)) importFrom(backup, config);
+    return config;
+}
+bool Config::replaceFile(const fs::path& path) const {
+    if (path.parent_path().empty()) return false;
+    Config current;
+    if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES && !importFrom(path, current) && !moveAside(path))
+        return false;
+    return exportTo(path);
+}
+bool Config::save() const { return !dataPath().empty() && exportTo(dataPath() / L"settings.json"); }
+bool Config::exportTo(const fs::path& path) const {
+    try { return atomicWrite(path, serialize(*this), true); } catch (...) { return false; }
+}
+}
