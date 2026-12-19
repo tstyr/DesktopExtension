@@ -227,4 +227,24 @@ void App::drawTool(HDC dc,RECT rect) {
     ui::fill(dc,{sidebar+p(23),p(91),rect.right-p(24),p(91)+1},c.line);
     ui::card(dc,rect,p(23),CLR_INVALID,c.line);
 }
+
+bool App::drawToolChromeButton(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& cardBox=paint.cardBox;
+    const auto tint=paint.tint;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    if(toolType==Tool::apps&&id==setting+95){
+        if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),c.hover,focused?c.focus:CLR_INVALID);
+        paint.centered(Glyph::back,p(17),tint);return true;
+    }
+    if(id==setting+98){
+        if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        paint.centered(Glyph::close,p(17),tint);return true;
+    }
+    return false;
+}
 } // namespace dx

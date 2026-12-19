@@ -406,7 +406,28 @@ private:
     void drawCalendar(HDC dc,RECT area);
     void changeCalendarMonth(int direction);
     void drawDock(HDC dc,RECT rect);
+    struct ButtonPaint {
+        const Palette& colors;
+        HDC dc;
+        HWND window;
+        RECT rect,cardBox;
+        const std::wstring& caption;
+        int id;
+        COLORREF tint;
+        bool hover,pressed,focused,disabled;
+        void centered(Glyph glyph,int size,COLORREF color) const;
+    };
     void drawButton(const DRAWITEMSTRUCT& item,HWND parent);
+    void drawDockButton(const ButtonPaint& paint);
+    void drawBarButton(const ButtonPaint& paint);
+    void drawWeatherButton(const ButtonPaint& paint);
+    bool drawPanelButton(const ButtonPaint& paint);
+    void drawGalleryButton(const ButtonPaint& paint);
+    void drawMaterialChoice(const ButtonPaint& paint);
+    void drawSettingToggle(const ButtonPaint& paint);
+    void drawSettingsNavButton(const ButtonPaint& paint,bool selected);
+    void drawSettingsBodyButton(const ButtonPaint& paint);
+    bool drawToolChromeButton(const ButtonPaint& paint);
     static LRESULT CALLBACK buttonSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
     static LRESULT CALLBACK sliderSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);
     static LRESULT CALLBACK scrollSkin(HWND hwnd,UINT message,WPARAM w,LPARAM l,UINT_PTR key,DWORD_PTR context);

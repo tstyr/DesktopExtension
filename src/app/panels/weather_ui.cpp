@@ -246,4 +246,23 @@ void App::drawWeather(HDC dc,RECT area) {
             DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
     }else label(updated,left+p(56),right-p(4),260,283,smallFont,c.quiet,DT_RIGHT);
 }
+
+void App::drawWeatherButton(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& caption=paint.caption;
+    const auto& cardBox=paint.cardBox;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    const auto disabled=paint.disabled;
+    if(isHover||pressed||focused)
+        ui::card(dc,cardBox,p(9),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+    const bool arrow=id==detail+weatherEarlier||id==detail+weatherLater;
+    const auto text=arrow?(id==detail+weatherEarlier?L"‹":L"›"):caption.c_str();
+    ui::label(dc,text,r,arrow?heading:smallFont,disabled?ui::mix(c.quiet,c.base,.55):c.text,
+        DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+}
 } // namespace dx

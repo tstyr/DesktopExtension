@@ -501,4 +501,95 @@ LRESULT CALLBACK App::settingsSearchSkin(HWND hwnd,UINT msg,WPARAM w,LPARAM l,UI
     if(msg==WM_NCDESTROY)RemoveWindowSubclass(hwnd,settingsSearchSkin,key);
     return DefSubclassProc(hwnd,msg,w,l);
 }
+
+void App::drawMaterialChoice(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& caption=paint.caption;
+    const auto tint=paint.tint;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    const bool chosen=GetPropW(paint.window,L"DesktopExtension.SettingSelected")!=nullptr;
+    const bool frost=id==setting+7;
+    const int inset=p(8),outerRadius=p(ui::cardRadius);
+    ui::card(dc,r,outerRadius,pressed?c.raised:isHover?c.hover:c.card,focused?c.focus:chosen?c.accent:c.line);
+    const int top=r.top+inset,bottom=r.bottom-inset-p(22),middle=(r.left+r.right)/2;
+    ui::card(dc,{r.left+inset,top,r.right-inset,bottom},outerRadius-inset,
+        frost?c.raised:ui::mix(c.raised,c.accent,.18));
+    const auto chipColor=frost?ui::mix(c.base,c.raised,.48):ui::mix(c.base,c.card,.48);
+    ui::card(dc,{middle-p(31),top+p(6),middle+p(31),top+p(17)},p(6),chipColor,ui::mix(c.line,c.text,frost?.11:.32));
+    ui::icon(dc,Glyph::search,symbolAt(middle-p(24),top+p(8),p(7)),c.quiet);
+    ui::fill(dc,{middle-p(11),top+p(10),middle+p(19),top+p(10)+1},c.quiet);
+    ui::card(dc,{middle-p(31),bottom-p(17),middle+p(31),bottom-p(4)},p(5),chipColor);
+    for(int i=0;i<4;++i){
+        const int x=middle+p(-23+13*i),y=bottom-p(14);
+        ui::card(dc,symbolAt(x,y,p(7)),p(2),i==1?c.accent:ui::mix(c.raised,c.text,.30));
+    }
+    const RECT label{r.left+inset,bottom+p(4),r.right-inset,r.bottom-inset};
+    const int check=p(13);
+    if(chosen)ui::icon(dc,Glyph::check,
+        symbolAt(label.right-check,label.top+(height(label)-check)/2,check),c.accent);
+    surfaceText(dc,caption,{label.left,label.top,label.right-check-p(4),label.bottom},font,tint);
+}
+
+void App::drawSettingToggle(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    const bool enabled=GetPropW(paint.window,L"DesktopExtension.SettingOn")!=nullptr;
+    const int y=(height(r)-p(21))/2,x=r.right-p(51);
+    RECT toggleSpace{x-p(7),y-p(6),r.right-p(4),y+p(27)};
+    if(pressed||focused)ui::card(dc,toggleSpace,p(8),pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
+    ui::card(dc,{x,y,x+p(38),y+p(21)},p(11),enabled?c.accent:c.track);
+    const int knob=x+p(enabled?19:3);
+    ui::card(dc,symbolAt(knob,y+p(3),p(15)),p(8),enabled?(lightTheme()?c.card:c.base):c.card);
+}
+
+void App::drawSettingsNavButton(const ButtonPaint& paint, bool selected) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& caption=paint.caption;
+    const auto& cardBox=paint.cardBox;
+    const auto tint=paint.tint;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    if(selected||isHover||pressed||focused)
+        ui::card(dc,cardBox,p(7),selected?ui::mix(c.hover,c.accent,.10):pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
+    ui::icon(dc,pageGlyphs[id-nav],symbolAt(p(12),(height(r)-p(17))/2,p(17)),selected?c.accent:c.quiet);
+    surfaceText(dc,caption,{p(40),0,r.right-p(7),r.bottom},selected?bold:font,tint);
+}
+
+void App::drawSettingsBodyButton(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    auto r=paint.rect;
+    auto dc=paint.dc;
+    const auto& caption=paint.caption;
+    const auto& cardBox=paint.cardBox;
+    const auto tint=paint.tint;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    const bool chosen=GetPropW(paint.window,L"DesktopExtension.SettingSelected")!=nullptr;
+    const bool command=GetPropW(paint.window,L"DesktopExtension.SettingCommand")!=nullptr;
+    if(command){
+        const int x=std::max(2L,r.right-p(150));
+        RECT face{x,p(5),r.right-p(5),r.bottom-p(5)};
+        ui::card(dc,face,p(7),isHover||pressed?c.hover:c.raised,focused?c.focus:CLR_INVALID);
+        surfaceText(dc,caption,{face.left+p(10),face.top,face.right-p(22),face.bottom},smallFont,tint);
+        ui::icon(dc,Glyph::chevron,symbolAt(face.right-p(19),(height(r)-p(13))/2,p(13)),c.quiet);
+        return;
+    }
+    if(chosen||isHover||pressed||focused)
+        ui::card(dc,cardBox,p(7),chosen?ui::mix(c.raised,c.accent,.10):pressed?c.raised:CLR_INVALID,focused?c.focus:CLR_INVALID);
+    r.left+=p(7);r.right-=p(7);
+    ui::label(dc,caption,r,chosen?bold:font,chosen?c.accent:tint,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+}
 } // namespace dx

@@ -471,4 +471,58 @@ void App::drawDropdown(HDC dc,RECT area) {
         surfaceText(dc,net,dropdownContent({p(22),p(238),area.right-p(20),p(263)}),smallFont,c.quiet);
     }
 }
+
+bool App::drawPanelButton(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& caption=paint.caption;
+    const auto& cardBox=paint.cardBox;
+    const auto tint=paint.tint;
+    const auto isHover=paint.hover;
+    const auto pressed=paint.pressed;
+    const auto focused=paint.focused;
+    const auto disabled=paint.disabled;
+    const int choice=id-detail;
+    if(panel==Panel::calendar&&(choice==calendarPrevious||choice==calendarNext)){
+        if(isHover||pressed||focused)ui::card(dc,cardBox,p(8),isHover||pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        paint.centered(choice==calendarPrevious?Glyph::back:Glyph::chevron,p(15),tint);
+        return true;
+    }
+    if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==10||choice==11)){
+        const bool network=choice==10;
+        const auto& detailText=network?radio.networkStatus():radio.bluetooth;
+        const bool active=detailText==L"接続済み"||detailText==L"オン";
+        ui::card(dc,cardBox,p(12),isHover||pressed?c.hover:c.card,focused?c.focus:CLR_INVALID);
+        ui::card(dc,{p(12),p(13),p(50),p(51)},p(19),active?ui::mix(c.raised,c.accent,.25):c.raised);
+        const auto glyph=network?networkGlyph(radio):Glyph::bluetooth;
+        ui::icon(dc,glyph,symbolAt(p(21),p(22),p(20)),active?c.accent:c.quiet);
+        surfaceText(dc,caption,{p(62),p(9),r.right-p(12),p(33)},bold,tint);
+        surfaceText(dc,detailText,{p(62),p(34),r.right-p(12),p(55)},smallFont,c.quiet);
+        return true;
+    }
+    if(panel==Panel::media&&choice<=3){
+        if(choice==2||pressed||focused||isHover)
+            ui::card(dc,cardBox,p(choice==2?24:20),choice==2?(disabled?c.card:pressed?ui::mix(c.accent,c.text,.14):c.accent):
+                pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        paint.centered(choice==1?Glyph::previous:choice==3?Glyph::next:snapshot.media.playing?Glyph::pause:Glyph::play,p(22),
+            choice==2&&!disabled?(lightTheme()?c.card:c.base):tint);return true;
+    }
+    if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==8||choice==13)){
+        ui::card(dc,cardBox,p(18),isHover||pressed?c.hover:c.raised,focused?c.focus:CLR_INVALID);
+        paint.centered(choice==8?Glyph::sound:Glyph::settings,p(17),tint);return true;
+    }
+    if(choice==25){
+        ui::card(dc,cardBox,p(10),isHover||pressed?c.hover:c.card,focused?c.focus:c.line);
+        paint.centered(Glyph::back,p(19),tint);return true;
+    }
+    if(panel==Panel::control&&controlPage==ControlPage::overview&&(choice==9||choice==17)){
+        if(pressed||focused)ui::card(dc,cardBox,p(7),pressed?c.hover:CLR_INVALID,focused?c.focus:CLR_INVALID);
+        ui::icon(dc,choice==9?Glyph::sound:Glyph::controls,symbolAt(p(12),p(10),p(17)),c.quiet);
+        surfaceText(dc,caption,{p(38),0,r.right-p(34),r.bottom},font,tint);
+        ui::icon(dc,Glyph::chevron,symbolAt(r.right-p(26),p(10),p(15)),c.quiet);return true;
+    }
+    return false;
+}
 } // namespace dx
