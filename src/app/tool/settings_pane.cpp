@@ -10,6 +10,214 @@ constexpr int settingsSearchPadding = 28;
 constexpr wchar_t settingsSearchCue[] = L"設定を検索";
 }
 
+struct App::SettingsPageBuilder {
+    App& app;
+    const HWND body=app.settingsBody.window;
+
+    HWND label(std::wstring_view text,bool muted=false,int id=0) {
+        const std::wstring value(text);
+        const auto control=app.child(body,L"STATIC",value.c_str(),id,0,0,1,1,SS_LEFT|SS_NOPREFIX);
+        if(control)SetWindowSubclass(control,settingLabelSkin,muted?1:0,reinterpret_cast<DWORD_PTR>(&app));
+        return control;
+    }
+
+    HWND action(std::wstring_view text,int id) {
+        const std::wstring value(text);
+        return app.button(body,value.c_str(),setting+id,0,0,1);
+    }
+
+    void add(int height,SettingsColumns columns,bool grouped,std::initializer_list<HWND> controls) {
+        app.settingsRows.push_back({controls,height,columns,grouped});
+    }
+
+    void group(const wchar_t* name) {
+        add(35,SettingsColumns::single,false,{label(name,true)});
+    }
+
+    void note(std::wstring_view value,int height=43) {
+        add(height,SettingsColumns::single,true,{label(value,true)});
+    }
+
+    void change(const wchar_t* name,const wchar_t* caption,int id) {
+        auto control=action(caption,id);
+        SetPropW(control,L"DesktopExtension.SettingCommand",reinterpret_cast<HANDLE>(1));
+        add(49,SettingsColumns::action,true,{label(name),control});
+    }
+
+    void toggle(const wchar_t* name,int id,bool active) {
+        const auto caption=std::wstring(name)+(active?L" オン":L" オフ");
+        auto control=action(caption,id);
+        SetPropW(control,L"DesktopExtension.SettingToggle",reinterpret_cast<HANDLE>(1));
+        if(active)SetPropW(control,L"DesktopExtension.SettingOn",reinterpret_cast<HANDLE>(1));
+        add(49,SettingsColumns::action,true,{label(name),control});
+    }
+
+    HWND edit(const std::wstring& value,int id) {
+        return app.child(body,L"EDIT",value.c_str(),setting+id,0,0,1,1,WS_TABSTOP|ES_AUTOHSCROLL);
+    }
+
+    HWND selected(const wchar_t* name,int id,bool active) {
+        auto control=action(name,id);
+        if(active)SetPropW(control,L"DesktopExtension.SettingSelected",reinterpret_cast<HANDLE>(1));
+        return control;
+    }
+
+    void sliderRow(const wchar_t* name,int id,int low,int high,int value,const wchar_t* unit) {
+        auto control=app.child(body,TRACKBAR_CLASSW,name,setting+id,0,0,1,1,WS_TABSTOP|TBS_NOTICKS);
+        SetWindowSubclass(control,sliderSkin,0,reinterpret_cast<DWORD_PTR>(&app));
+        SendMessageW(control,TBM_SETRANGE,TRUE,MAKELPARAM(low,high));
+        SendMessageW(control,TBM_SETPOS,TRUE,value);
+        add(48,SettingsColumns::slider,true,{label(name),control,label(std::to_wstring(value)+unit,true,setting+id+10)});
+    }
+
+    void general() {
+        group(L"ランチャー");
+        change(L"アプリ・ファイル・設定",L"アプリ検索",1);
+        change(L"インストール済みアプリ",L"アプリ一覧",2);
+        group(L"設定ファイル");
+        change(L"現在の設定を保存",L"エクスポート",3);
+        change(L"保存済みの設定を読み込む",L"インポート",4);
+        change(L"機能と外観",L"初期化する",5);
+    }
+
+    void appearance() {
+        group(L"マテリアル");
+        add(102,SettingsColumns::equal,false,{selected(L"ガラス",6,app.cfg.glass),selected(L"ソフト半透明",7,!app.cfg.glass)});
+        group(L"カラーモード");
+        add(48,SettingsColumns::equal,true,{selected(L"ライト",8,!app.cfg.systemTheme&&app.cfg.light),
+            selected(L"ダーク",9,!app.cfg.systemTheme&&!app.cfg.light),selected(L"システム",57,app.cfg.systemTheme)});
+        group(L"アクセントカラー");
+        const wchar_t* colors[]{L"ミント",L"青磁",L"アンバー",L"アイリス"};
+        change(L"アクセント",colors[app.cfg.tint],51);
+        group(L"壁紙連動");
+        toggle(L"壁紙からアクセントを取得",58,app.cfg.wallAccent);
+        group(L"サイズと形状");
+        change(L"インターフェイス倍率", (std::to_wstring(app.cfg.uiScale)+L"%").c_str(),47);
+        sliderRow(L"角丸",60,16,32,app.cfg.corner,L" DIP");
+        sliderRow(L"モジュールの余白",61,6,16,app.cfg.spacing,L" DIP");
+        sliderRow(L"素材の不透明度",62,75,100,app.cfg.surfaceOpacity,L"%");
+        group(L"アニメーション");
+        toggle(L"動きを抑制",10,app.cfg.reduceMotion);
+        group(L"フォント");
+        change(L"表示フォント",app.cfg.face.c_str(),52);
+    }
+
+    void bar() {
+        group(L"配置");
+        toggle(L"画面上端の作業領域を確保",11,app.cfg.reserveTop);
+        group(L"時計");
+        toggle(L"Windows の追加時計を表示",63,app.cfg.showAdditionalClocks);
+        group(L"通知領域");
+        toggle(L"常駐アプリを表示",64,app.cfg.showTrayApps);
+        group(L"モジュール順");
+        app.toolList=app.child(body,L"LISTBOX",L"モジュール順",setting+92,0,0,1,1,
+            WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
+        for(auto id:app.cfg.modules)SendMessageW(app.toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(modules[id-1]));
+        add(168,SettingsColumns::single,true,{app.toolList});
+        add(48,SettingsColumns::equal,true,{action(L"上へ",12),action(L"下へ",13),action(L"非表示",14),action(L"追加",15)});
+    }
+
+    void dock() {
+        group(L"表示方法");
+        add(50,SettingsColumns::equal,true,{selected(L"重なりで自動非表示",16,!app.cfg.dockAlways),selected(L"常時表示",17,app.cfg.dockAlways)});
+        note(L"アイコンの右クリックメニューからピン留めを変更できます。");
+    }
+
+    void wallpaper() {
+        group(L"壁紙ライブラリ");
+        add(48,SettingsColumns::equal,true,{action(L"壁紙を追加",18),action(L"動画を終了",19)});
+        app.galleryGrid();
+        if(app.galleryButtons.empty())note(L"壁紙を追加すると、ここにサムネイルが表示されます。",68);
+        else app.settingsRows.push_back({app.galleryButtons,112,SettingsColumns::gallery,true});
+        add(49,SettingsColumns::equal,true,{action(L"前のページ",53),action(L"次のページ",54),action(L"お気に入り",55),action(L"適用",56)});
+        group(L"動画再生");
+        toggle(L"動画の省電力モード",20,app.cfg.saver);
+        note(L"既定では通常作業中と最大化中も再生し、全画面ゲームで停止します。",50);
+        change(L"ゲームの判定",L"ルールを保存",21);
+        note(L"全画面で停止する実行ファイル名",32);
+        app.gameEdit=edit(app.cfg.game,94);
+        add(43,SettingsColumns::single,true,{app.gameEdit});
+        note(L"全画面でも再生を続ける実行ファイル名",32);
+        app.ruleEdit=edit(app.cfg.keepPlaying,95);
+        add(43,SettingsColumns::single,true,{app.ruleEdit});
+    }
+
+    void widgets() {
+        group(L"表示する情報");
+        toggle(L"日付・時計",32,app.cfg.clockWidget);
+        toggle(L"システム情報",33,app.cfg.statsWidget);
+        toggle(L"天気",34,app.cfg.weatherWidget);
+        group(L"マテリアルと位置");
+        toggle(L"背景透過型",35,app.cfg.widgetTransparent);
+        add(46,SettingsColumns::equal,true,{selected(L"左下",36,app.cfg.widgetCorner==0),selected(L"右下",37,app.cfg.widgetCorner==1),
+            selected(L"左上",38,app.cfg.widgetCorner==2),selected(L"右上",39,app.cfg.widgetCorner==3)});
+        add(48,SettingsColumns::equal,true,{label(L"不透明度 "+std::to_wstring(app.cfg.widgetOpacity)+L"%"),action(L"下げる",40),action(L"上げる",41)});
+    }
+
+    void media() {
+        group(L"トップバー");
+        toggle(L"メディア情報を表示",22,app.cfg.showMedia);
+        note(L"Windows のシステムメディア制御に対応するアプリの再生情報を表示します。",52);
+    }
+
+    void notifications() {
+        group(L"通知センター");
+        toggle(L"Windows の通知と連携",23,app.cfg.notificationAccess);
+        toggle(L"トップバーに通知を表示",31,app.cfg.showNotifications);
+        change(L"標準の通知・バナー",L"Windows 設定",24);
+        group(L"履歴");
+        toggle(L"永続履歴を保存",46,app.cfg.persistNotices);
+        note(L"保存した通知履歴は、この Windows ユーザーで復号できる形式で暗号化します。",52);
+    }
+
+    void weather() {
+        group(L"予報地点");
+        note(L"市区町村を入力すると、Open-Meteo で検索します。",41);
+        app.cityEdit=edit(app.cfg.city,96);
+        add(49,SettingsColumns::action,true,{app.cityEdit,action(L"保存して更新",42)});
+        note(app.forecast.current.empty()?(app.forecast.busy?L"取得中":L"現在の天気は未取得"):app.forecast.place+L"  "+app.forecast.current);
+        if(!app.forecast.updated.empty())note((app.forecast.stale?L"前回の取得  ":L"観測時刻  ")+app.forecast.updated);
+        group(L"表示と出典");
+        toggle(L"トップバーに表示",43,app.cfg.weatherBar);
+        toggle(L"ウィジェットに表示",34,app.cfg.weatherWidget);
+        add(48,SettingsColumns::equal,true,{action(L"Open-Meteo",44),action(L"データライセンス",45)});
+    }
+
+    void monitor() {
+        group(L"システム情報");
+        toggle(L"CPU と RAM をトップバーに表示",25,app.cfg.showMetrics);
+        note(L"CPU とメモリの使用率は Windows から取得します。");
+    }
+
+    void shortcuts() {
+        group(L"キーボード操作");
+        note(L"アプリ検索　　Ctrl + Alt + Space");
+        note(L"タスクバー復旧　　Ctrl + Alt + Shift + F12");
+    }
+
+    void performance() {
+        group(L"動画壁紙");
+        toggle(L"動画の省電力モード",20,app.cfg.saver);
+        note(L"停止中はフレーム転送を止めます。省電力モードでは最大化中も停止します。",56);
+    }
+
+    void recovery() {
+        group(L"標準タスクバー");
+        add(49,SettingsColumns::equal,true,{action(L"一時表示",26),action(L"隠す",27)});
+        toggle(L"起動時に標準タスクバーを隠す",28,app.cfg.hideTaskbar);
+        note(L"緊急復旧　　Ctrl + Alt + Shift + F12");
+        group(L"診断");
+        change(L"ログと設定の保存先",L"フォルダーを開く",29);
+        change(L"DesktopExtension",L"終了",30);
+    }
+
+    void about() {
+        group(L"バージョン");
+        note(L"DesktopExtension v0.1.0-alpha.5");
+        note(L"Windows 11 x64");
+    }
+};
+
 void App::buildSettings() {
     const auto makePane=[&](const wchar_t* title) {
         return CreateWindowExW(WS_EX_CONTROLPARENT,settingsPaneClass,title,
@@ -30,188 +238,22 @@ void App::buildSettings() {
     for(size_t i=0;i<pages.size();++i)
         settingsLinks.push_back(button(settingsNav.window,pages[i],nav+static_cast<int>(i),0,0,1));
 
-    const auto body=settingsBody.window;
-    const auto label=[&](std::wstring_view text,bool muted=false,int id=0) {
-        const std::wstring value(text);
-        const auto control=child(body,L"STATIC",value.c_str(),id,0,0,1,1,SS_LEFT|SS_NOPREFIX);
-        if(control)SetWindowSubclass(control,settingLabelSkin,muted?1:0,reinterpret_cast<DWORD_PTR>(this));
-        return control;
-    };
-    const auto action=[&](std::wstring_view text,int id) {
-        const std::wstring value(text);
-        return button(body,value.c_str(),setting+id,0,0,1);
-    };
-    const auto add=[&](int height,SettingsColumns columns,bool grouped,std::initializer_list<HWND> controls) {
-        settingsRows.push_back({controls,height,columns,grouped});
-    };
-    const auto group=[&](const wchar_t* name) {
-        add(35,SettingsColumns::single,false,{label(name,true)});
-    };
-    const auto note=[&](std::wstring_view value,int height=43) {
-        add(height,SettingsColumns::single,true,{label(value,true)});
-    };
-    const auto change=[&](const wchar_t* name,const wchar_t* caption,int id) {
-        auto control=action(caption,id);
-        SetPropW(control,L"DesktopExtension.SettingCommand",reinterpret_cast<HANDLE>(1));
-        add(49,SettingsColumns::action,true,{label(name),control});
-    };
-    const auto toggle=[&](const wchar_t* name,int id,bool active) {
-        const auto caption=std::wstring(name)+(active?L" オン":L" オフ");
-        auto control=action(caption,id);
-        SetPropW(control,L"DesktopExtension.SettingToggle",reinterpret_cast<HANDLE>(1));
-        if(active)SetPropW(control,L"DesktopExtension.SettingOn",reinterpret_cast<HANDLE>(1));
-        add(49,SettingsColumns::action,true,{label(name),control});
-    };
-    const auto edit=[&](const std::wstring& value,int id) {
-        return child(body,L"EDIT",value.c_str(),setting+id,0,0,1,1,WS_TABSTOP|ES_AUTOHSCROLL);
-    };
-    const auto selected=[&](const wchar_t* name,int id,bool active) {
-        auto control=action(name,id);
-        if(active)SetPropW(control,L"DesktopExtension.SettingSelected",reinterpret_cast<HANDLE>(1));
-        return control;
-    };
-    const auto sliderRow=[&](const wchar_t* name,int id,int low,int high,int value,const wchar_t* unit) {
-        auto control=child(body,TRACKBAR_CLASSW,name,setting+id,0,0,1,1,WS_TABSTOP|TBS_NOTICKS);
-        SetWindowSubclass(control,sliderSkin,0,reinterpret_cast<DWORD_PTR>(this));
-        SendMessageW(control,TBM_SETRANGE,TRUE,MAKELPARAM(low,high));
-        SendMessageW(control,TBM_SETPOS,TRUE,value);
-        add(48,SettingsColumns::slider,true,{label(name),control,label(std::to_wstring(value)+unit,true,setting+id+10)});
-    };
+    SettingsPageBuilder builder{*this};
     switch(page){
-    case 0:
-        group(L"ランチャー");
-        change(L"アプリ・ファイル・設定",L"アプリ検索",1);
-        change(L"インストール済みアプリ",L"アプリ一覧",2);
-        group(L"設定ファイル");
-        change(L"現在の設定を保存",L"エクスポート",3);
-        change(L"保存済みの設定を読み込む",L"インポート",4);
-        change(L"機能と外観",L"初期化する",5);
-        break;
-    case 1:{
-        group(L"マテリアル");
-        add(102,SettingsColumns::equal,false,{selected(L"ガラス",6,cfg.glass),selected(L"ソフト半透明",7,!cfg.glass)});
-        group(L"カラーモード");
-        add(48,SettingsColumns::equal,true,{selected(L"ライト",8,!cfg.systemTheme&&cfg.light),
-            selected(L"ダーク",9,!cfg.systemTheme&&!cfg.light),selected(L"システム",57,cfg.systemTheme)});
-        group(L"アクセントカラー");
-        const wchar_t* colors[]{L"ミント",L"青磁",L"アンバー",L"アイリス"};
-        change(L"アクセント",colors[cfg.tint],51);
-        group(L"壁紙連動");
-        toggle(L"壁紙からアクセントを取得",58,cfg.wallAccent);
-        group(L"サイズと形状");
-        change(L"インターフェイス倍率", (std::to_wstring(cfg.uiScale)+L"%").c_str(),47);
-        sliderRow(L"角丸",60,16,32,cfg.corner,L" DIP");
-        sliderRow(L"モジュールの余白",61,6,16,cfg.spacing,L" DIP");
-        sliderRow(L"素材の不透明度",62,75,100,cfg.surfaceOpacity,L"%");
-        group(L"アニメーション");
-        toggle(L"動きを抑制",10,cfg.reduceMotion);
-        group(L"フォント");
-        change(L"表示フォント",cfg.face.c_str(),52);
-        break;
-    }
-    case 2:
-        group(L"配置");
-        toggle(L"画面上端の作業領域を確保",11,cfg.reserveTop);
-        group(L"時計");
-        toggle(L"Windows の追加時計を表示",63,cfg.showAdditionalClocks);
-        group(L"通知領域");
-        toggle(L"常駐アプリを表示",64,cfg.showTrayApps);
-        group(L"モジュール順");
-        toolList=child(body,L"LISTBOX",L"モジュール順",setting+92,0,0,1,1,
-            WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT|LBS_OWNERDRAWFIXED|LBS_HASSTRINGS);
-        for(auto id:cfg.modules)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(modules[id-1]));
-        add(168,SettingsColumns::single,true,{toolList});
-        add(48,SettingsColumns::equal,true,{action(L"上へ",12),action(L"下へ",13),action(L"非表示",14),action(L"追加",15)});
-        break;
-    case 3:
-        group(L"表示方法");
-        add(50,SettingsColumns::equal,true,{selected(L"重なりで自動非表示",16,!cfg.dockAlways),selected(L"常時表示",17,cfg.dockAlways)});
-        note(L"アイコンの右クリックメニューからピン留めを変更できます。");
-        break;
-    case 4:
-        group(L"壁紙ライブラリ");
-        add(48,SettingsColumns::equal,true,{action(L"壁紙を追加",18),action(L"動画を終了",19)});
-        galleryGrid();
-        if(galleryButtons.empty())note(L"壁紙を追加すると、ここにサムネイルが表示されます。",68);
-        else settingsRows.push_back({galleryButtons,112,SettingsColumns::gallery,true});
-        add(49,SettingsColumns::equal,true,{action(L"前のページ",53),action(L"次のページ",54),action(L"お気に入り",55),action(L"適用",56)});
-        group(L"動画再生");
-        toggle(L"動画の省電力モード",20,cfg.saver);
-        note(L"既定では通常作業中と最大化中も再生し、全画面ゲームで停止します。",50);
-        change(L"ゲームの判定",L"ルールを保存",21);
-        note(L"全画面で停止する実行ファイル名",32);
-        gameEdit=edit(cfg.game,94);
-        add(43,SettingsColumns::single,true,{gameEdit});
-        note(L"全画面でも再生を続ける実行ファイル名",32);
-        ruleEdit=edit(cfg.keepPlaying,95);
-        add(43,SettingsColumns::single,true,{ruleEdit});
-        break;
-    case 5:
-        group(L"表示する情報");
-        toggle(L"日付・時計",32,cfg.clockWidget);
-        toggle(L"システム情報",33,cfg.statsWidget);
-        toggle(L"天気",34,cfg.weatherWidget);
-        group(L"マテリアルと位置");
-        toggle(L"背景透過型",35,cfg.widgetTransparent);
-        add(46,SettingsColumns::equal,true,{selected(L"左下",36,cfg.widgetCorner==0),selected(L"右下",37,cfg.widgetCorner==1),
-            selected(L"左上",38,cfg.widgetCorner==2),selected(L"右上",39,cfg.widgetCorner==3)});
-        add(48,SettingsColumns::equal,true,{label(L"不透明度 "+std::to_wstring(cfg.widgetOpacity)+L"%"),action(L"下げる",40),action(L"上げる",41)});
-        break;
-    case 6:
-        group(L"トップバー");
-        toggle(L"メディア情報を表示",22,cfg.showMedia);
-        note(L"Windows のシステムメディア制御に対応するアプリの再生情報を表示します。",52);
-        break;
-    case 7:
-        group(L"通知センター");
-        toggle(L"Windows の通知と連携",23,cfg.notificationAccess);
-        toggle(L"トップバーに通知を表示",31,cfg.showNotifications);
-        change(L"標準の通知・バナー",L"Windows 設定",24);
-        group(L"履歴");
-        toggle(L"永続履歴を保存",46,cfg.persistNotices);
-        note(L"保存した通知履歴は、この Windows ユーザーで復号できる形式で暗号化します。",52);
-        break;
-    case 8:
-        group(L"予報地点");
-        note(L"市区町村を入力すると、Open-Meteo で検索します。",41);
-        cityEdit=edit(cfg.city,96);
-        add(49,SettingsColumns::action,true,{cityEdit,action(L"保存して更新",42)});
-        note(forecast.current.empty()?(forecast.busy?L"取得中":L"現在の天気は未取得"):forecast.place+L"  "+forecast.current);
-        if(!forecast.updated.empty())note((forecast.stale?L"前回の取得  ":L"観測時刻  ")+forecast.updated);
-        group(L"表示と出典");
-        toggle(L"トップバーに表示",43,cfg.weatherBar);
-        toggle(L"ウィジェットに表示",34,cfg.weatherWidget);
-        add(48,SettingsColumns::equal,true,{action(L"Open-Meteo",44),action(L"データライセンス",45)});
-        break;
-    case 9:
-        group(L"システム情報");
-        toggle(L"CPU と RAM をトップバーに表示",25,cfg.showMetrics);
-        note(L"CPU とメモリの使用率は Windows から取得します。");
-        break;
-    case 10:
-        group(L"キーボード操作");
-        note(L"アプリ検索　　Ctrl + Alt + Space");
-        note(L"タスクバー復旧　　Ctrl + Alt + Shift + F12");
-        break;
-    case 11:
-        group(L"動画壁紙");
-        toggle(L"動画の省電力モード",20,cfg.saver);
-        note(L"停止中はフレーム転送を止めます。省電力モードでは最大化中も停止します。",56);
-        break;
-    case 12:
-        group(L"標準タスクバー");
-        add(49,SettingsColumns::equal,true,{action(L"一時表示",26),action(L"隠す",27)});
-        toggle(L"起動時に標準タスクバーを隠す",28,cfg.hideTaskbar);
-        note(L"緊急復旧　　Ctrl + Alt + Shift + F12");
-        group(L"診断");
-        change(L"ログと設定の保存先",L"フォルダーを開く",29);
-        change(L"DesktopExtension",L"終了",30);
-        break;
-    case 13:
-        group(L"バージョン");
-        note(L"DesktopExtension v0.1.0-alpha.5");
-        note(L"Windows 11 x64");
-        break;
+    case 0:builder.general();break;
+    case 1:builder.appearance();break;
+    case 2:builder.bar();break;
+    case 3:builder.dock();break;
+    case 4:builder.wallpaper();break;
+    case 5:builder.widgets();break;
+    case 6:builder.media();break;
+    case 7:builder.notifications();break;
+    case 8:builder.weather();break;
+    case 9:builder.monitor();break;
+    case 10:builder.shortcuts();break;
+    case 11:builder.performance();break;
+    case 12:builder.recovery();break;
+    case 13:builder.about();break;
     }
     layoutSettings();
 }
