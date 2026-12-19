@@ -1,7 +1,7 @@
 #include <windows.h>
 #include <commctrl.h>
-#include "../src/control_input.h"
-#include "../src/glass.h"
+#include "graphics/control_input.h"
+#include "graphics/glass.h"
 
 #include <algorithm>
 #include <cstdio>

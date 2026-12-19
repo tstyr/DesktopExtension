@@ -1,4 +1,4 @@
-#include "../src/notice_view.h"
+#include "app/panels/notice_view.h"
 
 #include <algorithm>
 #include <cstdio>

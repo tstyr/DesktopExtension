@@ -1,5 +1,5 @@
-#include "../src/recovery.h"
-#include "../src/data_profile.h"
+#include "recovery/recovery.h"
+#include "core/data_profile.h"
 
 #include <cstdio>
 #include <stdexcept>

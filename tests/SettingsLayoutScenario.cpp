@@ -1,4 +1,4 @@
-#include "../src/settings_layout.h"
+#include "app/tool/settings_layout.h"
 
 #include <cstdio>
 #include <cstdlib>

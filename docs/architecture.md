@@ -6,15 +6,15 @@
 
 | 範囲 | 主な実装ファイル | 依存する状態・処理 | 担当案 |
 | --- | --- | --- | --- |
-| App Core | [main.cpp](../src/main.cpp)、[lifecycle.inc](../src/lifecycle.inc)、[common.h](../src/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
-| トップバー・メディア・コントロールセンター | [main.cpp](../src/main.cpp)、[dropdown.inc](../src/dropdown.inc)、[surface_ui.inc](../src/surface_ui.inc)、[panels_ui.inc](../src/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
-| Dock | [dock_ui.inc](../src/dock_ui.inc)、[icon_images.cpp](../src/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
-| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/settings_ui.inc)、[settings_layout.inc](../src/settings_layout.inc)、[settings_layout.cpp](../src/settings_layout.cpp)、[config_effects.cpp](../src/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
-| テーマ・描画・アニメーション | [design.h](../src/design.h)、[design.cpp](../src/design.cpp)、[glass.h](../src/glass.h)、[glass.cpp](../src/glass.cpp)、[main.cpp](../src/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
-| 通知・メディアサービス | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[history.cpp](../src/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
-| 壁紙・ウィジェット | [desktop.cpp](../src/desktop.cpp)、[thumbnails.cpp](../src/thumbnails.cpp)、[widget.cpp](../src/widget.cpp)、[weather.cpp](../src/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
-| システム監視・ディスプレイ・復旧 | [system_data.cpp](../src/system_data.cpp)、[desktop.cpp](../src/desktop.cpp)、[main.cpp](../src/main.cpp)、[recovery.cpp](../src/recovery.cpp) | CPU/RAM・PDH、WinEvent、DPI とモニター情報、AppBar、Explorer の識別と子ガード | B |
-| 設定スキーマ・ビルド・配布 | [services.h](../src/services.h)、[services.cpp](../src/services.cpp)、[CMakeLists.txt](../CMakeLists.txt)、[Presets](../CMakePresets.json)、[CI](../.github/workflows/windows-release.yml)、[packaging](../packaging/) | 設定の読み書きとバックアップ、Windows SDK、CTest、ポータブル ZIP、MSIX | 共通 |
+| App Core | [main.cpp](../src/app/main.cpp)、[lifecycle.inc](../src/app/lifecycle.inc)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
+| トップバー・メディア・コントロールセンター | [main.cpp](../src/app/main.cpp)、[dropdown.inc](../src/app/panels/dropdown.inc)、[surface_ui.inc](../src/app/surface_ui.inc)、[panels_ui.inc](../src/app/panels/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
+| Dock | [dock_ui.inc](../src/app/dock/dock_ui.inc)、[icon_images.cpp](../src/graphics/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/app/tool/settings_ui.inc)、[settings_layout.inc](../src/app/tool/settings_layout.inc)、[settings_layout.cpp](../src/app/tool/settings_layout.cpp)、[config_effects.cpp](../src/services/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| テーマ・描画・アニメーション | [design.h](../src/graphics/design.h)、[design.cpp](../src/graphics/design.cpp)、[glass.h](../src/graphics/glass.h)、[glass.cpp](../src/graphics/glass.cpp)、[main.cpp](../src/app/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
+| 通知・メディアサービス | [services.h](../src/services/services.h)、[services.cpp](../src/services/services.cpp)、[history.cpp](../src/services/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
+| 壁紙・ウィジェット | [desktop.cpp](../src/desktop/desktop.cpp)、[thumbnails.cpp](../src/graphics/thumbnails.cpp)、[widget.cpp](../src/desktop/widget.cpp)、[weather.cpp](../src/services/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
+| システム監視・ディスプレイ・復旧 | [system_data.cpp](../src/services/system_data.cpp)、[desktop.cpp](../src/desktop/desktop.cpp)、[main.cpp](../src/app/main.cpp)、[recovery.cpp](../src/recovery/recovery.cpp) | CPU/RAM・PDH、WinEvent、DPI とモニター情報、AppBar、Explorer の識別と子ガード | B |
+| 設定スキーマ・ビルド・配布 | [services.h](../src/services/services.h)、[services.cpp](../src/services/services.cpp)、[CMakeLists.txt](../CMakeLists.txt)、[Presets](../CMakePresets.json)、[CI](../.github/workflows/windows-release.yml)、[packaging](../packaging/) | 設定の読み書きとバックアップ、Windows SDK、CTest、ポータブル ZIP、MSIX | 共通 |
 | 性能検証 | [tests](../tests/)、[alpha.4 性能比較](alpha4-performance.md) | リリース EXE と候補の入力準備、関連プロセスの集計、フレーム計測 | B、画面・モーションを A と確認 |
 
 ## 共有状態とイベント
@@ -55,7 +55,7 @@
 ## リソース監査で確認した箇所
 
 - **起動リソースの解放順**　`wWinMain` は `lifetime.h` の `StartupResources` を `try` の外、`App` より前に置く。早期 return と起動時の例外を含め、`App`、GDI+、単一インスタンスの mutex、apartment の順に、取得できたものだけを解放する。例外時も `App` のデストラクターが `shutdown` を通す。`startup-release` の試験が確認するのは `StartupResources` の解放順だけ（`App` は試験内の代役）。`wWinMain` の宣言順は試験ではなくコードレビューで確認した。`--exit` の終了待ちは `exit-wait` の試験で確認する。実アプリの起動失敗と COM／GDI+ の解放は実機で未確認。
-- **復旧ジャーナルの読み取り**　解析と保持・削除・退避の判定は、ウィンドウを操作しない [recovery_journal.cpp](../src/recovery_journal.cpp) にまとめ、[合成データの試験](../tests/RecoveryJournalScenario.cpp) で切断・不正行・読み取り失敗を確認する。扱いは [復旧手順](recovery.md) に記載する。実タスクバーを使う確認と #6 の Explorer 再起動試験は別に行う。
+- **復旧ジャーナルの読み取り**　解析と保持・削除・退避の判定は、ウィンドウを操作しない [recovery_journal.cpp](../src/recovery/recovery_journal.cpp) にまとめ、[合成データの試験](../tests/RecoveryJournalScenario.cpp) で切断・不正行・読み取り失敗を確認する。扱いは [復旧手順](recovery.md) に記載する。実タスクバーを使う確認と #6 の Explorer 再起動試験は別に行う。
 - **所有権の確認を続ける箇所**　サムネイル、天気、検索のスレッドが短時間で終了するケースと、終了中に COM/WinRT や Shell 呼び出しが待つケースを区別する。共有ポインターで保持する状態と HWND の無効化を追跡する。実機の終了・再起動を反復し、ハンドル数と GDI オブジェクト数を測る。
 - **容量と負荷の確認を続ける箇所**　素材 DIB は確保画素数を制限し、DirectWrite とサムネイルは上限を持つ。Dock のアイコンや App のアイコン表は対象アプリの変化と終了を含めて測り、静的な確認と長時間の保持量を分ける。D3D/MF は初期化失敗、再接続、ロック・スリープからの復帰と GPU 側の解放を実機で追う。
 

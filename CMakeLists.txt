@@ -1,13 +1,14 @@
 cmake_minimum_required(VERSION 4.2)
 project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+include_directories(src)
 add_executable(DesktopExtension WIN32
-  src/main.cpp src/settings_layout.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp
-  src/desktop.cpp src/services.cpp src/weather.cpp
-  src/widget.cpp src/design.cpp src/capsule_motion.cpp src/capsule_trace.cpp src/glass.cpp src/icon_images.cpp
-  src/system_data.cpp src/audio_spectrum.cpp src/history.cpp src/notice_view.cpp src/thumbnails.cpp src/config_effects.cpp src/tray_apps.cpp src/tray_icon_render.cpp
-  src/crossfade.cpp
-  src/app.rc src/app.manifest)
+  src/app/main.cpp src/app/tool/settings_layout.cpp src/core/data_profile.cpp src/recovery/recovery.cpp src/recovery/recovery_journal.cpp
+  src/desktop/desktop.cpp src/services/services.cpp src/services/weather.cpp
+  src/desktop/widget.cpp src/graphics/design.cpp src/graphics/capsule_motion.cpp src/graphics/capsule_trace.cpp src/graphics/glass.cpp src/graphics/icon_images.cpp
+  src/services/system_data.cpp src/services/audio_spectrum.cpp src/services/history.cpp src/app/panels/notice_view.cpp src/graphics/thumbnails.cpp src/services/config_effects.cpp src/services/tray_apps.cpp src/services/tray_icon_render.cpp
+  src/graphics/crossfade.cpp
+  src/resources/app.rc src/resources/app.manifest)
 target_compile_features(DesktopExtension PRIVATE cxx_std_20)
 target_compile_definitions(DesktopExtension PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(DesktopExtension PRIVATE /W4 /permissive- /utf-8 /EHsc)
@@ -20,7 +21,7 @@ target_link_libraries(DesktopExtension PRIVATE
 
 include(CTest)
 if(BUILD_TESTING)
-  add_executable(SettingsLayoutScenario tests/SettingsLayoutScenario.cpp src/settings_layout.cpp)
+  add_executable(SettingsLayoutScenario tests/SettingsLayoutScenario.cpp src/app/tool/settings_layout.cpp)
   target_compile_features(SettingsLayoutScenario PRIVATE cxx_std_20)
   target_compile_options(SettingsLayoutScenario PRIVATE /W4 /EHsc)
   set_property(TARGET SettingsLayoutScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
@@ -44,7 +45,7 @@ if(BUILD_TESTING)
   add_test(NAME exit-wait COMMAND LifetimeScenario exit)
   set_tests_properties(startup-release exit-wait PROPERTIES TIMEOUT 30)
 
-  add_executable(WindowScenario WIN32 tests/WindowScenario.cpp src/glass.cpp)
+  add_executable(WindowScenario WIN32 tests/WindowScenario.cpp src/graphics/glass.cpp)
   target_compile_features(WindowScenario PRIVATE cxx_std_20)
   target_compile_definitions(WindowScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(WindowScenario PRIVATE /W4 /utf-8)
@@ -52,14 +53,14 @@ if(BUILD_TESTING)
   target_link_libraries(WindowScenario PRIVATE user32 shell32 gdi32)
   add_test(NAME window-geometry COMMAND WindowScenario check-geometry "${CMAKE_CURRENT_BINARY_DIR}/geometry-$<CONFIG>.txt")
 
-  add_executable(CapsuleMotionScenario tests/CapsuleMotionScenario.cpp src/capsule_motion.cpp src/capsule_trace.cpp)
+  add_executable(CapsuleMotionScenario tests/CapsuleMotionScenario.cpp src/graphics/capsule_motion.cpp src/graphics/capsule_trace.cpp)
   target_compile_features(CapsuleMotionScenario PRIVATE cxx_std_20)
   target_compile_options(CapsuleMotionScenario PRIVATE /W4 /EHsc)
   set_property(TARGET CapsuleMotionScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   add_test(NAME capsule-motion COMMAND CapsuleMotionScenario)
   set_tests_properties(capsule-motion PROPERTIES TIMEOUT 30)
 
-  add_executable(NoticeViewScenario tests/NoticeViewScenario.cpp src/notice_view.cpp)
+  add_executable(NoticeViewScenario tests/NoticeViewScenario.cpp src/app/panels/notice_view.cpp)
   target_compile_features(NoticeViewScenario PRIVATE cxx_std_20)
   target_compile_definitions(NoticeViewScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(NoticeViewScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -67,7 +68,7 @@ if(BUILD_TESTING)
   add_test(NAME notice-view COMMAND NoticeViewScenario)
   set_tests_properties(notice-view PROPERTIES TIMEOUT 30)
 
-  add_executable(RecoveryJournalScenario tests/RecoveryJournalScenario.cpp src/recovery_journal.cpp)
+  add_executable(RecoveryJournalScenario tests/RecoveryJournalScenario.cpp src/recovery/recovery_journal.cpp)
   target_compile_features(RecoveryJournalScenario PRIVATE cxx_std_20)
   target_compile_definitions(RecoveryJournalScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(RecoveryJournalScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -75,7 +76,7 @@ if(BUILD_TESTING)
   add_test(NAME recovery-journal COMMAND RecoveryJournalScenario "${CMAKE_CURRENT_BINARY_DIR}/Testing/RecoveryJournal/$<CONFIG>")
   set_tests_properties(recovery-journal PROPERTIES TIMEOUT 30)
 
-  add_executable(GuardScenario tests/GuardScenario.cpp src/data_profile.cpp src/recovery.cpp src/recovery_journal.cpp)
+  add_executable(GuardScenario tests/GuardScenario.cpp src/core/data_profile.cpp src/recovery/recovery.cpp src/recovery/recovery_journal.cpp)
   target_compile_features(GuardScenario PRIVATE cxx_std_20)
   target_compile_definitions(GuardScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(GuardScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -85,15 +86,15 @@ if(BUILD_TESTING)
   add_test(NAME recovery-session-end COMMAND GuardScenario --session-end)
   set_tests_properties(recovery-guard-restart recovery-session-end PROPERTIES TIMEOUT 30)
 
-  add_executable(DataScenario tests/DataScenario.cpp src/system_data.cpp)
+  add_executable(DataScenario tests/DataScenario.cpp src/services/system_data.cpp)
   target_compile_features(DataScenario PRIVATE cxx_std_20)
   target_compile_definitions(DataScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(DataScenario PRIVATE /W4 /utf-8 /EHsc)
   set_property(TARGET DataScenario PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
   target_link_libraries(DataScenario PRIVATE user32 shell32 shlwapi ole32 oleaut32 uuid windowsapp runtimeobject iphlpapi pdh dxva2)
 
-  add_executable(ConfigScenario tests/ConfigScenario.cpp src/data_profile.cpp src/services.cpp src/history.cpp
-    src/recovery.cpp src/recovery_journal.cpp src/config_effects.cpp)
+  add_executable(ConfigScenario tests/ConfigScenario.cpp src/core/data_profile.cpp src/services/services.cpp src/services/history.cpp
+    src/recovery/recovery.cpp src/recovery/recovery_journal.cpp src/services/config_effects.cpp)
   target_compile_features(ConfigScenario PRIVATE cxx_std_20)
   target_compile_definitions(ConfigScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ConfigScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -105,7 +106,7 @@ if(BUILD_TESTING)
     "${CMAKE_CURRENT_BINARY_DIR}/Testing/ConfigProfiles/$<CONFIG>" --profiles)
   set_tests_properties(window-geometry config-data config-profile-isolation PROPERTIES TIMEOUT 30)
 
-  add_executable(TrayAppScenario tests/TrayAppScenario.cpp src/tray_apps.cpp src/tray_icon_render.cpp)
+  add_executable(TrayAppScenario tests/TrayAppScenario.cpp src/services/tray_apps.cpp src/services/tray_icon_render.cpp)
   target_compile_features(TrayAppScenario PRIVATE cxx_std_20)
   target_compile_definitions(TrayAppScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(TrayAppScenario PRIVATE /W4 /utf-8 /EHsc)
@@ -114,7 +115,7 @@ if(BUILD_TESTING)
   add_test(NAME tray-apps COMMAND TrayAppScenario --self-test)
   set_tests_properties(tray-apps PROPERTIES TIMEOUT 30)
 
-  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/glass.cpp src/app.manifest)
+  add_executable(ControlInputScenario tests/ControlInputScenario.cpp src/graphics/glass.cpp src/resources/app.manifest)
   target_compile_features(ControlInputScenario PRIVATE cxx_std_20)
   target_compile_definitions(ControlInputScenario PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_options(ControlInputScenario PRIVATE /W4 /utf-8 /EHsc)

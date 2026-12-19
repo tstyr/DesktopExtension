@@ -26,7 +26,7 @@ def mark(size):
 
 sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 images = [mark(size) for size in sizes]
-images[-1].save(ROOT / "src" / "DesktopExtension.ico",
+images[-1].save(ROOT / "src" / "resources" / "DesktopExtension.ico",
                 sizes=[(size, size) for size in sizes], append_images=images[:-1])
 for name, size in (("StoreLogo", 50), ("Square44", 44), ("Square150", 150)):
     mark(size).save(ASSETS / f"{name}.png")

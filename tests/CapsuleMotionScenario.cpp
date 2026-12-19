@@ -1,5 +1,5 @@
-#include "../src/capsule_motion.h"
-#include "../src/capsule_trace.h"
+#include "graphics/capsule_motion.h"
+#include "graphics/capsule_trace.h"
 
 #include <cmath>
 #include <cstdio>
