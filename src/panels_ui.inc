@@ -210,6 +210,11 @@ void App::panelCommand(int id,int event) {
     if(id==18)launchTarget(L"ms-settings:privacy-notifications");
     if(id==6){history=!history;panelWidgets();layoutDropdown();}
     if((id==7||id==24)&&services&&list){
+        if(id==7){
+            const auto now=ticks();
+            if(noticeDismissRepeated(noticeDismissedAt,now,GetDoubleClickTime()))return;
+            noticeDismissedAt=now;
+        }
         const auto at=SendMessageW(list,LB_GETCURSEL,0,0);
         // Closing one row moves to its neighbour first, without scrolling; the refresh then keeps that notice.
         if(id==7&&at>=0){

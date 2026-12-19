@@ -1,5 +1,6 @@
 #pragma once
 #include "services.h"
+#include <cstdint>
 
 namespace dx {
 // What the notification panel shows: the enable button, the access buttons or the list.
@@ -15,4 +16,7 @@ int noticeSelection(const std::vector<Notice>& rows,bool refresh,bool listShown,
 // Row to select when the user closes or removes row `at`, picked while that row is still listed: the next
 // one, else the previous one, so that after the refresh the selection stays at the same position.
 int noticeNeighbour(int at,int count);
+// Closing or removing a row selects its neighbour, so the second press of a double-click would act on a
+// notice the user did not choose. True when a press follows the previous one that acted this closely.
+bool noticeDismissRepeated(std::optional<std::uint64_t> previous,std::uint64_t now,std::uint32_t doubleClickTime);
 }

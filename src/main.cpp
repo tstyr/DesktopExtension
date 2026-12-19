@@ -247,6 +247,7 @@ private:
     std::vector<AudioStream> audio;
     std::vector<Notice> visibleNotices;
     NoticeMode shownNoticeMode{};
+    std::optional<std::uint64_t> noticeDismissedAt;
     std::vector<AppItem> recentApps;
     std::wstring latestSearch;
     bool searchSelectionExplicit{};

@@ -38,6 +38,13 @@ void checkRemoval() {
     require(dx::noticeNeighbour(-1, 3) == -1, "removal without a selection must not create one");
 }
 
+void checkDoublePress() {
+    require(!dx::noticeDismissRepeated({}, 1000, 500), "the first press must act");
+    require(dx::noticeDismissRepeated(1000, 1000, 500), "a press in the same tick acted on the neighbour");
+    require(dx::noticeDismissRepeated(1000, 1499, 500), "the second press of a double-click closed the neighbour");
+    require(!dx::noticeDismissRepeated(1000, 1500, 500), "a later press must act");
+}
+
 void checkRebuild() {
     dx::ServiceSnapshot snapshot;
     require(dx::noticeMode(snapshot) == dx::NoticeMode::off, "notifications start switched off");
@@ -81,6 +88,7 @@ int main() {
     try {
         checkSelection();
         checkRemoval();
+        checkDoublePress();
         checkRebuild();
     } catch (const std::exception& error) {
         std::fprintf(stderr, "NoticeViewScenario: %s\n", error.what());

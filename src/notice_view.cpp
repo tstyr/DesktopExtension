@@ -23,4 +23,7 @@ int noticeSelection(const std::vector<Notice>& rows,bool refresh,bool listShown,
 int noticeNeighbour(int at,int count) {
     return at<0?-1:at+1<count?at+1:std::max(0,at-1);
 }
+bool noticeDismissRepeated(std::optional<std::uint64_t> previous,std::uint64_t now,std::uint32_t doubleClickTime) {
+    return previous&&now-*previous<doubleClickTime;
+}
 }
