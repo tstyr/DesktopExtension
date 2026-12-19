@@ -216,4 +216,54 @@ void App::placeTip(Tooltip& tip,int centerX,int y,int maxWidth) {
     SetWindowPos(tip.window,HWND_TOPMOST,x,y,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
     syncTip(tip);
 }
+
+void App::ButtonPaint::centered(Glyph glyph,int size,COLORREF color) const {
+    ui::icon(dc,glyph,symbolAt((width(rect)-size)/2,(height(rect)-size)/2,size),color);
+}
+
+void App::drawButton(const DRAWITEMSTRUCT& item,HWND parent) {
+    const auto& c=palette();
+    auto r=item.rcItem;
+    auto dc=item.hDC;
+    const auto id=static_cast<int>(item.CtlID);
+    const auto ownParent=GetParent(item.hwndItem);
+    const bool onBar=parent==bar,onDropdown=parent==dropdown,onDock=parent==dock,onTool=parent==tool;
+    const bool onSettingsBody=onTool&&ownParent==settingsBody.window;
+    const bool isNav=onTool&&id>=nav&&id<nav+static_cast<int>(pages.size());
+    const bool selected=isNav&&id==nav+page;
+    const bool isHover=onDock?id-dockId==dockHover:
+        tracksButtonHover(item.hwndItem)&&GetPropW(item.hwndItem,buttonHover)!=nullptr;
+    const bool pressed=(item.itemState&ODS_SELECTED)!=0;
+    const bool focused=(item.itemState&ODS_FOCUS)&&!(item.itemState&ODS_NOFOCUSRECT)&&
+        !(SendMessageW(item.hwndItem,WM_QUERYUISTATE,0,0)&UISF_HIDEFOCUS);
+    const bool disabled=(item.itemState&ODS_DISABLED)!=0;
+    const auto tint=disabled?c.quiet:c.text;
+    const bool controlRow=onDropdown&&panel==Panel::control&&controlPage==ControlPage::overview&&
+        (id==detail+8||id==detail+9||id==detail+17);
+    const bool sample=onSettingsBody&&page==1&&(id==setting+6||id==setting+7);
+    const auto background=controlRow||onSettingsBody&&!sample?c.card:
+        (onBar&&barGlass)||(onDropdown&&dropdownGlass)||(onDock&&dockGlass)?paintKey:isNav?c.sidebar:c.base;
+    const auto caption=windowText(item.hwndItem);
+    if(drawTrayButton(item,parent,background,focused,pressed,isHover))return;
+    ui::fill(dc,r,background);
+    RECT cardBox=r;
+    InflateRect(&cardBox,-p(2),-p(2));
+    const ButtonPaint paint{c,dc,item.hwndItem,r,cardBox,caption,id,tint,isHover,pressed,focused,disabled};
+    if(onDropdown&&panel==Panel::weather){drawWeatherButton(paint);return;}
+    if(onDock){drawDockButton(paint);return;}
+    if(onBar&&id>=1&&id<=9){drawBarButton(paint);return;}
+    if(onTool&&id>=setting+100&&id<setting+106&&page==4){drawGalleryButton(paint);return;}
+    if(sample){drawMaterialChoice(paint);return;}
+    if(onSettingsBody&&GetPropW(item.hwndItem,L"DesktopExtension.SettingToggle")){
+        drawSettingToggle(paint);
+        return;
+    }
+    if(onTool&&drawToolChromeButton(paint))return;
+    if(isNav){drawSettingsNavButton(paint,selected);return;}
+    if(onSettingsBody){drawSettingsBodyButton(paint);return;}
+    if(onDropdown&&id>=detail&&drawPanelButton(paint))return;
+    ui::card(dc,cardBox,p(10),isHover||pressed||selected?c.hover:c.card,focused?c.focus:c.line);
+    r.left+=p(8);r.right-=p(8);
+    ui::label(dc,caption,r,font,tint,DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
+}
 } // namespace dx

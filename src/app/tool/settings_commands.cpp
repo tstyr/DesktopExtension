@@ -233,4 +233,29 @@ void App::galleryGrid() {
 void App::refreshGalleryIcons() {
     for(auto card:galleryButtons)InvalidateRect(card,nullptr,FALSE);
 }
+
+void App::drawGalleryButton(const ButtonPaint& paint) {
+    const auto& c=paint.colors;
+    const auto& r=paint.rect;
+    auto dc=paint.dc;
+    const auto id=paint.id;
+    const auto& caption=paint.caption;
+    const auto& cardBox=paint.cardBox;
+    const auto isHover=paint.hover;
+    const auto focused=paint.focused;
+    const auto at=static_cast<size_t>(id-setting-100);
+    if(at>=galleryDisplayed.size())return;
+    const auto& path=galleryDisplayed[at];
+    const bool chosen=galleryChoice==static_cast<int>(at);
+    ui::card(dc,cardBox,p(12),chosen||isHover?c.hover:c.card,chosen||focused?c.focus:c.line);
+    RECT picture{p(7),p(7),r.right-p(7),p(72)};
+    const bool ready=thumbs&&thumbs->draw(dc,picture,path);
+    if(!ready)ui::icon(dc,isVideo(path)?Glyph::play:Glyph::wallpaper,
+        symbolAt((width(r)-p(22))/2,p(29),p(22)),c.accent);
+    if(isVideo(path)){
+        ui::card(dc,{r.right-p(29),p(50),r.right-p(8),p(70)},p(6),c.card);
+        ui::icon(dc,Glyph::play,symbolAt(r.right-p(26),p(52),p(15)),c.accent);
+    }
+    surfaceText(dc,caption,{p(8),p(76),r.right-p(7),r.bottom-p(5)},smallFont,c.text);
+}
 } // namespace dx
