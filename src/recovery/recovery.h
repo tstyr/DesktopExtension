@@ -20,7 +20,9 @@ private:
     HANDLE guard_{}, pulse_{};
 };
 // lockWait is raised only by callers without UI that can afford to wait for another restore.
-bool restoreTaskbar(bool explicitlyRequested=false, DWORD lockWait=1500);
+// requireSpace=false: an auto-hide state that cannot be restored yet, for example before Explorer is up,
+// is kept for later and does not count as a failure.
+bool restoreTaskbar(bool explicitlyRequested=false, DWORD lockWait=1500, bool requireSpace=true);
 // WM_QUERYENDSESSION. The end may still be cancelled, and a failed restore can still have shown a tray,
 // so the result of restore() does not count: a hidden taskbar is no longer treated as hidden and is
 // recorded for hiding again. A repeated query keeps the record.

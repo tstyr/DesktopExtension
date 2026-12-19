@@ -16,13 +16,16 @@ DWORD sessionId() {
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     return session;
 }
-fs::path sessionFile(const wchar_t* name) {
+fs::path journal() {
     // Older builds and standalone recovery use the same session journal.
     const auto& folder = profileDataPath(DataProfile::product);
-    return folder.empty() ? fs::path{} : folder / (name + std::to_wstring(sessionId()) + L".state");
+    return folder.empty() ? fs::path{} : folder / (L"taskbar-" + std::to_wstring(sessionId()) + L".state");
 }
-fs::path journal() { return sessionFile(L"taskbar-"); }
-fs::path barStateFile() { return sessionFile(L"taskbar-space-"); }
+// Auto-hide is a setting of the user that outlives the session, so a later logon has to find this record.
+fs::path barStateFile() {
+    const auto& folder = profileDataPath(DataProfile::product);
+    return folder.empty() ? fs::path{} : folder / L"taskbar-space.state";
+}
 std::optional<UINT> barState() {
     if (!FindWindowW(L"Shell_TrayWnd", nullptr)) return std::nullopt;
     APPBARDATA data{sizeof(data)};
@@ -119,7 +122,7 @@ bool restoreTrays(bool explicitlyRequested) {
     return result.restored;
 }
 }
-bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
+bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait, bool requireSpace) {
     JournalLock lock(lockWait);
     if (!lock.locked) return false;
     // The trays first: showing them does not wait for Explorer, changing the bar state does.
@@ -127,7 +130,7 @@ bool restoreTaskbar(bool explicitlyRequested, DWORD lockWait) {
     const auto path = barStateFile();
     const bool space = path.empty() || restoreBarState(path, {barState, setBarState});
     if (!space) log(L"Taskbar auto-hide state not restored; kept");
-    return shown && space;
+    return shown && (space || !requireSpace);
 }
 std::wstring shellFingerprint() {
     std::wstring result;

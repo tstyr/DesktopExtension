@@ -53,13 +53,14 @@ void WindowTracker::refresh() {
         if (title.empty()) return TRUE;
         RECT bounds{};
         if (frameBounds(window, bounds))
-            self.entries_.push_back({window, std::move(title), processPath(window), bounds, IsZoomed(window) != FALSE});
+            self.entries_.push_back({window, std::move(title), processPath(window), bounds,
+                IsZoomed(window) || IsWindowArranged(window)});
         return TRUE;
     }, reinterpret_cast<LPARAM>(this));
 }
-bool WindowTracker::overlaps(RECT area, bool ignoreMaximized) const {
+bool WindowTracker::overlaps(RECT area, bool ignoreFollowing) const {
     return std::any_of(entries_.begin(), entries_.end(), [&](const auto& e) {
-        return !(ignoreMaximized && e.maximized) && rectOverlap(e.bounds, area);
+        return !(ignoreFollowing && e.followsWorkArea) && rectOverlap(e.bounds, area);
     });
 }
 bool WindowTracker::fullscreen(HWND window) const {
