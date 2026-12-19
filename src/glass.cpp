@@ -10,6 +10,7 @@ constexpr wchar_t layerClass[] = L"DesktopExtension.Material";
 constexpr wchar_t inputClass[] = L"DesktopExtension.MaterialInput";
 constexpr wchar_t pressedButton[] = L"DesktopExtension.PressedButton";
 constexpr wchar_t lastPressed[] = L"DesktopExtension.LastPressed";
+constexpr wchar_t hoveredControl[] = L"DesktopExtension.HoveredControl";
 constexpr int inputModeOffset = 0;
 LRESULT CALLBACK frameProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
@@ -31,11 +32,22 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
             TRACKMOUSEEVENT tracking{sizeof(tracking), TME_LEAVE, hwnd, 0};
             TrackMouseEvent(&tracking);
             PostMessageW(content, WM_SURFACE_HOVER, reinterpret_cast<WPARAM>(controlUnderPointer()), 0);
+        }else{
+            const auto child=controlUnderPointer();
+            const auto target=GetPropW(child,surfaceHoverControl)?child:nullptr;
+            if(target!=GetPropW(hwnd,hoveredControl)){
+                if(target){
+                    SetPropW(hwnd,hoveredControl,target);
+                    TRACKMOUSEEVENT tracking{sizeof(tracking),TME_LEAVE,hwnd,0};
+                    TrackMouseEvent(&tracking);
+                }else RemovePropW(hwnd,hoveredControl);
+                PostMessageW(content,WM_SURFACE_HOVER,reinterpret_cast<WPARAM>(target),0);
+            }
         }
         return 0;
     }
     if (msg == WM_MOUSELEAVE && content) {
-        if (!aboveContent) PostMessageW(content,WM_SURFACE_HOVER,0,0);
+        if(!aboveContent||RemovePropW(hwnd,hoveredControl))PostMessageW(content,WM_SURFACE_HOVER,0,0);
         return 0;
     }
     if ((msg == WM_LBUTTONDOWN || msg == WM_LBUTTONDBLCLK) && content) {
@@ -63,8 +75,14 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_LBUTTONUP && content) {
         const auto pressed = reinterpret_cast<HWND>(RemovePropW(hwnd, pressedButton));
         if (GetCapture() == hwnd) ReleaseCapture();
-        if (pressed && pressed == controlUnderPointer())
-            PostMessageW(content, WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED), reinterpret_cast<LPARAM>(pressed));
+        if (pressed && pressed == controlUnderPointer()) {
+            const auto command = MAKEWPARAM(GetDlgCtrlID(pressed), BN_CLICKED);
+            // A live item can be replaced as soon as input capture ends.
+            if (GetPropW(pressed, immediateSurfaceClick))
+                SendMessageW(content, WM_COMMAND, command, reinterpret_cast<LPARAM>(pressed));
+            else
+                PostMessageW(content, WM_COMMAND, command, reinterpret_cast<LPARAM>(pressed));
+        }
         return 0;
     }
     if (msg == WM_MOUSEWHEEL && content && !aboveContent) {
@@ -76,7 +94,7 @@ LRESULT CALLBACK inputProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
         return 0;
     }
     if (msg == WM_CAPTURECHANGED || msg == WM_NCDESTROY) RemovePropW(hwnd, pressedButton);
-    if (msg == WM_NCDESTROY) RemovePropW(hwnd, lastPressed);
+    if(msg==WM_NCDESTROY){RemovePropW(hwnd,lastPressed);RemovePropW(hwnd,hoveredControl);}
     if (msg == WM_CONTEXTMENU) {
         // As with a real control, the content learns which child was clicked. The position is in screen pixels.
         if (content) {
@@ -142,9 +160,9 @@ HRGN SurfaceShape::region() const {
     std::memcpy(region->Buffer, rows.data(), bytes);
     return ExtCreateRegion(nullptr, static_cast<DWORD>(sizeof(RGNDATAHEADER)) + bytes, region);
 }
-void clipSurface(HWND window, int w, int h, int radius) {
+void clipSurface(HWND window, int w, int h, int radius, bool redraw) {
     if (auto region = SurfaceShape{w, h, radius}.region()) {
-        if (!SetWindowRgn(window, region, TRUE)) DeleteObject(region);
+        if (!SetWindowRgn(window, region, redraw)) DeleteObject(region);
     }
 }
 GlassSurface::~GlassSurface() { reset(); }
@@ -286,6 +304,9 @@ bool GlassSurface::present(RECT content, BYTE opacity) {
         SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOOWNERZORDER|SWP_SHOWWINDOW);
     else if(input_&&IsWindowVisible(input_))ShowWindow(input_,SW_HIDE);
     return true;
+}
+HWND GlassSurface::pressedControl() const {
+    return input_?reinterpret_cast<HWND>(GetPropW(input_,pressedButton)):nullptr;
 }
 void GlassSurface::hide() {
     if (window_ && IsWindowVisible(window_)) ShowWindow(window_, SW_HIDE);

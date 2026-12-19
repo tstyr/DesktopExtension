@@ -61,7 +61,7 @@ void App::showTool(Tool type) {
     if(!tool)tool=window(panelClass,L"DesktopExtension",WS_POPUP|WS_SYSMENU|WS_CLIPCHILDREN,
         WS_EX_APPWINDOW|WS_EX_LAYERED,p(780),p(649));
     if(!tool)return;
-    toolClosing=false;latestSearch.clear();gridPage=0;gridFolders.clear();
+    toolClosing=false;latestSearch.clear();searchSelectionExplicit=false;gridPage=0;gridFolders.clear();
     KillTimer(bar,searchTimer);
     SetWindowTextW(tool,type==Tool::settings?L"DesktopExtension 設定":type==Tool::search?
         L"DesktopExtension 検索":L"DesktopExtension アプリ一覧");
@@ -127,8 +127,7 @@ void App::buildTool() {
     toolChildren.clear();find=nullptr;toolList=nullptr;gameEdit=nullptr;ruleEdit=nullptr;cityEdit=nullptr;
     galleryButtons.clear();
     RECT area{};GetClientRect(tool,&area);
-    const auto unit=toolType==Tool::apps?std::max(1,p(96)):static_cast<int>(dpi);
-    const int w=MulDiv(width(area),96,unit),h=MulDiv(height(area),96,unit);
+    const int w=layoutUnits(width(area),dpi,cfg.uiScale),h=layoutUnits(height(area),dpi,cfg.uiScale);
     toolChildren.push_back(button(tool,L"閉じる",setting+98,w-50,11,34,33));
     if(toolType==Tool::settings) {
         buildSettings();
@@ -186,43 +185,60 @@ void App::buildTool() {
 }
 void App::requestFiles(const std::wstring& input) {
     if(!async)return;
-    bool start=false;
+    const auto queue=[&](AsyncFileSearch& lane){
+        lane.pendingQuery=toolType==Tool::search&&input.size()>=2?input:std::wstring{};
+        lane.result={};
+        if(lane.pendingQuery.empty()||lane.running)return false;
+        lane.running=true;
+        return true;
+    };
+    bool startExact{},startSubstring{};
     {
         std::lock_guard lock(async->mutex);
         ++async->generation;
-        async->pendingQuery=toolType==Tool::search&&input.size()>=2?input:std::wstring{};
-        async->files={};
-        filePending=!async->pendingQuery.empty();fileUnavailable=false;
-        if(filePending&&!async->fileRunning){async->fileRunning=true;start=true;}
+        startExact=queue(async->exactFiles);
+        startSubstring=queue(async->substringFiles);
+        filePending=!async->exactFiles.pendingQuery.empty();
+        fileUnavailable=false;
     }
-    if(!start)return;
-    std::thread([state=async] {
-        try{
-            winrt::init_apartment();
-            for(;;){
-                std::wstring query;unsigned long long generation{};
-                {
-                    std::lock_guard lock(state->mutex);
-                    if(!state->owner||state->pendingQuery.empty()){state->fileRunning=false;break;}
-                    query=std::exchange(state->pendingQuery,{});generation=state->generation;
-                }
-                auto result=searchFiles(std::move(query));
-                {
+    // Exact names use a separate worker so a scan for an older partial query cannot delay them.
+    const auto start=[state=async](AsyncFileSearch AsyncSurface::*member,FileSearchMode mode){
+        std::thread([state,member,mode]{
+            auto& lane=state.get()->*member;
+            try{
+                winrt::init_apartment();
+                for(;;){
+                    std::wstring query;
+                    unsigned long long generation{};
+                    {
+                        std::lock_guard lock(state->mutex);
+                        if(!state->owner||lane.pendingQuery.empty()){lane.running=false;break;}
+                        query=std::exchange(lane.pendingQuery,{});
+                        generation=state->generation;
+                    }
+                    FileQueryResult result;
+                    try{result=searchFiles(query,mode);}
+                    catch(...){result.status=E_FAIL;}
                     std::lock_guard lock(state->mutex);
                     if(state->owner&&state->generation==generation){
-                        state->files=std::move(result);
-                        state->fileComplete=generation;
+                        lane.result=std::move(result);
+                        lane.completed=generation;
                         PostMessageW(state->owner,filesReady,0,0);
                     }
                 }
+                winrt::uninit_apartment();
+            }catch(...){
+                std::lock_guard lock(state->mutex);
+                lane.running=false;
+                lane.pendingQuery.clear();
+                lane.result.status=E_FAIL;
+                lane.completed=state->generation;
+                if(state->owner)PostMessageW(state->owner,filesReady,0,0);
             }
-            winrt::uninit_apartment();
-        }catch(...){
-            std::lock_guard lock(state->mutex);state->fileRunning=false;state->files.status=E_FAIL;
-            state->fileComplete=state->generation;
-            if(state->owner)PostMessageW(state->owner,filesReady,0,0);
-        }
-    }).detach();
+        }).detach();
+    };
+    if(startExact)start(&AsyncSurface::exactFiles,FileSearchMode::exact);
+    if(startSubstring)start(&AsyncSurface::substringFiles,FileSearchMode::substring);
 }
 #include "app_grid.inc"
 void App::fillResults() {
@@ -231,13 +247,21 @@ void App::fillResults() {
     std::vector<AppItem> entries;
     {std::lock_guard lock(index.mutex);entries=index.apps;indexReady=index.ready;}
     const auto query=windowText(find);
-    if(query!=latestSearch){latestSearch=query;gridPage=0;requestFiles(query);}
+    // A refill for the same query (late apps or files) keeps the row the user moved to.
+    const auto selected=query==latestSearch?SendMessageW(toolList,LB_GETCURSEL,0,0):LB_ERR;
+    const auto top=SendMessageW(toolList,LB_GETTOPINDEX,0,0);
+    if(query!=latestSearch){
+        latestSearch=query;
+        searchSelectionExplicit=false;
+        gridPage=0;
+        requestFiles(query);
+    }
     const std::array<AppItem,6> settings{
         AppItem{L"Windows の設定",L"ms-settings:",AppKind::settings},AppItem{L"サウンドの設定",L"ms-settings:sound",AppKind::settings},
         AppItem{L"通知の設定",L"ms-settings:notifications",AppKind::settings},AppItem{L"Wi-Fi の設定",L"ms-settings:network-wifi",AppKind::settings},
         AppItem{L"ディスプレイの設定",L"ms-settings:display",AppKind::settings},AppItem{L"Bluetooth の設定",L"ms-settings:bluetooth",AppKind::settings}};
     const auto contains=[&](const std::wstring& text){return matchesSearch(text,query);};
-    results.clear();
+    const auto before=std::exchange(results,{});
     if(query.empty()&&!recentApps.empty())results=recentApps;
     else{
         for(auto& item:entries){
@@ -249,22 +273,42 @@ void App::fillResults() {
         for(auto& item:settings)if(contains(item.name))results.push_back(item);
         if(async&&query.size()>=2){
             std::lock_guard lock(async->mutex);
-            filePending=async->fileComplete!=async->generation;
-            fileUnavailable=!filePending&&FAILED(async->files.status);
-            if(!filePending)for(auto& match:async->files.items)results.push_back({match.name,match.path,AppKind::file});
+            const auto& exact=async->exactFiles;
+            const auto& substring=async->substringFiles;
+            filePending=exact.completed!=async->generation||substring.completed!=async->generation;
+            fileUnavailable=!filePending&&exact.result.items.empty()&&FAILED(substring.result.status);
+            const size_t fileEnd=results.size()+18;
+            const auto appendFiles=[&](const FileQueryResult& found){
+                for(const auto& match:found.items){
+                    if(results.size()>=fileEnd)break;
+                    const auto duplicate=std::ranges::any_of(results,[&](const AppItem& item){
+                        return item.kind==AppKind::file&&item.target==match.path;
+                    });
+                    if(!duplicate)results.push_back({match.name,match.path,AppKind::file});
+                }
+            };
+            appendFiles(exact.result);
+            appendFiles(substring.result);
         }
     }
     SendMessageW(toolList,WM_SETREDRAW,FALSE,0);
     SendMessageW(toolList,LB_RESETCONTENT,0,0);
     for(auto& item:results)SendMessageW(toolList,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(item.name.c_str()));
-    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,0,0);
+    const auto row=keptRow(before,selected,results,searchSelectionExplicit);
+    if(row>0)SendMessageW(toolList,LB_SETTOPINDEX,top,0);
+    if(!results.empty())SendMessageW(toolList,LB_SETCURSEL,static_cast<WPARAM>(row),0);
     SendMessageW(toolList,WM_SETREDRAW,TRUE,0);
     ShowWindow(toolList,results.empty()?SW_HIDE:SW_SHOWNA);
     InvalidateRect(toolList,nullptr,FALSE);
     InvalidateRect(tool,nullptr,FALSE);
 }
+// Keys must act on the text in the box, not on rows the search debounce has yet to replace.
+void App::flushSearch() {
+    if(windowText(find)==latestSearch)return;
+    KillTimer(bar,searchTimer);fillResults();
+}
 void App::openResult() {
-    if(!toolList||toolClosing)return;
+    if(!toolList||toolClosing||windowText(find)!=latestSearch)return;
     const auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
     if(at<0||static_cast<size_t>(at)>=results.size())return;
     const auto item=results[at];
@@ -283,10 +327,10 @@ void App::settingsCommand(int id,int event) {
         return;
     }
     if(id==98&&event==BN_CLICKED){closeTool();return;}
-    if(id>=100&&id<106&&event==BN_CLICKED&&toolType==Tool::settings&&page==4){
+    if(id>=100&&id<100+galleryPageSize&&event==BN_CLICKED&&toolType==Tool::settings&&page==4){
         const int at=id-100;
         if(static_cast<size_t>(at)<galleryDisplayed.size()){
-            if(galleryChoice==at)applyWallpaper(std::wstring(galleryDisplayed[at]));
+            if(galleryChoice==at)applyWallpaper(std::wstring(galleryDisplayed[at]),tool);
             else {galleryChoice=at;refreshGalleryIcons();}
         }
         return;
@@ -296,10 +340,14 @@ void App::settingsCommand(int id,int event) {
         if(id==96||id==99)showGridPage(id==96?-1:1);
         return;
     }
-    if(id==91&&event==LBN_DBLCLK&&toolType==Tool::search){openResult();return;}
+    if(id==91&&toolType==Tool::search){
+        if(event==LBN_SELCHANGE)searchSelectionExplicit=true;
+        if(event==LBN_DBLCLK)openResult();
+        return;
+    }
     if(id==93&&event==LBN_DBLCLK&&toolList){
         auto at=SendMessageW(toolList,LB_GETCURSEL,0,0);
-        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]));
+        if(at>=0&&static_cast<size_t>(at)<cfg.gallery.size())applyWallpaper(std::wstring(cfg.gallery[at]),tool);
         return;
     }
     if(event!=BN_CLICKED)return;
@@ -332,6 +380,7 @@ void App::settingsCommand(int id,int event) {
         if(write)keepSavedHistory(Config::stored(file),next);
         if(exiting)return;
         effects=configEffects(cfg,next);cfg=std::move(next);changed=true;
+        syncTrayApps();
         if(write&&!cfg.replaceFile(file))
             MessageBoxW(tool,L"設定を保存できませんでした。",L"設定",MB_OK|MB_ICONWARNING);
         if(services){
@@ -371,7 +420,7 @@ void App::settingsCommand(int id,int event) {
         if(choice){cfg.modules.push_back(choice);changed=true;}break;
     }
     case 16:case 17:cfg.dockAlways=id==17;changed=true;break;
-    case 18:applyWallpaper(selectFile(tool,L"壁紙\0*.jpg;*.jpeg;*.png;*.bmp;*.mp4;*.webm;*.mkv;*.mov;*.wmv;*.m4v;*.avi\0すべて\0*.*\0"));return;
+    case 18:addWallpaper(tool);return;
     case 19:cfg.video.clear();startVideo({});changed=true;break;
     case 20:cfg.saver=!cfg.saver;changed=true;break;
     case 21:cfg.game=filename(windowText(gameEdit));cfg.keepPlaying=filename(windowText(ruleEdit));changed=true;break;
@@ -416,6 +465,7 @@ void App::settingsCommand(int id,int event) {
     case 50:cfg.surfaceOpacity=cfg.surfaceOpacity>=97?80:cfg.surfaceOpacity+5;material();changed=true;break;
     case 51:cfg.tint=(cfg.tint+1)%4;changed=true;break;
     case 63:cfg.showAdditionalClocks=!cfg.showAdditionalClocks;changed=true;break;
+    case 64:cfg.showTrayApps=!cfg.showTrayApps;syncTrayApps();changed=true;break;
     case 53:case 54:galleryPage+=id==53?-1:1;galleryChoice=-1;buildTool();return;
     case 55:{
         auto at=galleryChoice;
@@ -430,7 +480,7 @@ void App::settingsCommand(int id,int event) {
         material();changed=true;break;
     case 56:
         if(galleryChoice>=0&&static_cast<size_t>(galleryChoice)<galleryDisplayed.size())
-            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]));
+            applyWallpaper(std::wstring(galleryDisplayed[galleryChoice]),tool);
         return;
     case 52:
         if(cfg.face==L"Segoe UI")cfg.face=L"Yu Gothic UI";
@@ -457,9 +507,9 @@ void App::galleryGrid() {
     auto ordered=cfg.gallery;
     const auto favorite=[&](const auto& path){return std::find(cfg.favorites.begin(),cfg.favorites.end(),path)!=cfg.favorites.end();};
     std::stable_sort(ordered.begin(),ordered.end(),[&](const auto& a,const auto& b){return favorite(a)>favorite(b);});
-    galleryPage=std::clamp(galleryPage,0,std::max(0,(static_cast<int>(ordered.size())-1)/6));
-    const auto first=static_cast<size_t>(galleryPage)*6;
-    const auto last=std::min(first+6,ordered.size());
+    galleryPage=std::clamp(galleryPage,0,std::max(0,(static_cast<int>(ordered.size())-1)/galleryPageSize));
+    const auto first=static_cast<size_t>(galleryPage)*galleryPageSize;
+    const auto last=std::min(first+galleryPageSize,ordered.size());
     galleryDisplayed.assign(ordered.begin()+first,ordered.begin()+last);
     if(galleryChoice<0||static_cast<size_t>(galleryChoice)>=galleryDisplayed.size()){
         galleryChoice=-1;

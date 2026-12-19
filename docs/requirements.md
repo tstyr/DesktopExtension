@@ -4,6 +4,10 @@
 
 最新候補の実装・検証と各 PR の採用判断は [alpha.5 統合台帳](alpha5-integration.md) を参照。
 
+## 最近の追加
+
+- 通知領域の常駐アプリ表示と設定を追加。 [操作・取得範囲・検証](tray-apps.md) · [Issue #67](https://github.com/tstyr/DesktopExtension/issues/67)
+
 ## alpha.5 の差分と検証
 
 復旧記録の破損への耐性、起動と終了のリソース解放、設定と通知履歴の保全、初期化・インポートの即時反映、詳細パネルの入力を直した。自動テストは x64 Release と Debug の CTest。実画面の確認は Windows Server 2025（RDP、1画面、150% DPI）で、起動・終了、ガード復旧、初期化、詳細パネルのクリック・右クリック・ホイールを対象とした。要求 F01〜F20 の状態は下の alpha.4 の表から変えていない。残件は [既知の制約](known-issues.md)。
