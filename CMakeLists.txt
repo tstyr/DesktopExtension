@@ -3,6 +3,17 @@ project(DesktopExtension VERSION 0.1.0 LANGUAGES CXX RC)
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 include_directories(src)
 add_executable(DesktopExtension WIN32
+  src/app/bar/tray_ui.cpp
+  src/app/dock/dock_ui.cpp
+  src/app/lifecycle.cpp
+  src/app/panels/calendar_ui.cpp
+  src/app/panels/dropdown.cpp
+  src/app/panels/panels_ui.cpp
+  src/app/panels/weather_ui.cpp
+  src/app/surface_ui.cpp
+  src/app/tool/app_grid.cpp
+  src/app/tool/settings_pane.cpp
+  src/app/tool/settings_ui.cpp
   src/app/main.cpp src/app/tool/settings_layout.cpp src/core/data_profile.cpp src/recovery/recovery.cpp src/recovery/recovery_journal.cpp
   src/desktop/desktop.cpp src/services/services.cpp src/services/weather.cpp
   src/desktop/widget.cpp src/graphics/design.cpp src/graphics/capsule_motion.cpp src/graphics/capsule_trace.cpp src/graphics/glass.cpp src/graphics/icon_images.cpp

@@ -6,10 +6,10 @@
 
 | 範囲 | 主な実装ファイル | 依存する状態・処理 | 担当案 |
 | --- | --- | --- | --- |
-| App Core | [app.h](../src/app/app.h)、[main.cpp](../src/app/main.cpp)、[lifecycle.inc](../src/app/lifecycle.inc)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
-| トップバー・メディア・コントロールセンター | [main.cpp](../src/app/main.cpp)、[dropdown.inc](../src/app/panels/dropdown.inc)、[surface_ui.inc](../src/app/surface_ui.inc)、[panels_ui.inc](../src/app/panels/panels_ui.inc) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
-| Dock | [dock_ui.inc](../src/app/dock/dock_ui.inc)、[icon_images.cpp](../src/graphics/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
-| 設定・検索・アプリ一覧 | [settings_ui.inc](../src/app/tool/settings_ui.inc)、[settings_layout.inc](../src/app/tool/settings_layout.inc)、[settings_layout.cpp](../src/app/tool/settings_layout.cpp)、[config_effects.cpp](../src/services/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
+| App Core | [app.h](../src/app/app.h)、[main.cpp](../src/app/main.cpp)、[lifecycle.cpp](../src/app/lifecycle.cpp)、[common.h](../src/core/common.h) | 起動引数、単一インスタンス、ウィンドウの所有と終了、Windows メッセージ、設定とサービスの接続 | 共通 |
+| トップバー・メディア・コントロールセンター | [main.cpp](../src/app/main.cpp)、[dropdown.cpp](../src/app/panels/dropdown.cpp)、[surface_ui.cpp](../src/app/surface_ui.cpp)、[panels_ui.cpp](../src/app/panels/panels_ui.cpp) | パネル状態、GSMTC のスナップショット、取得したアートや音声・無線の状態、素材、モーション | A |
+| Dock | [dock_ui.cpp](../src/app/dock/dock_ui.cpp)、[icon_images.cpp](../src/graphics/icon_images.cpp) | WindowTracker、前面・重なり判定、ピン、DWM サムネイル、画面と作業領域 | A |
+| 設定・検索・アプリ一覧 | [settings_ui.cpp](../src/app/tool/settings_ui.cpp)、[settings_pane.cpp](../src/app/tool/settings_pane.cpp)、[settings_layout.cpp](../src/app/tool/settings_layout.cpp)、[config_effects.cpp](../src/services/config_effects.cpp) | Config、共通レイアウト、アプリ索引・検索の非同期応答、シェルの画像取得 | A |
 | テーマ・描画・アニメーション | [design.h](../src/graphics/design.h)、[design.cpp](../src/graphics/design.cpp)、[glass.h](../src/graphics/glass.h)、[glass.cpp](../src/graphics/glass.cpp)、[main.cpp](../src/app/main.cpp) | DIP、物理画素、Win32 の入力面、Direct2D・DirectWrite、GDI/GDI+、プリマルチプライド BGRA の素材とリージョン | テーマ・演出は A、描画基盤は共通 |
 | 通知・メディアサービス | [services.h](../src/services/services.h)、[services.cpp](../src/services/services.cpp)、[history.cpp](../src/services/history.cpp) | C++/WinRT、メディア・通知のスナップショット、通知アクセス、DPAPI 履歴 | Windows API・通知は B、メディア UI は A |
 | 壁紙・ウィジェット | [desktop.cpp](../src/desktop/desktop.cpp)、[thumbnails.cpp](../src/graphics/thumbnails.cpp)、[widget.cpp](../src/desktop/widget.cpp)、[weather.cpp](../src/services/weather.cpp) | Explorer のデスクトップ親、Media Foundation と D3D11、シェルのサムネイル、監視・天気スナップショット | 動画・Windows 連携は B、ギャラリーや編集 UI は A と調整 |
@@ -19,11 +19,11 @@
 
 ## 共有状態とイベント
 
-- `App` の宣言と、実装が共有する定数・型・補助関数は `app/app.h` にあります。実装は `main.cpp` と、そこから取り込む UI・ライフサイクルの `.inc` で、同じ翻訳単位に入ります。設定レイアウトは `settings_ui.inc` から取り込みます。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
+- `App` の宣言と、実装が共有する定数・型・補助関数は `app/app.h` にあります。`main.cpp` と UI・ライフサイクルの各 `.cpp` は個別にコンパイルします。設定ペインの HWND・描画・スクロールは `settings_pane.cpp` が扱います。トップバー、Dock、パネル、設定は App の HWND、`cfg`、`snapshot`、`dpi`、画面・作業領域、フォント・ブラシ、素材を共有します。
 - 設定の行・列、折り返し、各セルの矩形は `settings_layout.*` が計算します。App は既存の DPI・UI 倍率で換算した寸法を渡し、設定ペインや子 HWND、スクロール位置、フォーカス、`SetWindowPos` を引き続き管理します。カラムの境界、空行、入力欄の高さを [計算テスト](../tests/SettingsLayoutScenario.cpp) で確認します。
 - `App::callback` は `GWLP_USERDATA` から App を取り出して `handle` へ渡します。サービス・バックグラウンド処理は `WM_SERVICE` や専用の `WM_APP` メッセージで結果を通知します。ラジオやファイル検索の `AsyncSurface` とアプリ索引は mutex で保護され、終了時に所有 HWND が外れます。ファイル検索は世代で古い応答を判別します。
 - `WM_DISPLAYCHANGE`・`WM_DPICHANGED` で画面情報と配置を再計算します。現行の `display()` の基準は座標原点側のプライマリ画面とバーの DPI です。テーマ変更は素材を更新し、電源・セッション通知や前面ウィンドウの変化は Dock・壁紙のポリシーに伝わります。
-- `lifecycle.inc` の `WM_TIMER` は 1 秒の定期更新とガードの心拍、Dock の端検知、再配置、設定の遅延保存、検索、壁紙フレームを振り分けます。トップバーの幅と独立した詳細パネルは、ディスプレイ周期に合わせた待機可能タイマーを共有します。利用できないときはウィンドウタイマーへ切り替えます。Dock と設定には別のモーションタイマーがあります。 [計測手順](alpha5-performance.md)
+- `lifecycle.cpp` の `WM_TIMER` は 1 秒の定期更新とガードの心拍、Dock の端検知、再配置、設定の遅延保存、検索、壁紙フレームを振り分けます。トップバーの幅と独立した詳細パネルは、ディスプレイ周期に合わせた待機可能タイマーを共有します。利用できないときはウィンドウタイマーへ切り替えます。Dock と設定には別のモーションタイマーがあります。 [計測手順](alpha5-performance.md)
 - 設定は `services.cpp` の `Config` が読み書きします。`schemaVersion` 1 と、スキーマ番号のない旧設定を扱い、既定値・範囲制限・インポートを通します。設定・通知履歴・復旧記録は [設計](design.md) で扱うローカルデータです。
 - AppBar の予約は App が管理し、標準タスクバーの非表示は同じ EXE の `--guard` で起動したガードの準備後に行います。復旧記録の対象は Explorer の HWND・PID・生成時刻で照合します。通常終了、明示復旧、強制終了後のガード復旧と、`TaskbarCreated` 後の再接続が関係します。 [復旧手順](recovery.md)
 
@@ -31,9 +31,9 @@
 
 | ファイル | 競合しやすい変更 | レビューで共有する点 |
 | --- | --- | --- |
-| `app.h`、`main.cpp`、`lifecycle.inc`、`common.h` | `App` のメンバー、UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
-| `dropdown.inc`、`surface_ui.inc`、`panels_ui.inc`、`design.*`、`glass.*` | メディアとコントロールの配置、テーマ、形状、透過入力 | 共通のトークンと描画境界、実機の明暗・DPI・フレーム間隔 |
-| `settings_ui.inc`、`settings_layout.inc`、`services.*` | 画面変更、設定項目、通知とメディアサービス | 旧設定と既定値、入出力、設定保存の所有者 |
+| `app.h`、`main.cpp`、`lifecycle.cpp`、`common.h` | `App` のメンバー、UI 初期化と Windows 連携、メッセージ・タイマー ID、終了順 | 変更する関数・ID、所有権、開始と停止、影響する画面 |
+| `dropdown.cpp`、`surface_ui.cpp`、`panels_ui.cpp`、`design.*`、`glass.*` | メディアとコントロールの配置、テーマ、形状、透過入力 | 共通のトークンと描画境界、実機の明暗・DPI・フレーム間隔 |
+| `settings_ui.cpp`、`settings_pane.cpp`、`services.*` | 画面変更、設定項目、通知とメディアサービス | 旧設定と既定値、入出力、設定保存の所有者 |
 | `desktop.*`、`recovery.*` | 全画面と電源状態、Explorer 再接続、復旧記録 | OS API の失敗時の動作、通常終了と異常時復旧の両方 |
 | `CMakeLists.txt`、`CMakePresets.json`、`.github/workflows/windows-release.yml` | モジュール分離とテスト登録、SDK と CI | ターゲットの利用側、Windows ビルドと両テストへの影響 |
 
@@ -41,13 +41,13 @@
 
 ## alpha.5 着手時の所有権調査
 
-基準の `v0.1.0-alpha.4` と共同開発基盤のソースを確認した。既存 ADR は設計経緯を示す。実装では ADR-01 の ShellHost に相当する具象クラスは `App` で、アプリ内の UI、設定、サービスの接続を担う。設定スキーマは引き続き `Config` の version 1。Win32 メッセージ ID、タイマー ID、子コントロール ID は主に `app.h` で定義し、`main.cpp` と `.inc` 内で直接参照する。
+基準の `v0.1.0-alpha.4` と共同開発基盤のソースを確認した。既存 ADR は設計経緯を示す。実装では ADR-01 の ShellHost に相当する具象クラスは `App` で、アプリ内の UI、設定、サービスの接続を担う。設定スキーマは引き続き `Config` の version 1。Win32 メッセージ ID、タイマー ID、子コントロール ID は主に `app.h` で定義し、`App` の実装ファイルから直接参照する。
 
 | リソース・境界 | 所有者と終了順 |
 | --- | --- |
 | HWND、入力、タイマー | UI スレッドの `App` がバー、Dock、設定、AppBar、子 HWND を所有。子は親の破棄に従う。画像を伴う DWM プレビューは Dock の処理で登録解除する。 `WM_TIMER` はバーで App に入り、終了時のウィンドウ破棄でも消える。カプセルの待機可能ハンドルは `run()` の終了時に閉じる。 |
 | 可視素材と描画 | 各 `GlassSurface` が素材・入力 HWND、メモリ HDC、選択前の GDI オブジェクト、DIB を所有する。破棄前に選択を戻す。 `SetWindowRgn` 成功後のリージョンは OS が所有し、失敗時は呼び出し元が破棄する。App はフォントとブラシ、描画モジュールは Direct2D／DirectWrite リソースと文字レイアウトを解放する。 |
-| Windows メッセージ・相互参照 | `settingsPaneMessage` が子ペインのコマンドを親へ `SendMessageW` で転送し、親の操作・フォーカスはペインのスクロールを呼ぶ。 `serviceChanged` はスナップショット更新から `panelWidgets`・`measureBar`・`layoutBar` に戻り、Win32 の描画・所有者通知を経て App の状態を読む。同じ翻訳単位内に往復参照があり、独立したライブラリ同士のリンク循環とは異なる。 |
+| Windows メッセージ・相互参照 | `settingsPaneMessage` が子ペインのコマンドを親へ `SendMessageW` で転送し、親の操作・フォーカスはペインのスクロールを呼ぶ。 `serviceChanged` はスナップショット更新から `panelWidgets`・`measureBar`・`layoutBar` に戻り、Win32 の描画・所有者通知を経て App の状態を読む。これらは `DesktopExtension` ターゲット内の `App` メソッド間の呼び出しです。 |
 | 非同期・スレッド境界 | アプリ索引、検索、ラジオ、天気、サムネイルは共有状態を保持するワーカーから結果を返す。UI 所有 HWND は mutex 下で解除される経路がある。検索・天気は世代で古い応答を識別する。サービスの C++/WinRT ハンドラーとコルーチンはスナップショットや権限を共有する。各デタッチスレッドの中断・待機経路は一様ではない。 |
 | COM、D3D11、DXGI、Media Foundation | `Wallpaper` がデバイス、マネージャー、スワップチェーン、メディアエンジンを保有する。COM インターフェースには `ComPtr`、WinRT には投影型を使用。 `Wallpaper::stop` はエンジンを Shutdown して関連参照を解放し、開始済みなら MF を終了する。App の終了時は壁紙・サービスを解放してから描画基盤とウィンドウを順に片付ける。 |
 | 復旧 | 互換層が Explorer の HWND・PID・生成時刻を照合し、同じ EXE の別プロセスが復旧を担う。AppBar の予約解除とタスクバー表示の要求は App の終了処理に残す。復旧順序とガードは独立して実機試験する。 |

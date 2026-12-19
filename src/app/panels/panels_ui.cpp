@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 void App::panelWidgets(bool refresh) {
     const auto rowShown=[&](LRESULT at) {
         RECT item{},view{};
@@ -327,3 +330,4 @@ void App::drawDropdown(HDC dc,RECT area) {
         surfaceText(dc,net,dropdownContent({p(22),p(238),area.right-p(20),p(263)}),smallFont,c.quiet);
     }
 }
+} // namespace dx

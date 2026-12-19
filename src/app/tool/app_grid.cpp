@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 void App::positionGrid() {
     RECT area{};GetClientRect(tool,&area);
     const int availableWidth=std::max(1,width(area)-2*p(gridInset));
@@ -173,3 +176,4 @@ void App::drawGridItem(const DRAWITEMSTRUCT& item) {
     ui::label(item.hDC,entry.name,{r.left+p(6),area.bottom+p(3),r.right-p(6),area.bottom+p(24)},font,c.text,
         DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
 }
+} // namespace dx

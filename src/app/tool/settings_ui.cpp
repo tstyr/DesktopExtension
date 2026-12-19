@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 void App::indexApps() {
     if(searchIndexStarted)return;
     searchIndexStarted=true;
@@ -285,7 +288,6 @@ void App::requestFiles(const std::wstring& input) {
     if(startExact)start(&AsyncSurface::exactFiles,FileSearchMode::exact);
     if(startSubstring)start(&AsyncSurface::substringFiles,FileSearchMode::substring);
 }
-#include "app/tool/app_grid.inc"
 void App::fillResults() {
     if(toolType==Tool::apps){filterGrid();return;}
     if(!toolList)return;
@@ -364,7 +366,6 @@ void App::openResult() {
     }
     launchTarget(item.target);closeTool();
 }
-#include "app/tool/settings_layout.inc"
 void App::settingsCommand(int id,int event) {
     if(id==90&&event==EN_CHANGE){
         if(toolType==Tool::apps)filterGrid();
@@ -638,3 +639,4 @@ void App::drawTool(HDC dc,RECT rect) {
     ui::fill(dc,{sidebar+p(23),p(91),rect.right-p(24),p(91)+1},c.line);
     ui::card(dc,rect,p(23),CLR_INVALID,c.line);
 }
+} // namespace dx

@@ -1,3 +1,9 @@
+#include "app/app.h"
+// Define the oleacc GUIDs here, after the other Windows headers.
+#include <initguid.h>
+#include <oleacc.h>
+
+namespace dx {
 namespace {
 std::wstring weatherValue(std::optional<int> value,const wchar_t* unit) {
     return value?std::to_wstring(*value)+unit:L"—";
@@ -240,3 +246,4 @@ void App::drawWeather(HDC dc,RECT area) {
             DT_SINGLELINE|DT_VCENTER|DT_CENTER|DT_END_ELLIPSIS);
     }else label(updated,left+p(56),right-p(4),260,283,smallFont,c.quiet,DT_RIGHT);
 }
+} // namespace dx

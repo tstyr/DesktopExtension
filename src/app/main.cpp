@@ -1,7 +1,4 @@
 #include "app/app.h"
-// After app.h, so that only the oleacc GUIDs are defined in this translation unit.
-#include <initguid.h>
-#include <oleacc.h>
 
 namespace dx {
 HWND App::window(const wchar_t* cls,const wchar_t* title,DWORD style,DWORD ex,int w,int h) {
@@ -532,12 +529,4 @@ void App::drawArtwork(HDC dc,RECT r) {
     texture.SetTransform(&transform);
     graphics.FillPath(&texture,&mask);
 }
-#include "app/surface_ui.inc"
-#include "app/panels/weather_ui.inc"
-#include "app/panels/dropdown.inc"
-#include "app/panels/calendar_ui.inc"
-#include "app/panels/panels_ui.inc"
-#include "app/bar/tray_ui.inc"
-#include "app/dock/dock_ui.inc"
-#include "app/tool/settings_ui.inc"
-#include "app/lifecycle.inc"
+} // namespace dx

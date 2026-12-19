@@ -42,7 +42,7 @@
 #include "app/panels/weather_art.h"
 #include "app/panels/weather_chart.h"
 
-// Defined by <oleacc.h>. main.cpp includes it after <initguid.h>, so this header includes neither.
+// Defined by <oleacc.h>. weather_ui.cpp includes it after <initguid.h>.
 struct IAccPropServices;
 
 namespace dx {
@@ -206,7 +206,7 @@ inline void logCapsuleTrace(ui::CapsuleTrace* trace,std::wstring_view surface,st
         if(!report.empty())log(report);
     }
 }
-// Helpers that more than one .inc file calls.
+// Helpers shared by App implementation files.
 inline constexpr wchar_t buttonHover[] = L"DesktopExtension.ButtonHover";
 template<class Paint>
 void bufferedPaint(HDC target,const RECT& dirty,Paint paint) {

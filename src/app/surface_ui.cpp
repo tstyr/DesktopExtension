@@ -1,3 +1,6 @@
+#include "app/app.h"
+
+namespace dx {
 namespace {
 RECT sliderTrack(RECT area,int pad,int line) {
     const int middle=height(area)/2;
@@ -451,3 +454,4 @@ void App::openRoute(unsigned route) {
     }
     setPanel(next,next==Panel::monitor?4:0,route==10?ControlPage::mixer:ControlPage::overview);
 }
+} // namespace dx
